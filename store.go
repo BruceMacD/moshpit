@@ -109,6 +109,8 @@ func (s *store) migrate(ctx context.Context) error {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		);
+	`, `
+		ALTER TABLE chats ADD COLUMN session_id TEXT NOT NULL DEFAULT '';
 	`}
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -183,11 +185,11 @@ func (s *store) save(ctx context.Context, m model) error {
 		id := i + 1
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chats(
 			id, title, agent, model, branch, worktree, status, age, changes,
-			draft, cursor, scroll, project, project_path, pinned, unread, run_id, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, chat.title, chat.agent, chat.model, chat.branch, chat.worktree,
 			chat.status, chat.age, chat.changes, chat.draft, chat.cursor, chat.scroll,
-			chat.project, chat.projectPath, chat.pinned, chat.unread, chat.runID, time.Now().UTC(),
+			chat.project, chat.projectPath, chat.pinned, chat.unread, chat.runID, chat.sessionID, time.Now().UTC(),
 		); err != nil {
 			return fmt.Errorf("save chat %q: %w", chat.title, err)
 		}
@@ -237,7 +239,7 @@ func (s *store) load(ctx context.Context, m *model) error {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, branch, worktree,
-		status, age, changes, draft, cursor, scroll, project, project_path, pinned, unread, run_id
+		status, age, changes, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id
 		FROM chats ORDER BY id`)
 	if err != nil {
 		return err
@@ -250,7 +252,7 @@ func (s *store) load(ctx context.Context, m *model) error {
 		var id int
 		if err := rows.Scan(&id, &chat.title, &chat.agent, &chat.model, &chat.branch, &chat.worktree,
 			&chat.status, &chat.age, &chat.changes, &chat.draft, &chat.cursor, &chat.scroll,
-			&chat.project, &chat.projectPath, &chat.pinned, &chat.unread, &chat.runID); err != nil {
+			&chat.project, &chat.projectPath, &chat.pinned, &chat.unread, &chat.runID, &chat.sessionID); err != nil {
 			return err
 		}
 		m.chats = append(m.chats, chat)

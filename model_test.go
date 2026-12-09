@@ -10,6 +10,7 @@ import (
 
 func testModel() model {
 	m := newModel("/repo")
+	m.harness = fakeHarness{}
 	m.width, m.height = 120, 38
 	return m
 }
@@ -21,9 +22,6 @@ func press(m *model, key string) tea.Cmd {
 }
 
 func keyPress(key string) tea.KeyPressMsg {
-	if len(key) == 1 && key[0] >= ' ' {
-		return tea.KeyPressMsg{Code: rune(key[0]), Text: key}
-	}
 	codes := map[string]rune{
 		"enter": tea.KeyEnter, "tab": tea.KeyTab, "right": tea.KeyRight,
 		"left": tea.KeyLeft, "up": tea.KeyUp, "down": tea.KeyDown,
@@ -36,8 +34,60 @@ func keyPress(key string) tea.KeyPressMsg {
 	if key == "ctrl+enter" {
 		return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModCtrl}
 	}
+	if len(key) == 1 && key[0] >= ' ' {
+		return tea.KeyPressMsg{Code: rune(key[0]), Text: key}
+	}
 	key = strings.TrimPrefix(key, "ctrl+")
 	return tea.KeyPressMsg{Code: rune(key[0]), Mod: tea.ModCtrl}
+}
+
+func TestSidebarNewChatShortcut(t *testing.T) {
+	m := testModel()
+	press(&m, "n")
+	if !m.form.open {
+		t.Fatal("n in the sidebar did not open the new-chat form")
+	}
+	m.form.open = false
+	m.focus = focusChat
+	press(&m, "n")
+	if !m.showNotifications || m.form.open {
+		t.Fatal("n outside the sidebar did not preserve notifications")
+	}
+	m.showNotifications = false
+	press(&m, "u")
+	if !m.showNotifications {
+		t.Fatal("u did not open notifications")
+	}
+}
+
+func TestEnterOpensChatComposer(t *testing.T) {
+	m := testModel()
+	press(&m, "enter")
+	if m.focus != focusComposer {
+		t.Fatalf("Enter focus = %v, want composer", m.focus)
+	}
+	cursor := m.View().Cursor
+	if cursor == nil {
+		t.Fatal("Enter did not place the cursor in the composer")
+	}
+	if cursor.Y != m.composerScreenY()+1 || cursor.X != m.composerInputX() {
+		t.Fatalf("composer cursor = (%d, %d), want (%d, %d)", cursor.X, cursor.Y, m.composerInputX(), m.composerScreenY()+1)
+	}
+	c := newCanvas(m.width, m.height)
+	m.composer(c)
+	if !c.hasInput || c.rows[c.inputY][c.inputX].text != "A" {
+		t.Fatalf("cursor cell = (%d, %d), want A in Ask; cell = %+v", c.inputX, c.inputY, c.rows[c.inputY][c.inputX])
+	}
+	for _, r := range "hello" {
+		press(&m, string(r))
+	}
+	if m.chat().draft != "hello" {
+		t.Fatalf("draft after opening chat = %q", m.chat().draft)
+	}
+	press(&m, "esc")
+	if m.focus != focusChat {
+		t.Fatalf("Esc focus = %v, want conversation", m.focus)
+	}
 }
 
 func TestSlashCommandCreatesSession(t *testing.T) {
@@ -98,9 +148,10 @@ func TestSearchFiltersAndSelectsChats(t *testing.T) {
 	}
 	press(&m, "down")
 	press(&m, "enter")
-	if m.searchQuery != "" || m.focus != focusChat || m.chat().title != "Fix the rate-limit window" {
+	if m.searchQuery != "" || m.focus != focusComposer || m.chat().title != "Fix the rate-limit window" {
 		t.Fatalf("search did not open match: %q", m.chat().title)
 	}
+	press(&m, "tab")
 	press(&m, "/")
 	m.searchQuery = "not-a-session"
 	m.ensureVisibleSelection()
@@ -108,7 +159,7 @@ func TestSearchFiltersAndSelectsChats(t *testing.T) {
 		t.Fatal("unexpected search matches")
 	}
 	press(&m, "esc")
-	if m.focus != focusChat || m.searchQuery != "" {
+	if m.focus != focusSidebar || m.searchQuery != "" {
 		t.Fatal("escape did not restore search origin")
 	}
 }
@@ -203,6 +254,28 @@ func TestNewFormCreatesPiSessionWithoutWorktree(t *testing.T) {
 	}
 }
 
+func TestDirectCreateStartsClaudeComposer(t *testing.T) {
+	m := testModel()
+	m.openForm()
+	for range 4 {
+		press(&m, "tab")
+	}
+	press(&m, "enter")
+	if m.form.open || m.focus != focusComposer || len(m.chats) != 5 || m.chat().agent != 0 {
+		t.Fatalf("form state = %+v, focus = %v, chat = %+v", m.form, m.focus, m.chat())
+	}
+	view := m.View()
+	if view.Cursor == nil {
+		t.Fatal("new chat did not place the terminal cursor in the composer")
+	}
+	for _, r := range "hello" {
+		press(&m, string(r))
+	}
+	if m.chat().draft != "hello" {
+		t.Fatalf("new Claude chat draft = %q", m.chat().draft)
+	}
+}
+
 func TestDirectCreateUsesSelectedHarness(t *testing.T) {
 	m := testModel()
 	m.openForm()
@@ -236,6 +309,47 @@ func TestSidebarBoundsAndResize(t *testing.T) {
 	}
 }
 
+func TestComposerHasSingleStatusDividerAndClearInput(t *testing.T) {
+	m := testModel()
+	m.chats = m.chats[:1]
+	m.chats[0].messages = nil
+	m.chats[0].status = "ready"
+	m.chats[0].agent = 0
+	m.chats[0].model = "Sonnet 4.6"
+	m.chats[0].worktree = ".trees/session-7"
+	m.chats[0].branch = "orchestra/session-7"
+	m.focus = focusComposer
+	plain := ansi.Strip(m.View().Content)
+	for _, want := range []string{"Claude", ".trees/", "Ask anything"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("composer view does not contain %q", want)
+		}
+	}
+	for _, row := range strings.Split(plain, "\n") {
+		if strings.Contains(row, "Ask anything") && strings.Contains(row, ".trees/") {
+			t.Fatalf("worktree overlaps input: %q", row)
+		}
+	}
+}
+
+func TestComposerFollowsUserMessage(t *testing.T) {
+	m := testModel()
+	m.selected = 1
+	m.chat().messages = []message{{role: "user", text: "Investigate the cache"}}
+	m.chat().status = "working"
+	m.focus = focusComposer
+	cursor := m.View().Cursor
+	if cursor == nil || cursor.Y != m.composerScreenY()+1 {
+		t.Fatalf("composer cursor = %+v, want input row %d", cursor, m.composerScreenY()+1)
+	}
+	plain := ansi.Strip(m.View().Content)
+	prompt := strings.Index(plain, "You  Investigate the cache")
+	input := strings.Index(plain, "Ask anything")
+	if prompt < 0 || input < 0 || input <= prompt {
+		t.Fatal("composer does not follow the user message")
+	}
+}
+
 func TestComposerAddsMockExchange(t *testing.T) {
 	m := testModel()
 	m.chats[0].status = "ready"
@@ -251,6 +365,20 @@ func TestComposerAddsMockExchange(t *testing.T) {
 	messages = m.chat().messages
 	if got := messages[len(messages)-1]; got.role != "agent" || !strings.Contains(got.text, "static preview") {
 		t.Errorf("wrong mock response: %+v", got)
+	}
+}
+
+func TestComposerAcceptsPastedSlashCommand(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	updated, _ := m.Update(tea.PasteMsg{Content: "/new"})
+	m = updated.(model)
+	if m.chat().draft != "/new" {
+		t.Fatalf("pasted draft = %q", m.chat().draft)
+	}
+	press(&m, "enter")
+	if !m.form.open {
+		t.Fatal("pasted /new did not open the form")
 	}
 }
 
@@ -291,8 +419,8 @@ func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 	m := testModel()
 	updated, _ := m.Update(tea.MouseClickMsg{X: 5, Y: 12, Button: tea.MouseLeft})
 	m = updated.(model)
-	if m.selected != 1 || m.focus != focusChat {
-		t.Errorf("selection = %d, focus = %v", m.selected, m.focus)
+	if m.selected != 1 || m.focus != focusSidebar || m.chats[1].unread {
+		t.Errorf("selection = %d, focus = %v, unread = %v", m.selected, m.focus, m.chats[1].unread)
 	}
 	updated, _ = m.Update(tea.MouseClickMsg{X: 33, Y: 10, Button: tea.MouseLeft})
 	m = updated.(model)

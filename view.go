@@ -66,9 +66,12 @@ type cell struct {
 }
 
 type canvas struct {
-	rows   [][]cell
-	width  int
-	styles styles
+	rows     [][]cell
+	width    int
+	styles   styles
+	inputX   int
+	inputY   int
+	hasInput bool
 }
 
 func newCanvas(width, height int) *canvas {
@@ -80,7 +83,7 @@ func newCanvas(width, height int) *canvas {
 			rows[i][x].text = " "
 		}
 	}
-	return &canvas{rows: rows, width: width, styles: newStyles()}
+	return &canvas{rows: rows, width: width, styles: newStyles(), inputX: -1, inputY: -1}
 }
 
 func (c *canvas) put(y, x int, text, role string, width int, agentIndex int) {
@@ -162,13 +165,8 @@ func (m model) View() tea.View {
 	view.WindowTitle = "Orchestra"
 	if m.focus == focusSearch {
 		view.Cursor = tea.NewCursor(min(m.sidebarWidth-2, 4+runewidth.StringWidth(m.searchQuery)), 3)
-	} else if m.focus == focusComposer && !m.form.open && !m.showHelp {
-		margin, inner := m.conversationLayout()
-		chat := m.chat()
-		available := max(1, inner-4)
-		start := byteOffsetForCell(chat.draft, max(0, runewidth.StringWidth(chat.draft[:chat.cursor])-available+1))
-		cursor := runewidth.StringWidth(chat.draft[start:chat.cursor])
-		view.Cursor = tea.NewCursor(m.sidebarWidth+margin+2+cursor, m.height-5)
+	} else if m.focus == focusComposer && !m.form.open && !m.showHelp && c.hasInput {
+		view.Cursor = tea.NewCursor(c.inputX, c.inputY)
 	}
 	return view
 }
@@ -232,8 +230,14 @@ func (m model) sidebar(c *canvas) {
 			c.put(row.y, width-3, "●", "accent", 1, 0)
 		}
 	}
-	c.put(m.height-4, 2, "+ New session", "accent", width-8, 0)
-	c.put(m.height-4, width-6, "/new", "muted", 4, 0)
+	shortcut := "/new"
+	shortcutWidth := 4
+	if m.focus == focusSidebar {
+		shortcut = "n"
+		shortcutWidth = 2
+	}
+	c.put(m.height-4, 2, "+ New chat", "accent", width-6-shortcutWidth, 0)
+	c.put(m.height-4, width-2-shortcutWidth, shortcut, "muted", shortcutWidth, 0)
 	role = "muted"
 	if m.draggingSidebar {
 		role = "accent"
@@ -256,7 +260,9 @@ func (m *model) transcript(c *canvas) {
 	c.put(2, x+margin+2, modelLabel, "muted", inner-2, 0)
 	status := "○ Ready"
 	if chat.status == "done" {
-		status = "✓ Done"
+		status = "Done"
+	} else if chat.status == "error" {
+		status = "Error"
 	} else if chat.status == "working" {
 		status = spinnerFrames[m.spinner] + " Working"
 	}
@@ -280,8 +286,11 @@ func (m *model) transcript(c *canvas) {
 	}
 	if len(chat.messages) == 0 {
 		add("", "text")
-		add("A new conversation", "title")
-		add("Write a prompt below. No agent runs in this mock.", "muted")
+		if chat.agent == 0 {
+			add("Write a prompt below. Claude Code will run in this project.", "muted")
+		} else {
+			add("Write a prompt below. No agent runs in this mock.", "muted")
+		}
 	}
 	for _, message := range chat.messages {
 		switch message.role {
@@ -313,11 +322,8 @@ func (m *model) transcript(c *canvas) {
 		}
 		add("", "text")
 	}
-	add(chat.branch+"  ·  "+chat.worktree, "muted")
-	add(chat.changes, "muted")
 	available := max(1, m.height-11)
-	maxScroll := max(0, len(lines)-available)
-	chat.scroll = min(chat.scroll, maxScroll)
+	m.clampScrollTo(m.maxScroll(len(lines), available))
 	for i := chat.scroll; i < min(len(lines), chat.scroll+available); i++ {
 		c.put(5+i-chat.scroll, x+margin, lines[i].text, lines[i].role, inner, 0)
 	}
@@ -327,29 +333,87 @@ func (m model) composer(c *canvas) {
 	chat := m.chat()
 	x := m.sidebarWidth
 	margin, inner := m.conversationLayout()
-	y := m.height - 6
-	c.put(y, x+margin, "╭"+strings.Repeat("─", max(0, inner-2))+"╮", "muted", inner, 0)
+	y := m.composerScreenY()
+	status := "●"
+	if chat.status == "working" {
+		status = spinnerFrames[m.spinner]
+	} else if chat.status == "error" {
+		status = "×"
+	}
+	modelLabel := agents[chat.agent].mark + " " + agents[chat.agent].name + " · " + chat.model
+	if m.isFavorite(chat.agent, chat.model) {
+		modelLabel = "★ " + modelLabel
+	}
+	workspace := chat.branch
+	if chat.worktree != "Current directory" {
+		workspace = chat.worktree
+	}
+	left := fit(status+" "+modelLabel, max(1, inner-3), true)
+	leftWidth := runewidth.StringWidth(left)
+	workspaceWidth := min(runewidth.StringWidth(workspace), max(0, inner-leftWidth-5))
+	right := " " + fit(workspace, workspaceWidth, true) + " "
+	remaining := max(1, inner-leftWidth-runewidth.StringWidth(right))
+	c.put(y, x+margin, left, "muted", inner, 0)
+	c.put(y, x+margin, status, "agent", 1, chat.agent)
+	c.put(y, x+margin+leftWidth, strings.Repeat("─", remaining), "muted", remaining, 0)
+	c.put(y, x+margin+leftWidth+remaining, right, "muted", inner-leftWidth-remaining, 0)
 	placeholder := chat.draft
 	role := "text"
 	if placeholder == "" {
 		placeholder = "Ask anything…   /new chat   /fav pairing"
 		role = "muted"
 	}
-	available := max(1, inner-4)
+	available := max(1, inner-2)
 	start := byteOffsetForCell(chat.draft, max(0, runewidth.StringWidth(chat.draft[:chat.cursor])-available+1))
 	visible := placeholder
 	if chat.draft != "" {
 		visible = chat.draft[start:]
 	}
-	c.put(y+1, x+margin+2, fit(visible, available, true), role, available, 0)
-	c.put(y+1, x+margin+inner-2, " │", "muted", 2, 0)
-	c.put(y+2, x+margin, "╰"+strings.Repeat("─", max(0, inner-2))+"╯", "muted", inner, 0)
-	modelLabel := agents[chat.agent].name + " · " + chat.model
-	if m.isFavorite(chat.agent, chat.model) {
-		modelLabel = "★ " + modelLabel
+	inputX := m.composerInputX()
+	c.put(y+1, inputX, fit(visible, available, true), role, available, 0)
+	c.inputX = inputX + runewidth.StringWidth(chat.draft[start:chat.cursor])
+	c.inputY = y + 1
+	c.hasInput = true
+}
+
+func (m model) composerInputX() int {
+	margin, _ := m.conversationLayout()
+	return m.sidebarWidth + margin + 2
+}
+
+func (m model) composerScreenY() int {
+	return m.composerY() - m.chat().scroll
+}
+
+func (m *model) clampScrollTo(maximum int) {
+	chat := m.chat()
+	chat.scroll = max(0, min(chat.scroll, maximum))
+}
+
+func (m model) maxScroll(lines, available int) int {
+	return max(0, max(lines-available, m.composerY()+4-(m.height-2)))
+}
+
+func (m model) composerY() int {
+	chat := m.chat()
+	_, inner := m.conversationLayout()
+	y := 5
+	for i, message := range chat.messages {
+		width := inner
+		if message.role == "user" {
+			width = max(1, inner-5)
+		} else if message.role == "thinking" {
+			width = max(1, inner-19)
+		}
+		y += len(wrap(message.text, width)) + 1
+		if message.role == "user" && i == len(chat.messages)-1 && chat.status == "working" {
+			return y
+		}
 	}
-	c.put(y+3, x+margin, modelLabel, "muted", inner, 0)
-	c.put(y+3, x+margin+max(0, inner-22), "Enter Send   Tab Chats", "muted", min(22, inner), 0)
+	if len(chat.messages) == 0 {
+		y++
+	}
+	return y
 }
 
 func (m model) statusBar(c *canvas) {
@@ -498,7 +562,7 @@ func (m model) helpView(c *canvas) {
 		"Keyboard controls", "",
 		"/new             New session", "/fav             Star harness/model pairing",
 		"f                Open starred pairings", "/                Search chats and messages",
-		"p                Pin or unpin chat", "n                Open agent updates",
+		"n (sidebar)      New chat", "n / u            Open agent updates",
 		"Tab              Switch chats and conversation", "j / k / arrows   Select a chat",
 		"Enter            Open the selected chat", "[ / ]            Resize the sidebar",
 		"i / Enter        Edit the composer", "Enter            Run a mock prompt",

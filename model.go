@@ -50,6 +50,7 @@ type chat struct {
 	pinned      bool
 	unread      bool
 	runID       int
+	sessionID   string
 }
 
 type favorite struct {
@@ -98,11 +99,31 @@ type model struct {
 	notice            string
 	nextRunID         int
 	spinner           int
+	harness           harness
+	agentRunning      bool
+	agentStream       *agentStream
+	persistNow        bool
 }
 
 type activityTickMsg struct {
 	runID     int
 	remaining int
+}
+
+type agentEventMsg struct {
+	runID int
+	event harnessEvent
+}
+
+type agentFinishedMsg struct {
+	runID int
+	err   error
+}
+
+type agentStream struct {
+	events  chan harnessEvent
+	done    chan error
+	process harnessRequest
 }
 
 type sidebarRow struct {
@@ -129,6 +150,7 @@ func newModel(projectPath string) model {
 		sidebarWidth: 34,
 		notice:       "Local preview · agents run in mock mode",
 		nextRunID:    1,
+		harness:      newClaudeHarness(),
 	}
 }
 
@@ -183,7 +205,7 @@ func sampleChats() []chat {
 func (m model) Init() tea.Cmd {
 	var commands []tea.Cmd
 	for _, chat := range m.chats {
-		if chat.status == "working" {
+		if chat.agent != 0 && chat.status == "working" {
 			commands = append(commands, activityCommand(chat.runID, activityTicks))
 		}
 	}
@@ -195,6 +217,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.resizeSidebar(m.sidebarWidth)
+	case tea.PasteMsg:
+		if m.focus == focusComposer && !m.form.open && !m.showHelp {
+			m.chat().insert(msg.Content)
+		}
 	case tea.KeyPressMsg:
 		quit, command := m.handleKey(msg)
 		if quit {
@@ -203,6 +229,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, command
 	case activityTickMsg:
 		return m, m.advanceActivity(msg)
+	case agentEventMsg:
+		return m, m.applyAgentEvent(msg)
+	case agentFinishedMsg:
+		return m, m.finishAgent(msg)
 	case tea.MouseClickMsg:
 		m.handleMouseClick(msg.Mouse())
 	case tea.MouseMotionMsg:
@@ -283,6 +313,13 @@ func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "p":
 		m.chat().pinned = !m.chat().pinned
 	case "n":
+		if m.focus == focusSidebar {
+			m.openForm()
+		} else {
+			m.showNotifications = true
+			m.notificationIndex = 0
+		}
+	case "u":
 		m.showNotifications = true
 		m.notificationIndex = 0
 	case "f":
@@ -308,6 +345,10 @@ func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 			m.moveSelection(-1)
 		} else {
 			m.chat().scroll = max(0, m.chat().scroll-1)
+		}
+	case "esc":
+		if m.focus == focusChat && m.chat().status == "working" && m.chat().agent == 0 {
+			m.cancelAgent(m.chat().runID)
 		}
 	case "enter", "l", "right":
 		if m.focus == focusSidebar {
@@ -519,8 +560,13 @@ func (m *model) createChat() {
 	m.chats = append(m.chats, chat)
 	m.selected = len(m.chats) - 1
 	m.form.open = false
-	m.focus = focusChat
+	m.focus = focusComposer
+	chat.cursor = len(chat.draft)
+	m.chats[m.selected] = chat
 	m.notice = "Created a mock session · no agent started"
+	if chat.agent == 0 {
+		m.notice = "Created Claude session · ready for a prompt"
+	}
 }
 
 func (m *model) send() tea.Cmd {
@@ -533,6 +579,10 @@ func (m *model) send() tea.Cmd {
 		m.notice = "This agent is already working"
 		return nil
 	}
+	if chat.agent == 0 && m.agentRunning {
+		m.notice = "Wait for the active Claude run or cancel it with Esc"
+		return nil
+	}
 	chat.messages = append(chat.messages, message{role: "user", text: text})
 	chat.draft, chat.cursor = "", 0
 	chat.scroll = 10_000
@@ -542,9 +592,19 @@ func (m *model) send() tea.Cmd {
 	chat.unread = false
 	m.nextRunID++
 	chat.runID = m.nextRunID
-	m.notice = "Agent running · completion will appear in notifications"
 	m.spinner = 0
-	return activityCommand(chat.runID, activityTicks)
+	if chat.agent != 0 {
+		m.notice = "Mock agent running · completion will appear in notifications"
+		return activityCommand(chat.runID, activityTicks)
+	}
+	request := harnessRequest{
+		runID: chat.runID, prompt: text, model: chat.model,
+		directory: claudeWorkingDirectory(*chat), sessionID: chat.sessionID,
+	}
+	m.persistNow = true
+	m.agentRunning = true
+	m.notice = "Claude Code running · Esc in conversation to cancel"
+	return m.startAgent(request)
 }
 
 func (m *model) toggleFavorite() {
@@ -638,7 +698,7 @@ func (m *model) moveSelection(direction int) {
 }
 
 func (m *model) openSelectedChat() {
-	m.focus = focusChat
+	m.focus = focusComposer
 	m.chat().unread = false
 }
 
@@ -730,6 +790,7 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 	if mouse.X >= m.sidebarWidth {
 		return
 	}
+	m.focus = focusSidebar
 	if mouse.Y == 3 {
 		m.openSearch()
 		return
@@ -737,9 +798,9 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 	for _, row := range m.sidebarRows() {
 		if mouse.Y == row.y || mouse.Y == row.y+1 {
 			m.selected = row.chatIndex
-			m.focus = focusChat
 			m.searchQuery = ""
 			m.openSelectedChat()
+			m.focus = focusSidebar
 			return
 		}
 	}
