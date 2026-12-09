@@ -10,6 +10,8 @@ A standalone terminal mock for asynchronous coding agents, written in Go with Bu
 
 The mock includes chats for Claude, Codex, Pi, and OMP. It does not start agents or create worktrees.
 
+Chats, messages, pins, favorites, drafts, unread status, selected chat, and sidebar width persist in a local SQLite database. On macOS the default is `~/Library/Application Support/orchestra/orchestra.db`; on Linux it is `${XDG_CONFIG_HOME:-~/.config}/orchestra/orchestra.db`. Set `ORCHESTRA_DATA_DIR` to override the directory. Closing the UI currently stops its mock activity timers; a detached engine is still planned.
+
 ## Controls
 
 | Key | Action |

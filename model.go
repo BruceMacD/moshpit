@@ -135,7 +135,7 @@ func newModel(projectPath string) model {
 func sampleChats() []chat {
 	return []chat{
 		{
-			title: "Trace the auth regression", agent: 1, model: "GPT-5.2 Codex",
+			title: "Trace the auth regression", agent: 1, model: "GPT-5.2 Codex", project: "orchestra",
 			branch: "fix/session-refresh", worktree: ".trees/session-refresh",
 			status: "working", age: "2m", changes: "2 files  +28 −6", pinned: true, runID: 1,
 			messages: []message{
@@ -148,7 +148,7 @@ func sampleChats() []chat {
 			},
 		},
 		{
-			title: "Fix the rate-limit window", agent: 0, model: "Sonnet 4.6",
+			title: "Fix the rate-limit window", agent: 0, model: "Sonnet 4.6", project: "orchestra",
 			branch: "fix/rate-window", worktree: ".trees/rate-window",
 			status: "done", age: "18m", changes: "2 files  +12 −1", unread: true,
 			messages: []message{
@@ -161,7 +161,7 @@ func sampleChats() []chat {
 			},
 		},
 		{
-			title: "Tidy the session renderer", agent: 2, model: "Claude Sonnet 4.6",
+			title: "Tidy the session renderer", agent: 2, model: "Claude Sonnet 4.6", project: "orchestra",
 			branch: "main", worktree: "Current directory", status: "ready", age: "1h", changes: "No changes",
 			messages: []message{
 				{role: "user", text: "Explain how the session renderer handles partial messages."},
@@ -170,7 +170,7 @@ func sampleChats() []chat {
 			},
 		},
 		{
-			title: "Normalize CLI events", agent: 3, model: "GPT-5.2 Codex",
+			title: "Normalize CLI events", agent: 3, model: "GPT-5.2 Codex", project: "orchestra",
 			branch: "main", worktree: "Current directory", status: "ready", age: "3h", changes: "No changes",
 			messages: []message{
 				{role: "user", text: "What should the shared event model contain?"},
