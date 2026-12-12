@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -12,7 +13,14 @@ type persistentModel struct {
 	store       *store
 	saveContext context.Context
 	saveErr     error
+	// saveGeneration counts input changes; a deferred save runs only for the latest one.
+	saveGeneration int
 }
+
+// inputSaveDelay batches saves while typing so SQLite writes never delay a keystroke.
+const inputSaveDelay = 500 * time.Millisecond
+
+type saveTickMsg struct{ generation int }
 
 func newPersistentModel(ctx context.Context, projectPath string, store *store) (persistentModel, error) {
 	m := newModel(projectPath)
@@ -53,23 +61,41 @@ func (m persistentModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.saveErr != nil {
 		return m, command
 	}
+	if tick, ok := msg.(saveTickMsg); ok {
+		if tick.generation == m.saveGeneration {
+			m.save()
+		}
+		return m, command
+	}
 	_, keyEvent := msg.(tea.KeyPressMsg)
+	_, paste := msg.(tea.PasteMsg)
 	_, mouseClick := msg.(tea.MouseClickMsg)
 	_, mouseRelease := msg.(tea.MouseReleaseMsg)
+	if keyEvent || paste || mouseClick || mouseRelease {
+		m.saveGeneration++
+		generation := m.saveGeneration
+		return m, tea.Batch(command, tea.Tick(inputSaveDelay, func(time.Time) tea.Msg {
+			return saveTickMsg{generation: generation}
+		}))
+	}
 	_, agentEvent := msg.(agentEventMsg)
 	_, agentFinished := msg.(agentFinishedMsg)
 	completed := false
 	if tick, ok := msg.(activityTickMsg); ok {
 		completed = tick.remaining == 0
 	}
-	if keyEvent || mouseClick || mouseRelease || completed || agentEvent || agentFinished {
-		if err := m.store.save(m.saveContext, m.model); err != nil {
-			err = fmt.Errorf("save sessions: %w", err)
-			m.saveErr = err
-			m.model.notice = "SQLite save failed: " + err.Error()
-		}
+	if completed || agentEvent || agentFinished {
+		m.save()
 	}
 	return m, command
+}
+
+func (m *persistentModel) save() {
+	if err := m.store.save(m.saveContext, m.model); err != nil {
+		err = fmt.Errorf("save sessions: %w", err)
+		m.saveErr = err
+		m.model.notice = "SQLite save failed: " + err.Error()
+	}
 }
 
 func (m persistentModel) View() tea.View { return m.model.View() }

@@ -14,6 +14,8 @@ Claude requires the `claude` CLI on `PATH` and an authenticated Claude Code inst
 
 Chats, messages, pins, favorites, drafts, unread status, selected chat, and sidebar width persist in a local SQLite database. On macOS the default is `~/Library/Application Support/orchestra/orchestra.db`; on Linux it is `${XDG_CONFIG_HOME:-~/.config}/orchestra/orchestra.db`. Set `ORCHESTRA_DATA_DIR` to override the directory. Closing the UI currently cancels its active Claude subprocess and stops mock activity timers; the native Claude session ID remains available for follow-up prompts after restarting. A detached engine is still planned.
 
+Terminals narrower than 70 columns, such as a phone, show one pane at a time: the chat list, or the open conversation with `‹` before its title. Tap the title or press `Tab` to return to the list.
+
 ## Controls
 
 | Key | Action |
@@ -24,13 +26,17 @@ Chats, messages, pins, favorites, drafts, unread status, selected chat, and side
 | `n` in the conversation, or `u` | Open completed-agent notifications |
 | `f` | Choose a starred harness/model pairing |
 | `Tab` | Move between the sidebar and the conversation |
+| `h` or left arrow in the conversation | Return to the chat list |
 | `j`, `k`, or arrows | Select a chat |
 | `Enter` | Open the selected chat and focus the composer |
 | `[` and `]` | Resize the sidebar |
 | Drag the sidebar divider | Resize the sidebar with the mouse |
 | Click a chat | Select and open it, with keyboard focus in the sidebar |
+| Scroll wheel or swipe | Scroll the conversation |
+| Click outside a dialog | Close it |
 | `i` or `Enter` | Edit the composer |
 | `Enter` in the composer | Run a Claude prompt or a mock prompt in other harnesses |
+| `Esc` in the composer | Return to the session list |
 | `Esc` in the conversation | Cancel the active Claude run |
 | `/new`, then `Enter` | Open the new-chat form |
 | `/fav`, then `Enter` | Star or unstar the current harness/model pairing |

@@ -5,8 +5,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/mattn/go-runewidth"
 )
 
 type agent struct {
@@ -87,7 +90,9 @@ type model struct {
 	sidebarWidth      int
 	form              sessionForm
 	showHelp          bool
+	helpScroll        int
 	showNotifications bool
+	showQuit          bool
 	notificationIndex int
 	showFavorites     bool
 	favoriteIndex     int
@@ -103,6 +108,7 @@ type model struct {
 	agentRunning      bool
 	agentStream       *agentStream
 	persistNow        bool
+	lines             *lineCache
 }
 
 type activityTickMsg struct {
@@ -129,6 +135,7 @@ type agentStream struct {
 type sidebarRow struct {
 	chatIndex int
 	y         int
+	header    string
 }
 
 const (
@@ -148,6 +155,7 @@ func newModel(projectPath string) model {
 		},
 		favorites:    []favorite{{agent: 1, model: "GPT-5.2 Codex"}},
 		sidebarWidth: 34,
+		lines:        &lineCache{},
 		notice:       "Local preview · agents run in mock mode",
 		nextRunID:    1,
 		harness:      newClaudeHarness(),
@@ -218,8 +226,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.resizeSidebar(m.sidebarWidth)
 	case tea.PasteMsg:
-		if m.focus == focusComposer && !m.form.open && !m.showHelp {
+		if m.focus == focusComposer && !m.form.open && !m.showHelp && !m.showFavorites && !m.showNotifications && !m.showQuit {
 			m.chat().insert(msg.Content)
+			m.chat().scroll = 10_000
 		}
 	case tea.KeyPressMsg:
 		quit, command := m.handleKey(msg)
@@ -241,6 +250,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.MouseReleaseMsg:
 		m.draggingSidebar = false
+	case tea.MouseWheelMsg:
+		m.handleMouseWheel(msg.Mouse())
 	}
 	return m, nil
 }
@@ -263,6 +274,7 @@ func (m *model) advanceActivity(tick activityTickMsg) tea.Cmd {
 		}
 		chat.status = "done"
 		chat.age = "now"
+		chat.scroll = 10_000
 		chat.messages = append(chat.messages, message{
 			role: "agent",
 			text: "This is a static preview. Connect an asynchronous agent backend to receive a response.",
@@ -278,6 +290,15 @@ func (m *model) advanceActivity(tick activityTickMsg) tea.Cmd {
 
 // handleKey returns whether the mock should quit and an optional asynchronous command.
 func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
+	if m.showQuit {
+		switch key.String() {
+		case "enter", "y", "ctrl+c":
+			return true, nil
+		case "esc", "n", "q":
+			m.showQuit = false
+		}
+		return false, nil
+	}
 	if m.showFavorites {
 		return m.handleFavoritesKey(key), nil
 	}
@@ -288,6 +309,10 @@ func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 		switch key.String() {
 		case "esc", "?", "q", "enter":
 			m.showHelp = false
+		case "j", "down":
+			m.helpScroll = min(m.helpMaxScroll(), m.helpScroll+1)
+		case "k", "up":
+			m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll)-1)
 		case "ctrl+c":
 			return true, nil
 		}
@@ -308,6 +333,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 		return true, nil
 	case "?":
 		m.showHelp = true
+		m.helpScroll = 0
 	case "/":
 		m.openSearch()
 	case "p":
@@ -338,16 +364,22 @@ func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 		if m.focus == focusSidebar {
 			m.moveSelection(1)
 		} else {
-			m.chat().scroll++
+			m.scrollBy(1)
 		}
 	case "k", "up":
 		if m.focus == focusSidebar {
 			m.moveSelection(-1)
 		} else {
-			m.chat().scroll = max(0, m.chat().scroll-1)
+			m.scrollBy(-1)
+		}
+	case "h", "left":
+		if m.focus == focusChat {
+			m.focus = focusSidebar
 		}
 	case "esc":
-		if m.focus == focusChat && m.chat().status == "working" && m.chat().agent == 0 {
+		if m.focus == focusSidebar {
+			m.showQuit = true
+		} else if m.focus == focusChat && m.chat().status == "working" && m.chat().agent == 0 {
 			m.cancelAgent(m.chat().runID)
 		}
 	case "enter", "l", "right":
@@ -409,10 +441,10 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 		return true, nil
 	}
 	chat := m.chat()
+	chat.scroll = 10_000
 	switch key.String() {
-	case "esc":
-		m.focus = focusChat
-	case "tab":
+	case "esc", "tab":
+		// Leaving the composer returns to the session list.
 		m.focus = focusSidebar
 	case "enter":
 		switch strings.TrimSpace(chat.draft) {
@@ -427,6 +459,8 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 		}
 	case "backspace":
 		chat.deleteBeforeCursor()
+	case "shift+backspace", "alt+backspace", "ctrl+backspace", "ctrl+w":
+		chat.deleteWordBeforeCursor()
 	case "delete":
 		chat.deleteAtCursor()
 	case "left":
@@ -467,6 +501,9 @@ func (m *model) handleSearchKey(key tea.KeyPressMsg) bool {
 			m.searchQuery = m.searchQuery[:previousRune(m.searchQuery, len(m.searchQuery))]
 			m.ensureVisibleSelection()
 		}
+	case "shift+backspace", "alt+backspace", "ctrl+backspace", "ctrl+w":
+		m.searchQuery = m.searchQuery[:previousWord(m.searchQuery, len(m.searchQuery))]
+		m.ensureVisibleSelection()
 	case "ctrl+u":
 		m.searchQuery = ""
 		m.ensureVisibleSelection()
@@ -586,7 +623,6 @@ func (m *model) send() tea.Cmd {
 	chat.messages = append(chat.messages, message{role: "user", text: text})
 	chat.draft, chat.cursor = "", 0
 	chat.scroll = 10_000
-	m.focus = focusChat
 	chat.status = "working"
 	chat.age = "now"
 	chat.unread = false
@@ -700,6 +736,11 @@ func (m *model) moveSelection(direction int) {
 func (m *model) openSelectedChat() {
 	m.focus = focusComposer
 	m.chat().unread = false
+	m.chat().scroll = 10_000
+}
+
+func (m *model) scrollBy(rows int) {
+	m.chat().scroll = max(0, min(m.maxScroll(), m.scrollOffset()+rows))
 }
 
 func (m *model) visibleChats() []int {
@@ -751,23 +792,44 @@ func (m model) runningCount() int {
 
 func (m model) sidebarRows() []sidebarRow {
 	visible := m.visibleChats()
-	rows := make([]sidebarRow, 0, len(visible))
+	all := make([]sidebarRow, 0, len(visible))
 	y := 6
 	previousPinned := false
+	selectedBottom := 0
 	for position, index := range visible {
+		header := ""
 		if m.searchQuery == "" {
 			if position == 0 && m.chats[index].pinned {
 				y++ // Blank row after PINNED.
+				header = "PINNED"
 			} else if position > 0 && previousPinned && !m.chats[index].pinned {
 				y += 3 // Blank rows around RECENT.
+				header = "RECENT"
 			}
 		}
-		if y+1 >= m.height-4 {
-			break
+		all = append(all, sidebarRow{chatIndex: index, y: y, header: header})
+		if index == m.selected {
+			selectedBottom = y + 1
 		}
-		rows = append(rows, sidebarRow{chatIndex: index, y: y})
 		previousPinned = m.chats[index].pinned
 		y += 2
+	}
+	// Chats may use rows 5 through height-5; scroll so the selected chat stays visible.
+	last := m.height - 5
+	offset := max(0, selectedBottom-last)
+	rows := make([]sidebarRow, 0, len(all))
+	for _, row := range all {
+		row.y -= offset
+		if row.y < 5 {
+			continue
+		}
+		if row.y+1 > last {
+			break
+		}
+		if row.y-2 < 5 {
+			row.header = ""
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -775,19 +837,36 @@ func (m model) sidebarRows() []sidebarRow {
 func (m *model) chat() *chat { return &m.chats[m.selected] }
 
 func (m *model) resizeSidebar(width int) {
+	if m.narrow() {
+		// The sidebar fills the screen on narrow terminals; keep the saved width for wider ones.
+		return
+	}
 	m.sidebarWidth = max(23, min(max(23, m.width-36), width))
 }
 
 func (m *model) handleMouseClick(mouse tea.Mouse) {
-	if m.form.open || m.showHelp || m.showFavorites || m.showNotifications || mouse.Button != tea.MouseLeft {
+	if mouse.Button != tea.MouseLeft {
 		return
 	}
-	distance := mouse.X - m.sidebarWidth + 1
-	if distance >= -1 && distance <= 1 {
-		m.draggingSidebar = true
+	if m.handleDialogClick(mouse) {
 		return
 	}
-	if mouse.X >= m.sidebarWidth {
+	if !m.narrow() {
+		distance := mouse.X - m.sidebarWidth + 1
+		if distance >= -1 && distance <= 1 && mouse.Y < m.height-1 {
+			m.draggingSidebar = true
+			return
+		}
+	}
+	if mouse.Y >= m.height-1 {
+		if len(m.unreadChats()) > 0 && mouse.X < m.width/2 {
+			m.showNotifications = true
+			m.notificationIndex = 0
+		}
+		return
+	}
+	if m.showConversation() && mouse.X >= m.conversationX() {
+		m.handleConversationClick(mouse)
 		return
 	}
 	m.focus = focusSidebar
@@ -800,15 +879,127 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 			m.selected = row.chatIndex
 			m.searchQuery = ""
 			m.openSelectedChat()
-			m.focus = focusSidebar
+			if !m.narrow() {
+				m.focus = focusSidebar
+			}
 			return
 		}
 	}
 	if mouse.Y == m.height-4 {
 		m.openForm()
-	} else if mouse.Y == m.height-3 {
-		m.openFavorites(false)
 	}
+}
+
+func (m *model) handleConversationClick(mouse tea.Mouse) {
+	if m.focus == focusSearch {
+		m.closeSearch()
+	}
+	if m.narrow() && mouse.Y <= 1 {
+		m.focus = focusSidebar
+		return
+	}
+	// Any click in the conversation focuses the input. Keep the reading
+	// position unless the input is scrolled out of view.
+	m.focus = focusComposer
+	if y := m.composerInputY(); y < transcriptTop || y > m.transcriptBottom() {
+		m.chat().scroll = 10_000
+	}
+}
+
+// handleDialogClick handles a click while a dialog is open and reports whether one was.
+func (m *model) handleDialogClick(mouse tea.Mouse) bool {
+	switch {
+	case m.showHelp:
+		r, _ := m.helpRect()
+		if !r.contains(mouse.X, mouse.Y) {
+			m.showHelp = false
+		}
+	case m.showFavorites:
+		r := m.favoritesRect()
+		if !r.contains(mouse.X, mouse.Y) {
+			m.showFavorites = false
+			return true
+		}
+		if index := mouse.Y - r.y - 2; index >= 0 && index < len(m.favorites) && 2+index < r.height-3 {
+			m.favoriteIndex = index
+			m.applyFavorite(m.favorites[index])
+		}
+	case m.showQuit:
+		if !m.quitRect().contains(mouse.X, mouse.Y) {
+			m.showQuit = false
+		}
+	case m.showNotifications:
+		r := m.notificationsRect()
+		if !r.contains(mouse.X, mouse.Y) {
+			m.showNotifications = false
+			return true
+		}
+		updates := m.unreadChats()
+		if index := mouse.Y - r.y - 2; index >= 0 && index < len(updates) && 2+index < r.height-3 {
+			m.notificationIndex = index
+			m.selected = updates[index]
+			m.showNotifications = false
+			m.openSelectedChat()
+		}
+	case m.form.open:
+		r, rows, _, _, _ := m.formLayout()
+		if !r.contains(mouse.X, mouse.Y) {
+			m.form.open = false
+			return true
+		}
+		row := mouse.Y - r.y
+		for field, fieldRow := range rows {
+			if row != fieldRow {
+				continue
+			}
+			m.form.field = field
+			switch field {
+			case 1:
+				x := r.x + 4
+				for i, agent := range agents {
+					labelWidth := runewidth.StringWidth("○ " + agent.name)
+					if mouse.X >= x && mouse.X < x+labelWidth {
+						m.form.agent, m.form.model = i, 0
+					}
+					x += labelWidth + m.formHarnessGap(r)
+				}
+			case 3:
+				m.form.worktree = !m.form.worktree
+			case 4:
+				m.createChat()
+			}
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (m *model) handleMouseWheel(mouse tea.Mouse) {
+	if m.form.open || m.showFavorites || m.showNotifications || m.showQuit {
+		return
+	}
+	direction := 0
+	switch mouse.Button {
+	case tea.MouseWheelDown:
+		direction = 1
+	case tea.MouseWheelUp:
+		direction = -1
+	default:
+		return
+	}
+	if m.showHelp {
+		m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll+direction))
+		return
+	}
+	if m.showConversation() && mouse.X >= m.conversationX() {
+		if m.focus == focusComposer {
+			m.focus = focusChat
+		}
+		m.scrollBy(direction * 2)
+		return
+	}
+	m.moveSelection(direction)
 }
 
 func (c *chat) insert(text string) {
@@ -823,6 +1014,33 @@ func (c *chat) deleteBeforeCursor() {
 	start := previousRune(c.draft, c.cursor)
 	c.draft = c.draft[:start] + c.draft[c.cursor:]
 	c.cursor = start
+}
+
+// deleteWordBeforeCursor deletes back to the start of the previous word,
+// including any spaces between that word and the cursor.
+func (c *chat) deleteWordBeforeCursor() {
+	start := previousWord(c.draft, c.cursor)
+	c.draft = c.draft[:start] + c.draft[c.cursor:]
+	c.cursor = start
+}
+
+// previousWord returns the byte offset where the word before offset begins.
+func previousWord(text string, offset int) int {
+	for offset > 0 {
+		start := previousRune(text, offset)
+		if r, _ := utf8.DecodeRuneInString(text[start:]); !unicode.IsSpace(r) {
+			break
+		}
+		offset = start
+	}
+	for offset > 0 {
+		start := previousRune(text, offset)
+		if r, _ := utf8.DecodeRuneInString(text[start:]); unicode.IsSpace(r) {
+			break
+		}
+		offset = start
+	}
+	return offset
 }
 
 func (c *chat) deleteAtCursor() {
