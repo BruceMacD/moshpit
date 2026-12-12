@@ -2,11 +2,13 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 )
@@ -75,6 +77,11 @@ type cell struct {
 	style int // index into canvasStyles; unstyled when -1
 }
 
+// A styleSpan overrides the line's base style in columns [start, end).
+type styleSpan struct {
+	start, end, style int
+}
+
 // ansiStyle is a style pre-rendered as the escape sequences around its text,
 // so the canvas can write runs of cells without calling lipgloss per cell.
 type ansiStyle struct{ prefix, suffix string }
@@ -88,19 +95,27 @@ var (
 type styleKey struct {
 	role  string
 	agent int
+	token chroma.TokenType
 }
 
 func styleID(role string, agentIndex int) int {
-	canvasStylesMu.Lock()
-	defer canvasStylesMu.Unlock()
 	if role != "agent" {
 		agentIndex = 0
 	}
-	key := styleKey{role, agentIndex}
+	return styleKey{role: role, agent: agentIndex}.id()
+}
+
+func (key styleKey) id() int {
+	canvasStylesMu.Lock()
+	defer canvasStylesMu.Unlock()
 	if id, ok := canvasStyleIDs[key]; ok {
 		return id
 	}
-	rendered := newStyles().role(role, agentIndex).Render("X")
+	style := newStyles().role(key.role, key.agent)
+	if key.token != 0 {
+		style = syntaxStyle(style, key.token)
+	}
+	rendered := style.Render("X")
 	marker := strings.Index(rendered, "X")
 	canvasStyles = append(canvasStyles, ansiStyle{rendered[:marker], rendered[marker+1:]})
 	canvasStyleIDs[key] = len(canvasStyles) - 1
@@ -127,7 +142,7 @@ func newCanvas(width, height int) *canvas {
 	return &canvas{rows: rows, width: width, inputX: -1, inputY: -1}
 }
 
-func (c *canvas) put(y, x int, text, role string, width int, agentIndex int) {
+func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spans ...styleSpan) {
 	if y < 0 || y >= len(c.rows) || x >= c.width {
 		return
 	}
@@ -142,25 +157,31 @@ func (c *canvas) put(y, x int, text, role string, width int, agentIndex int) {
 	if available <= 0 {
 		return
 	}
-	text = ansi.Truncate(text, available, "")
-	text += strings.Repeat(" ", max(0, available-runewidth.StringWidth(text)))
 	style := styleID(role, agentIndex)
 	column := 0
-	for _, r := range text {
-		charWidth := runewidth.RuneWidth(r)
-		if charWidth == 0 && column > 0 {
-			c.rows[y][left+column-1].text += string(r)
+	for len(text) > 0 && column < available {
+		cluster, charWidth := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+		text = text[len(cluster):]
+		if charWidth == 0 {
 			continue
 		}
-		if column+max(1, charWidth) > available {
+		if column+charWidth > available {
 			break
 		}
 		index := left + column
-		c.rows[y][index] = cell{text: string(r), style: style}
+		c.rows[y][index] = cell{text: cluster, style: style}
 		for offset := 1; offset < charWidth; offset++ {
 			c.rows[y][index+offset] = cell{style: style}
 		}
-		column += max(1, charWidth)
+		column += charWidth
+	}
+	for ; column < available; column++ {
+		c.rows[y][left+column] = cell{text: " ", style: style}
+	}
+	for _, span := range spans {
+		for col := span.start; col < min(span.end, available); col++ {
+			c.rows[y][left+col].style = span.style
+		}
 	}
 }
 
@@ -351,45 +372,48 @@ func (m model) sidebar(c *canvas) {
 }
 
 type transcriptLine struct {
-	text string
-	role string
+	text  string
+	role  string
+	spans []styleSpan
 }
 
 // lineCache keeps the last transcript layout. Layout helpers run several
 // times per keypress and frame, and rewrapping a long chat each time is slow.
 type lineCache struct {
-	key   lineCacheKey
-	lines []transcriptLine
+	key      lineCacheKey
+	messages []message
+	lines    []transcriptLine
+	blocks   map[codeBlock][]transcriptLine
 }
 
 type lineCacheKey struct {
-	selected, agent, inner, messages, bytes int
-	expanded                                bool
+	selected, agent, inner int
+	expanded               bool
 }
 
 // transcriptLines lays out the selected chat's messages for the conversation width.
 func (m model) transcriptLines() []transcriptLine {
 	chat := m.chats[m.selected]
 	_, inner := m.conversationLayout()
-	key := lineCacheKey{selected: m.selected, agent: chat.agent, inner: inner, messages: len(chat.messages), expanded: m.expanded}
-	for _, message := range chat.messages {
-		key.bytes += len(message.text) + len(message.role)
-	}
-	if m.lines != nil && m.lines.key == key && m.lines.lines != nil {
+	key := lineCacheKey{selected: m.selected, agent: chat.agent, inner: inner, expanded: m.expanded}
+	if m.lines != nil && m.lines.key == key && slices.Equal(m.lines.messages, chat.messages) {
 		return m.lines.lines
 	}
 	lines := m.layoutTranscript(chat, inner)
 	if m.lines != nil {
 		m.lines.key, m.lines.lines = key, lines
+		m.lines.messages = slices.Clone(chat.messages)
 	}
 	return lines
 }
 
 func (m model) layoutTranscript(chat chat, inner int) []transcriptLine {
 	var lines []transcriptLine
+	// Keep only blocks still in the transcript as a streamed reply grows.
+	blocks := make(map[codeBlock][]transcriptLine)
 	add := func(role string, rows ...string) {
 		for _, row := range rows {
-			lines = append(lines, transcriptLine{row, role})
+			lines = append(lines, transcriptLine{text: row, role: role})
 		}
 	}
 	if len(chat.messages) == 0 {
@@ -407,7 +431,7 @@ func (m model) layoutTranscript(chat chat, inner int) []transcriptLine {
 			// User messages sit on the same lighter background as the focused input.
 			// Pad them like the input box: a shaded row above and below, two columns in.
 			add("input", "")
-			add("input", hanging("  ", "  ", message.text, inner-2)...)
+			lines = append(lines, m.messageLines(message.text, "input", inner, blocks)...)
 			add("input", "")
 		case "thinking":
 			if inner >= 48 {
@@ -422,9 +446,12 @@ func (m model) layoutTranscript(chat chat, inner int) []transcriptLine {
 				add("subtle", hanging("  ", "  ", "Tool activity · read, edit, shell", inner)...)
 			}
 		default:
-			add("text", wrap(message.text, inner)...)
+			lines = append(lines, m.messageLines(message.text, "text", inner, blocks)...)
 		}
 		add("text", "")
+	}
+	if m.lines != nil {
+		m.lines.blocks = blocks
 	}
 	return lines
 }
@@ -455,7 +482,8 @@ func (m model) transcript(c *canvas) {
 		if y > m.transcriptBottom() {
 			break
 		}
-		c.put(y, x+margin, lines[i].text, lines[i].role, inner, 0)
+		line := lines[i]
+		c.put(y, x+margin, line.text, line.role, inner, 0, line.spans...)
 	}
 }
 
@@ -886,19 +914,19 @@ var helpEntries = []helpEntry{
 }
 
 func (m model) helpLines(inner int) []transcriptLine {
-	lines := []transcriptLine{{"Keyboard controls", "title"}, {"", "muted"}}
+	lines := []transcriptLine{{text: "Keyboard controls", role: "title"}, {role: "muted"}}
 	columns := true
 	for _, entry := range helpEntries {
 		columns = columns && 17+runewidth.StringWidth(entry.description) <= inner
 	}
 	for _, entry := range helpEntries {
 		if columns {
-			lines = append(lines, transcriptLine{fmt.Sprintf("%-17s%s", entry.key, entry.description), "text"})
+			lines = append(lines, transcriptLine{text: fmt.Sprintf("%-17s%s", entry.key, entry.description), role: "text"})
 			continue
 		}
-		lines = append(lines, transcriptLine{entry.key, "text"})
+		lines = append(lines, transcriptLine{text: entry.key, role: "text"})
 		for _, row := range wrap(entry.description, max(1, inner-2)) {
-			lines = append(lines, transcriptLine{"  " + row, "muted"})
+			lines = append(lines, transcriptLine{text: "  " + row, role: "muted"})
 		}
 	}
 	return lines
