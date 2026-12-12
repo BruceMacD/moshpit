@@ -207,6 +207,11 @@ func TestSQLiteSaveFailureIsReported(t *testing.T) {
 	s.close()
 	updated, _ := persistent.Update(keyPress("p"))
 	persistent = updated.(persistentModel)
+	if persistent.saveErr != nil {
+		t.Fatal("a keypress saved synchronously instead of after the input delay")
+	}
+	updated, _ = persistent.Update(saveTickMsg{generation: persistent.saveGeneration})
+	persistent = updated.(persistentModel)
 	if persistent.saveErr == nil || !strings.Contains(persistent.model.notice, "SQLite save failed") {
 		t.Fatal("closed database did not surface a save error")
 	}

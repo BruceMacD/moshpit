@@ -70,8 +70,8 @@ func TestEnterOpensChatComposer(t *testing.T) {
 	if cursor == nil {
 		t.Fatal("Enter did not place the cursor in the composer")
 	}
-	if cursor.Y != m.composerScreenY()+1 || cursor.X != m.composerInputX() {
-		t.Fatalf("composer cursor = (%d, %d), want (%d, %d)", cursor.X, cursor.Y, m.composerInputX(), m.composerScreenY()+1)
+	if cursor.Y != m.composerInputY() || cursor.X != m.composerInputX() {
+		t.Fatalf("composer cursor = (%d, %d), want (%d, %d)", cursor.X, cursor.Y, m.composerInputX(), m.composerInputY())
 	}
 	c := newCanvas(m.width, m.height)
 	m.composer(c)
@@ -85,8 +85,8 @@ func TestEnterOpensChatComposer(t *testing.T) {
 		t.Fatalf("draft after opening chat = %q", m.chat().draft)
 	}
 	press(&m, "esc")
-	if m.focus != focusChat {
-		t.Fatalf("Esc focus = %v, want conversation", m.focus)
+	if m.focus != focusSidebar {
+		t.Fatalf("Esc focus = %v, want the session list", m.focus)
 	}
 }
 
@@ -339,11 +339,11 @@ func TestComposerFollowsUserMessage(t *testing.T) {
 	m.chat().status = "working"
 	m.focus = focusComposer
 	cursor := m.View().Cursor
-	if cursor == nil || cursor.Y != m.composerScreenY()+1 {
-		t.Fatalf("composer cursor = %+v, want input row %d", cursor, m.composerScreenY()+1)
+	if cursor == nil || cursor.Y != m.composerInputY() {
+		t.Fatalf("composer cursor = %+v, want input row %d", cursor, m.composerInputY())
 	}
 	plain := ansi.Strip(m.View().Content)
-	prompt := strings.Index(plain, "You  Investigate the cache")
+	prompt := strings.Index(plain, " Investigate the cache")
 	input := strings.Index(plain, "Ask anything")
 	if prompt < 0 || input < 0 || input <= prompt {
 		t.Fatal("composer does not follow the user message")
@@ -482,5 +482,253 @@ func TestViewPreservesWideCharactersAndBoundaries(t *testing.T) {
 		if !strings.Contains(plain, want) {
 			t.Errorf("view does not contain %q", want)
 		}
+	}
+}
+
+func resized(m model, width, height int) model {
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	return updated.(model)
+}
+
+func click(m *model, x, y int) {
+	updated, _ := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	*m = updated.(model)
+}
+
+func plainRows(m model) []string {
+	return strings.Split(ansi.Strip(m.View().Content), "\n")
+}
+
+func TestNarrowLayoutShowsOnePane(t *testing.T) {
+	m := resized(testModel(), 44, 24)
+	m.sidebarWidth = 34
+	rows := strings.Join(plainRows(m), "\n")
+	if strings.Contains(rows, "│") || !strings.Contains(rows, "Trace the auth regression") || strings.Contains(rows, "Ask anything") {
+		t.Fatalf("narrow sidebar is not shown alone:\n%s", rows)
+	}
+	press(&m, "enter")
+	rows = strings.Join(plainRows(m), "\n")
+	if strings.Contains(rows, "Search chats") || !strings.Contains(rows, "‹ Trace the auth regression") || !strings.Contains(rows, "Ask anything") {
+		t.Fatalf("narrow conversation is not shown alone:\n%s", rows)
+	}
+	cursor := m.View().Cursor
+	if cursor == nil || cursor.X != m.composerInputX() || cursor.Y != m.composerInputY() || cursor.Y >= m.height-1 {
+		t.Fatalf("narrow composer cursor = %+v", cursor)
+	}
+	m.focus = focusChat
+	click(&m, 3, 1)
+	if m.focus != focusSidebar {
+		t.Fatalf("clicking the back title gave focus %v", m.focus)
+	}
+	click(&m, 5, m.sidebarRows()[1].y)
+	if m.selected != 1 || m.focus != focusComposer {
+		t.Fatalf("narrow chat click selected %d with focus %v", m.selected, m.focus)
+	}
+	if m = resized(m, 120, 38); m.sidebarWidth != 34 {
+		t.Fatalf("narrow terminal changed the saved sidebar width to %d", m.sidebarWidth)
+	}
+}
+
+func TestRowsFitEveryTerminalSize(t *testing.T) {
+	for _, size := range [][2]int{{120, 38}, {80, 24}, {60, 30}, {44, 20}, {32, 14}} {
+		m := resized(testModel(), size[0], size[1])
+		check := func(state string) {
+			t.Helper()
+			rows := plainRows(m)
+			if len(rows) != m.height {
+				t.Fatalf("%dx%d %s: %d rows", m.width, m.height, state, len(rows))
+			}
+			for i, row := range rows {
+				if width := ansi.StringWidth(row); width != m.width {
+					t.Fatalf("%dx%d %s: row %d is %d cells: %q", m.width, m.height, state, i, width, row)
+				}
+			}
+		}
+		check("sidebar")
+		press(&m, "enter")
+		check("composer")
+		press(&m, "esc")
+		press(&m, "?")
+		check("help")
+		press(&m, "esc")
+		press(&m, "n")
+		check("form")
+		r, _, _, _, _ := m.formLayout()
+		rows := plainRows(m)
+		for y := r.y; y < r.y+r.height; y++ {
+			row := []rune(rows[y])
+			left, right := string(row[r.x]), string(row[r.x+r.width-1])
+			want := [2]string{"│", "│"}
+			if y == r.y {
+				want = [2]string{"╭", "╮"}
+			} else if y == r.y+r.height-1 {
+				want = [2]string{"╰", "╯"}
+			}
+			if left != want[0] || right != want[1] {
+				t.Fatalf("%dx%d form border is broken on row %d: %q", m.width, m.height, y, rows[y])
+			}
+		}
+	}
+}
+
+func TestComposerFollowsExpandedToolActivity(t *testing.T) {
+	m := testModel()
+	m.focus = focusChat
+	m.expanded = true
+	m.chat().scroll = 10_000
+	rows := plainRows(m)
+	composer := m.composerScreenY()
+	last := -1
+	for i, row := range rows {
+		if strings.Contains(row, "five session tests pass") {
+			last = i
+		}
+	}
+	if last < 0 || composer <= last || !strings.Contains(rows[composer], "Codex") {
+		t.Fatalf("composer at row %d overlaps transcript ending at row %d", composer, last)
+	}
+	m.chat().messages = nil
+	rows = plainRows(m)
+	if !strings.Contains(strings.Join(rows, "\n"), "Write a prompt below") {
+		t.Fatal("composer covers the empty-chat hint")
+	}
+}
+
+func TestComposerStaysVisibleOnShortTerminal(t *testing.T) {
+	m := resized(testModel(), 80, 24)
+	press(&m, "enter")
+	if y := m.composerInputY(); y > m.height-2 || !strings.Contains(plainRows(m)[y], "Ask anything") {
+		t.Fatalf("composer input row %d is not visible", y)
+	}
+	m.focus = focusChat
+	press(&m, "k")
+	if m.chat().scroll != m.maxScroll()-1 {
+		t.Fatalf("scrolling up moved to %d, want %d", m.chat().scroll, m.maxScroll()-1)
+	}
+	updated, _ := m.Update(tea.MouseWheelMsg{X: 50, Y: 10, Button: tea.MouseWheelUp})
+	m = updated.(model)
+	if m.chat().scroll != m.maxScroll()-3 {
+		t.Fatalf("wheel scroll = %d, want %d", m.chat().scroll, m.maxScroll()-3)
+	}
+}
+
+func TestSidebarKeepsSelectionVisible(t *testing.T) {
+	m := resized(testModel(), 40, 14)
+	for range len(m.chats) {
+		press(&m, "j")
+	}
+	found := false
+	for _, row := range m.sidebarRows() {
+		found = found || row.chatIndex == m.selected
+	}
+	if !found {
+		t.Fatalf("selected chat %d is not in the visible sidebar rows", m.selected)
+	}
+}
+
+func TestDialogsCloseOnOutsideClickAndApplyItems(t *testing.T) {
+	m := testModel()
+	press(&m, "?")
+	click(&m, 0, 0)
+	if m.showHelp {
+		t.Fatal("clicking outside help did not close it")
+	}
+	m.focus = focusChat
+	press(&m, "u")
+	r := m.notificationsRect()
+	click(&m, r.x+5, r.y+2)
+	if m.showNotifications || m.selected != 1 || m.focus != focusComposer {
+		t.Fatalf("clicking an update: open %v, selected %d, focus %v", m.showNotifications, m.selected, m.focus)
+	}
+}
+
+func TestWrapKeepsWords(t *testing.T) {
+	rows := hanging("Thought process  ·  ", "     ", "I’ll trace the refresh path and compare token expiry with session expiry.", 40)
+	want := []string{"Thought process  ·  I’ll trace the", "     refresh path and compare token", "     expiry with session expiry."}
+	if strings.Join(rows, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("hanging wrap = %q", rows)
+	}
+}
+
+func TestEscInSessionListConfirmsQuit(t *testing.T) {
+	m := testModel()
+	if quit, _ := m.handleKey(keyPress("esc")); quit || !m.showQuit {
+		t.Fatalf("Esc in the list: quit %v, confirm shown %v", quit, m.showQuit)
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "Quit now?") {
+		t.Fatal("quit confirmation is not visible")
+	}
+	if quit, _ := m.handleKey(keyPress("esc")); quit || m.showQuit {
+		t.Fatalf("Esc in the confirmation: quit %v, confirm shown %v", quit, m.showQuit)
+	}
+	m.handleKey(keyPress("esc"))
+	if quit, _ := m.handleKey(keyPress("enter")); !quit {
+		t.Fatal("Enter did not confirm quitting")
+	}
+	m = testModel()
+	m.focus = focusComposer
+	m.handleKey(keyPress("esc"))
+	if m.showQuit || m.focus != focusSidebar {
+		t.Fatalf("Esc in the composer: confirm shown %v, focus %v", m.showQuit, m.focus)
+	}
+}
+
+func TestSendingKeepsComposerFocus(t *testing.T) {
+	m := testModel()
+	m.selected = 2
+	m.focus = focusComposer
+	m.chat().insert("Explain the renderer")
+	press(&m, "enter")
+	if m.focus != focusComposer || m.chat().status != "working" {
+		t.Fatalf("after sending: focus %v, status %q", m.focus, m.chat().status)
+	}
+	if cursor := m.View().Cursor; cursor == nil || cursor.Y != m.composerInputY() {
+		t.Fatalf("composer cursor after sending = %+v", cursor)
+	}
+}
+
+func TestShiftBackspaceDeletesWord(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	m.chat().insert("fix the héllo  wörld")
+	for _, key := range []tea.KeyPressMsg{
+		{Code: tea.KeyBackspace, Mod: tea.ModShift},
+		{Code: tea.KeyBackspace, Mod: tea.ModAlt},
+	} {
+		updated, _ := m.Update(key)
+		m = updated.(model)
+	}
+	if m.chat().draft != "fix the " || m.chat().cursor != len("fix the ") {
+		t.Fatalf("after deleting two words: %q at %d", m.chat().draft, m.chat().cursor)
+	}
+	m.chat().cursor = len("fix")
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModShift})
+	m = updated.(model)
+	if m.chat().draft != " the " || m.chat().cursor != 0 {
+		t.Fatalf("deleting a word mid-draft left %q at %d", m.chat().draft, m.chat().cursor)
+	}
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModShift})
+	m = updated.(model)
+	if m.chat().draft != " the " {
+		t.Fatalf("deleting at the start changed the draft to %q", m.chat().draft)
+	}
+}
+
+func TestClickingConversationFocusesInput(t *testing.T) {
+	m := resized(testModel(), 120, 38)
+	m.focus = focusSidebar
+	click(&m, 60, m.height-3)
+	if m.focus != focusComposer {
+		t.Fatalf("clicking below the input gave focus %v", m.focus)
+	}
+	m = resized(testModel(), 80, 20)
+	m.selected = 1
+	m.chat().scroll = 0
+	click(&m, 50, 6)
+	if m.focus != focusComposer || m.View().Cursor == nil {
+		t.Fatalf("clicking a message: focus %v, cursor %v", m.focus, m.View().Cursor)
+	}
+	if y := m.composerInputY(); y > m.transcriptBottom() {
+		t.Fatalf("focused input row %d is off screen", y)
 	}
 }
