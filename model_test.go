@@ -11,6 +11,27 @@ import (
 func testModel() model {
 	m := newModel("/repo")
 	m.harness = fakeHarness{}
+	m.projects = append(m.projects, project{"website", "/git/website"})
+	m.models[codex] = append(m.models[codex], "gpt-test")
+	m.models[pi] = append(m.models[pi], "test/model")
+	m.favorites = []favorite{{codex, "gpt-test"}}
+	m.chats = []chat{
+		{id: 1, agent: codex, model: "gpt-test", title: "Trace the auth regression", status: "working", pinned: true, runID: 1,
+			messages: []message{
+				{"user", "Investigate the login timeout."},
+				{"thinking", "Check the millisecond timestamps and compare expiry with the refresh window."},
+				{"tool", "Read auth.go"},
+				{"result", "time.Now().Unix()"},
+				{"agent", "The refresh handler uses seconds for a millisecond timestamp. The wrong unit triggers an early logout."},
+				{"tool", "Run go test ./..."},
+				{"agent", "Fixed the unit mismatch. All five session tests pass."},
+			}},
+		{id: 2, agent: claude, model: "Sonnet", title: "Fix the rate-limit window", status: "done", unread: true, messages: []message{{"user", "Check the millisecond boundary."}}},
+		{id: 3, agent: pi, model: "test/model", title: "Tidy the session renderer", status: "ready"},
+		{id: 4, agent: pi, model: "test/model", title: "Normalize CLI events", status: "ready"},
+	}
+	m.nextChatID = 4
+	m.nextRunID = 1
 	m.width, m.height = 120, 38
 	return m
 }
@@ -62,6 +83,7 @@ func TestSidebarNewChatShortcut(t *testing.T) {
 
 func TestEnterOpensChatComposer(t *testing.T) {
 	m := testModel()
+	m.chat().status = "ready"
 	press(&m, "enter")
 	if m.focus != focusComposer {
 		t.Fatalf("Enter focus = %v, want composer", m.focus)
@@ -106,7 +128,7 @@ func TestSlashCommandCreatesSession(t *testing.T) {
 		press(&m, "tab")
 	}
 	press(&m, "enter")
-	if m.form.open || len(m.chats) != 5 || m.chat().title != "New session 5" {
+	if m.form.open || len(m.chats) != 5 || m.chat().title != "New chat" {
 		t.Fatalf("session form did not create a chat: %+v", m.chat())
 	}
 }
@@ -166,11 +188,13 @@ func TestSearchFiltersAndSelectsChats(t *testing.T) {
 
 func TestFavoritePairingCanBeAddedAndApplied(t *testing.T) {
 	m := testModel()
-	m.chat().agent, m.chat().model = 3, "Kimi K2.5"
+	m.chat().status = "ready"
+	m.chat().messages = nil
+	m.chat().agent, m.chat().model = pi, "test/model"
 	m.focus = focusComposer
 	m.chat().insert("/fav")
 	press(&m, "enter")
-	if !m.isFavorite(3, "Kimi K2.5") {
+	if !m.isFavorite(pi, "test/model") {
 		t.Fatal("/fav did not star current harness/model")
 	}
 	m.chat().agent, m.chat().model = 0, "Haiku 4.5"
@@ -179,11 +203,11 @@ func TestFavoritePairingCanBeAddedAndApplied(t *testing.T) {
 	if !m.showFavorites {
 		t.Fatal("f did not open favorites")
 	}
-	for m.favorites[m.favoriteIndex].agent != 3 {
+	for m.favorites[m.favoriteIndex].agent != pi {
 		press(&m, "down")
 	}
 	press(&m, "enter")
-	if m.showFavorites || m.chat().agent != 3 || m.chat().model != "Kimi K2.5" {
+	if m.showFavorites || m.chat().agent != pi || m.chat().model != "test/model" {
 		t.Fatalf("favorite was not applied: %+v", m.chat())
 	}
 }
@@ -193,12 +217,12 @@ func TestFavoriteCanBeAppliedInNewSessionForm(t *testing.T) {
 	m.openForm()
 	press(&m, "f")
 	press(&m, "enter")
-	if m.form.agent != 1 || agents[m.form.agent].models[m.form.model] != "GPT-5.2 Codex" {
+	if m.form.agent != 1 || m.models[m.form.agent][m.form.model] != "gpt-test" {
 		t.Fatalf("form did not use favorite: %+v", m.form)
 	}
 }
 
-func TestMockRunNotifiesWhenAnotherChatFinishes(t *testing.T) {
+func TestRunNotifiesWhenAnotherChatFinishes(t *testing.T) {
 	m := testModel()
 	m.selected = 1
 	m.chats[1].status, m.chats[1].unread = "ready", false
@@ -209,7 +233,7 @@ func TestMockRunNotifiesWhenAnotherChatFinishes(t *testing.T) {
 		t.Fatal("prompt did not start a working agent")
 	}
 	m.selected = 2
-	updated, next := m.Update(activityTickMsg{runID: m.chats[1].runID, remaining: 0})
+	updated, next := m.Update(agentFinishedMsg{runID: m.chats[1].runID})
 	m = updated.(model)
 	if next != nil || m.chats[1].status != "done" || !m.chats[1].unread {
 		t.Fatalf("completion did not notify: %+v", m.chats[1])
@@ -229,24 +253,24 @@ func TestWorkingRunCannotBeSubmittedTwice(t *testing.T) {
 	m.chat().draft = "another prompt"
 	command := m.send()
 	if command != nil || m.chat().draft != "another prompt" || m.notice != "This agent is already working" {
-		t.Fatal("working agent accepted a concurrent mock prompt")
+		t.Fatal("working agent accepted a concurrent prompt")
 	}
 }
 
 func TestNewFormCreatesPiSessionWithoutWorktree(t *testing.T) {
 	m := testModel()
 	m.openForm()
-	for _, key := range []string{"right", "tab", "right", "right", "tab", "right", "tab", "space", "tab", "enter"} {
+	for _, key := range []string{"right", "tab", "right", "right", "tab", "right", "tab", "tab", "enter"} {
 		press(&m, key)
 	}
 	if len(m.chats) != 5 {
 		t.Fatalf("got %d chats, want 5", len(m.chats))
 	}
 	got := m.chat()
-	if got.title != "New session 5" || got.project != "website" || got.projectPath != "~/git/website" {
+	if got.title != "New chat" || got.project != "website" || got.projectPath != "/git/website" {
 		t.Errorf("wrong project session: %+v", got)
 	}
-	if got.agent != 2 || got.model != "GPT-5.2" {
+	if got.agent != 2 || got.model != "test/model" {
 		t.Errorf("wrong harness or model: %+v", got)
 	}
 	if got.worktree != "Current directory" || m.form.open {
@@ -282,7 +306,7 @@ func TestDirectCreateUsesSelectedHarness(t *testing.T) {
 	press(&m, "tab")
 	press(&m, "left")
 	press(&m, "ctrl+enter")
-	if got := m.chat(); got.title != "New session 5" || got.agent != 3 || got.worktree != ".trees/session-5" {
+	if got := m.chat(); got.title != "New chat" || got.agent != pi || got.worktree != "Current directory" {
 		t.Fatalf("wrong directly created session: %+v", got)
 	}
 }
@@ -317,7 +341,7 @@ func TestComposerHasSingleStatusDividerAndClearInput(t *testing.T) {
 	m.chats[0].agent = 0
 	m.chats[0].model = "Sonnet 4.6"
 	m.chats[0].worktree = ".trees/session-7"
-	m.chats[0].branch = "orchestra/session-7"
+
 	m.focus = focusComposer
 	plain := ansi.Strip(m.View().Content)
 	for _, want := range []string{"Claude", ".trees/", "Ask anything"} {
@@ -344,13 +368,13 @@ func TestComposerFollowsUserMessage(t *testing.T) {
 	}
 	plain := ansi.Strip(m.View().Content)
 	prompt := strings.Index(plain, " Investigate the cache")
-	input := strings.Index(plain, "Ask anything")
+	input := strings.Index(plain, "Draft a follow-up")
 	if prompt < 0 || input < 0 || input <= prompt {
 		t.Fatal("composer does not follow the user message")
 	}
 }
 
-func TestComposerAddsMockExchange(t *testing.T) {
+func TestComposerAddsStreamedExchange(t *testing.T) {
 	m := testModel()
 	m.chats[0].status = "ready"
 	m.focus = focusComposer
@@ -360,11 +384,11 @@ func TestComposerAddsMockExchange(t *testing.T) {
 	if got := messages[len(messages)-1]; got.role != "user" || got.text != "Investigate the cache" {
 		t.Errorf("wrong prompt: %+v", got)
 	}
-	updated, _ := m.Update(activityTickMsg{runID: m.chat().runID, remaining: 0})
+	updated, _ := m.Update(agentEventMsg{runID: m.chat().runID, events: []harnessEvent{{kind: "text", text: "Hello"}, {kind: "text", text: " world"}}})
 	m = updated.(model)
 	messages = m.chat().messages
-	if got := messages[len(messages)-1]; got.role != "agent" || !strings.Contains(got.text, "static preview") {
-		t.Errorf("wrong mock response: %+v", got)
+	if got := messages[len(messages)-1]; got.role != "agent" || got.text != "Hello world" {
+		t.Errorf("wrong streamed response: %+v", got)
 	}
 }
 
@@ -461,7 +485,7 @@ func TestViewShowsActivityFeatures(t *testing.T) {
 	m.closeSearch()
 	m.openFavorites(false)
 	plain = ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "Starred pairings") || !strings.Contains(plain, "GPT-5.2 Codex") {
+	if !strings.Contains(plain, "Starred pairings") || !strings.Contains(plain, "gpt-test") {
 		t.Error("favorite picker is not visible")
 	}
 }
@@ -478,7 +502,7 @@ func TestViewPreservesWideCharactersAndBoundaries(t *testing.T) {
 		t.Error("view did not configure the terminal interface")
 	}
 	plain := ansi.Strip(view.Content)
-	for _, want := range []string{"◇ orchestra", "1 running", "Trace the auth regression", "Codex", "Claude", "Pi", "OMP", "Thought process", "Ask anything"} {
+	for _, want := range []string{"◇ orchestra", "1 running", "Trace the auth regression", "Codex", "Claude", "Pi", "Thought process", "Draft a follow-up"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("view does not contain %q", want)
 		}
@@ -501,6 +525,7 @@ func plainRows(m model) []string {
 
 func TestNarrowLayoutShowsOnePane(t *testing.T) {
 	m := resized(testModel(), 44, 24)
+	m.chat().status = "ready"
 	m.sidebarWidth = 34
 	rows := strings.Join(plainRows(m), "\n")
 	if strings.Contains(rows, "│") || !strings.Contains(rows, "Trace the auth regression") || strings.Contains(rows, "Ask anything") {
@@ -573,6 +598,7 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 
 func TestComposerFollowsExpandedToolActivity(t *testing.T) {
 	m := testModel()
+	m.chat().status = "ready"
 	m.focus = focusChat
 	m.expanded = true
 	m.chat().scroll = 10_000
@@ -596,6 +622,7 @@ func TestComposerFollowsExpandedToolActivity(t *testing.T) {
 
 func TestComposerStaysVisibleOnShortTerminal(t *testing.T) {
 	m := resized(testModel(), 80, 24)
+	m.chat().status = "ready"
 	press(&m, "enter")
 	if y := m.composerInputY(); y > m.height-2 || !strings.Contains(plainRows(m)[y], "Ask anything") {
 		t.Fatalf("composer input row %d is not visible", y)

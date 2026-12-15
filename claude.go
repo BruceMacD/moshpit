@@ -1,166 +1,139 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"os/exec"
-	"path/filepath"
+	"strconv"
 	"strings"
 )
 
-type harnessEvent struct {
-	kind      string
-	text      string
-	sessionID string
-}
-
-type harness interface {
-	run(context.Context, harnessRequest, func(harnessEvent)) error
-	cancel(int)
-}
-
-type harnessRequest struct {
-	runID     int
-	prompt    string
-	model     string
-	directory string
-	sessionID string
-}
-
-type claudeHarness struct {
-	runs *runProcesses
-}
-
-func newClaudeHarness() *claudeHarness {
-	return &claudeHarness{runs: newRunProcesses()}
-}
-
-func (h *claudeHarness) run(ctx context.Context, request harnessRequest, emit func(harnessEvent)) error {
-	args := []string{
-		"--print", "--output-format", "stream-json", "--verbose",
-		"--include-partial-messages", "--permission-prompts", "none",
-		"--model", claudeModel(request.model),
+func runClaude(ctx context.Context, req harnessRequest, emit func(harnessEvent)) error {
+	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json",
+		"--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio"}
+	if req.model != "" {
+		args = append(args, "--model", claudeModel(req.model))
 	}
-	if request.sessionID != "" {
-		args = append(args, "--resume", request.sessionID)
+	if req.sessionID != "" {
+		args = append(args, "--resume", req.sessionID)
 	}
-	args = append(args, request.prompt)
-	command := exec.CommandContext(ctx, "claude", args...)
-	command.Dir = request.directory
-	stdout, err := command.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	if err := command.Start(); err != nil {
-		return fmt.Errorf("start Claude Code: %w", err)
-	}
-	h.runs.add(request.runID, command)
-	defer h.runs.remove(request.runID)
-	streamErr := readClaudeStream(stdout, emit)
-	waitErr := command.Wait()
-	if streamErr != nil {
-		return streamErr
-	}
-	if waitErr != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			detail = waitErr.Error()
+	return runCLI(ctx, req.directory, "claude", args, func(w wire) error {
+		if err := w.Encode(object{"type": "user", "message": object{"role": "user", "content": req.prompt}}); err != nil {
+			return err
 		}
-		return errors.New(detail)
-	}
-	return nil
+		w.approve = req.approve
+		return w.claudeStream(emit)
+	})
 }
-
-func (h *claudeHarness) cancel(runID int) { h.runs.cancel(runID) }
 
 func claudeModel(model string) string {
-	switch {
-	case strings.HasPrefix(model, "Sonnet"):
-		return "sonnet"
-	case strings.HasPrefix(model, "Opus"):
-		return "opus"
-	case strings.HasPrefix(model, "Haiku"):
-		return "haiku"
-	default:
-		return model
+	alias := legacyClaudeLabel(model)
+	if alias == "Sonnet" || alias == "Opus" || alias == "Haiku" {
+		return strings.ToLower(alias)
 	}
+	return model
 }
 
-func readClaudeStream(reader io.Reader, emit func(harnessEvent)) error {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
-	for scanner.Scan() {
+func (w wire) claudeStream(emit func(harnessEvent)) error {
+	session := ""
+	pending := partials{}
+	hasText := false
+	blockIndex := 0
+	for {
 		var frame struct {
-			Type      string   `json:"type"`
-			Subtype   string   `json:"subtype"`
-			SessionID string   `json:"session_id"`
-			IsError   bool     `json:"is_error"`
-			Result    string   `json:"result"`
-			Errors    []string `json:"errors"`
+			Type, Subtype, Result string
+			RequestID             string `json:"request_id"`
+			Request               struct {
+				Subtype string
+				Name    string `json:"tool_name"`
+				Input   json.RawMessage
+			}
+			Parent    string `json:"parent_tool_use_id"`
+			SessionID string `json:"session_id"`
+			IsError   bool   `json:"is_error"`
+			Errors    []string
 			Message   struct {
-				ID      string `json:"id"`
 				Content []struct {
-					Type     string          `json:"type"`
-					Text     string          `json:"text"`
-					Thinking string          `json:"thinking"`
-					Name     string          `json:"name"`
-					Input    json.RawMessage `json:"input"`
-				} `json:"content"`
-			} `json:"message"`
+					Type, Text, Thinking, Name string
+					Input, Content             json.RawMessage
+					IsError                    bool `json:"is_error"`
+				}
+			}
 			Event struct {
-				Type  string `json:"type"`
-				Delta struct {
-					Type     string `json:"type"`
-					Text     string `json:"text"`
-					Thinking string `json:"thinking"`
-				} `json:"delta"`
-			} `json:"event"`
+				Type  string
+				Index int
+				Delta struct{ Type, Text, Thinking string }
+			}
 		}
-		if err := json.Unmarshal(scanner.Bytes(), &frame); err != nil {
-			return fmt.Errorf("decode Claude stream: %w", err)
+		if err := w.Decode(&frame); err != nil {
+			return err
 		}
-		if frame.SessionID != "" {
-			emit(harnessEvent{kind: "session", sessionID: frame.SessionID})
+		if frame.Parent != "" {
+			continue
+		}
+		if frame.SessionID != "" && frame.SessionID != session {
+			session = frame.SessionID
+			emit(harnessEvent{kind: "session", sessionID: session})
 		}
 		switch frame.Type {
+		case "control_request":
+			r := frame.Request
+			decision := object{"behavior": "deny", "message": "Orchestra declined this request."}
+			if r.Subtype == "can_use_tool" && r.Name != "AskUserQuestion" && w.approve != nil && w.approve(approvalDetail(r.Name, r.Input)) {
+				decision = object{"behavior": "allow", "updatedInput": r.Input}
+			}
+			response := object{"subtype": "success", "request_id": frame.RequestID, "response": decision}
+			if err := w.Encode(object{"type": "control_response", "response": response}); err != nil {
+				return err
+			}
 		case "stream_event":
+			if frame.Event.Type == "message_start" {
+				clear(pending)
+				blockIndex = 0
+			}
+			if strings.HasPrefix(frame.Event.Type, "content_block_") {
+				blockIndex = frame.Event.Index
+			}
 			if frame.Event.Type != "content_block_delta" {
 				continue
 			}
-			switch frame.Event.Delta.Type {
+			delta := frame.Event.Delta
+			key := strconv.Itoa(frame.Event.Index)
+			switch delta.Type {
 			case "text_delta":
-				emit(harnessEvent{kind: "text", text: frame.Event.Delta.Text})
+				hasText = true
+				pending.delta(key, "text", delta.Text, emit)
 			case "thinking_delta":
-				emit(harnessEvent{kind: "thinking", text: frame.Event.Delta.Thinking})
+				pending.delta(key, "thinking", delta.Thinking, emit)
 			}
-		case "assistant":
-			for _, block := range frame.Message.Content {
-				if block.Type != "tool_use" {
-					continue
+		case "assistant", "user":
+			for i, block := range frame.Message.Content {
+				// Claude may send a single assistant frame per block.
+				key := strconv.Itoa(i)
+				if len(frame.Message.Content) == 1 {
+					key = strconv.Itoa(blockIndex)
 				}
-				detail := ""
-				var input struct {
-					Description string `json:"description"`
-					FilePath    string `json:"file_path"`
-					Command     string `json:"command"`
-				}
-				if json.Unmarshal(block.Input, &input) == nil {
-					detail = input.Description
-					if detail == "" {
-						detail = input.FilePath
+				switch block.Type {
+				case "text":
+					if frame.Type == "assistant" {
+						hasText = true
+						pending.complete(key, "text", block.Text, emit)
 					}
-					if detail == "" {
-						detail = input.Command
+				case "thinking":
+					pending.complete(key, "thinking", block.Thinking, emit)
+				case "tool_use":
+					emit(toolCall(block.Name, block.Input))
+				case "tool_result":
+					var output string
+					if json.Unmarshal(block.Content, &output) != nil {
+						var parts []struct{ Text string }
+						_ = json.Unmarshal(block.Content, &parts)
+						for _, part := range parts {
+							output += part.Text + "\n"
+						}
 					}
+					emit(toolResult(output, block.IsError))
 				}
-				emit(harnessEvent{kind: "tool", text: strings.TrimSpace(block.Name + " " + detail)})
 			}
 		case "result":
 			if frame.IsError || frame.Subtype != "success" {
@@ -173,39 +146,19 @@ func readClaudeStream(reader io.Reader, emit func(harnessEvent)) error {
 				}
 				return errors.New(detail)
 			}
+			if !hasText && frame.Result != "" {
+				emit(harnessEvent{kind: "text", text: frame.Result})
+			}
+			return nil
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read Claude stream: %w", err)
+}
+
+func legacyClaudeLabel(name string) string {
+	for _, label := range []string{"Sonnet", "Opus", "Haiku"} {
+		if strings.HasPrefix(name, label) {
+			return label
+		}
 	}
-	return nil
-}
-
-type runProcesses struct {
-	commands map[int]*exec.Cmd
-}
-
-func newRunProcesses() *runProcesses {
-	return &runProcesses{commands: make(map[int]*exec.Cmd)}
-}
-
-func (r *runProcesses) add(runID int, command *exec.Cmd) {
-	if command.Process != nil {
-		r.commands[runID] = command
-	}
-}
-
-func (r *runProcesses) remove(runID int) { delete(r.commands, runID) }
-
-func (r *runProcesses) cancel(runID int) {
-	if command := r.commands[runID]; command != nil && command.Process != nil {
-		_ = command.Process.Kill()
-	}
-}
-
-func claudeWorkingDirectory(chat chat) string {
-	if chat.worktree != "Current directory" && filepath.IsAbs(chat.worktree) {
-		return chat.worktree
-	}
-	return chat.projectPath
+	return name
 }

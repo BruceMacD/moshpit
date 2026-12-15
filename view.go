@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +25,7 @@ type styles struct {
 	// input and inputMuted draw the focused composer on a lighter background.
 	input      lipgloss.Style
 	inputMuted lipgloss.Style
-	agents     [4]lipgloss.Style
+	agents     [agentCount]lipgloss.Style
 }
 
 func newStyles() styles {
@@ -38,11 +39,10 @@ func newStyles() styles {
 		notice:     lipgloss.NewStyle().Foreground(lipgloss.Color("223")),
 		input:      lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Background(lipgloss.Color("237")),
 		inputMuted: lipgloss.NewStyle().Foreground(lipgloss.Color("246")).Background(lipgloss.Color("237")),
-		agents: [4]lipgloss.Style{
+		agents: [agentCount]lipgloss.Style{
 			lipgloss.NewStyle().Foreground(lipgloss.Color("215")),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("116")),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("111")),
-			lipgloss.NewStyle().Foreground(lipgloss.Color("183")),
 		},
 	}
 }
@@ -241,19 +241,32 @@ func (m model) conversationX() int {
 	return m.sidebarWidth
 }
 
+func (m model) dialogOpen() bool {
+	return m.form.open || m.showHelp || m.showFavorites || m.showNotifications || m.showQuit || m.showDelete
+}
+
 func (m model) View() tea.View {
 	if m.width == 0 || m.height == 0 {
 		return tea.View{AltScreen: true, MouseMode: tea.MouseModeCellMotion}
 	}
 	c := newCanvas(m.width, m.height)
-	if m.showSidebar() {
-		m.sidebar(c)
+	if len(m.chats) == 0 {
+		if !m.dialogOpen() {
+			m.welcomeView(c)
+		}
+		if m.notice != "" {
+			c.put(m.height-1, 1, fit(m.notice, m.width-2, true), "notice", m.width-2, 0)
+		}
+	} else {
+		if m.showSidebar() {
+			m.sidebar(c)
+		}
+		if m.showConversation() {
+			m.transcript(c)
+			m.composer(c)
+		}
+		m.statusBar(c)
 	}
-	if m.showConversation() {
-		m.transcript(c)
-		m.composer(c)
-	}
-	m.statusBar(c)
 	if m.form.open {
 		m.formView(c)
 	}
@@ -269,11 +282,14 @@ func (m model) View() tea.View {
 	if m.showQuit {
 		m.quitView(c)
 	}
+	if m.showDelete {
+		m.deleteView(c)
+	}
 	view := tea.NewView(c.String())
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
 	view.WindowTitle = "Orchestra"
-	dialogOpen := m.form.open || m.showHelp || m.showFavorites || m.showNotifications || m.showQuit
+	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
 		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), 3)
 	} else if m.focus == focusComposer && !dialogOpen && c.hasInput {
@@ -341,10 +357,13 @@ func (m model) sidebar(c *canvas) {
 		c.put(row.y, 2, mark, "agent", markWidth, chat.agent)
 		c.put(row.y, 2+markWidth, pin, "muted", 1, 0)
 		statusRole := "muted"
-		status := chat.age
-		if chat.status == "working" {
+		status := chat.status
+		if chat.approval != nil {
+			statusRole = "notice"
+			status = "approval"
+		} else if chat.status == "working" {
 			statusRole = "agent"
-			status = spinnerFrames[m.spinner] + " " + chat.age
+			status = spinnerFrames[m.spinner] + " running"
 		}
 		c.put(row.y+1, 4, agents[chat.agent].name, "muted", min(9, right-4), chat.agent)
 		c.put(row.y+1, 13, "· "+status, statusRole, right-14, chat.agent)
@@ -380,13 +399,15 @@ type transcriptLine struct {
 // lineCache keeps the last transcript layout. Layout helpers run several
 // times per keypress and frame, and rewrapping a long chat each time is slow.
 type lineCache struct {
-	key      lineCacheKey
-	messages []message
-	lines    []transcriptLine
-	blocks   map[codeBlock][]transcriptLine
+	key       lineCacheKey
+	messages  []message
+	lines     []transcriptLine
+	blocks    map[codeBlock][]transcriptLine
+	lastStart int
 }
 
 type lineCacheKey struct {
+	approval               *harnessEvent
 	selected, agent, inner int
 	expanded               bool
 }
@@ -395,20 +416,25 @@ type lineCacheKey struct {
 func (m model) transcriptLines() []transcriptLine {
 	chat := m.chats[m.selected]
 	_, inner := m.conversationLayout()
-	key := lineCacheKey{selected: m.selected, agent: chat.agent, inner: inner, expanded: m.expanded}
-	if m.lines != nil && m.lines.key == key && slices.Equal(m.lines.messages, chat.messages) {
-		return m.lines.lines
+	key := lineCacheKey{approval: chat.approval, selected: m.selected, agent: chat.agent, inner: inner, expanded: m.expanded}
+	cache := m.lines
+	if cache == nil {
+		cache = &lineCache{}
 	}
-	lines := m.layoutTranscript(chat, inner)
-	if m.lines != nil {
-		m.lines.key, m.lines.lines = key, lines
-		m.lines.messages = slices.Clone(chat.messages)
-	}
-	return lines
-}
-
-func (m model) layoutTranscript(chat chat, inner int) []transcriptLine {
 	var lines []transcriptLine
+	start := 0
+	if cache.key == key {
+		if slices.Equal(cache.messages, chat.messages) {
+			return cache.lines
+		}
+		// A stream appends blocks or extends the last one. Reuse the
+		// completed prefix, including all wrapped and highlighted lines.
+		n := len(cache.messages)
+		if n > 0 && len(chat.messages) >= n && slices.Equal(cache.messages[:n-1], chat.messages[:n-1]) {
+			start = n - 1
+			lines = cache.lines[:cache.lastStart]
+		}
+	}
 	// Keep only blocks still in the transcript as a streamed reply grows.
 	blocks := make(map[codeBlock][]transcriptLine)
 	add := func(role string, rows ...string) {
@@ -417,15 +443,13 @@ func (m model) layoutTranscript(chat chat, inner int) []transcriptLine {
 		}
 	}
 	if len(chat.messages) == 0 {
-		hint := "Write a prompt below. No agent runs in this mock."
-		if chat.agent == 0 {
-			hint = "Write a prompt below. Claude Code will run in this project."
-		}
+		hint := "Write a prompt below to start " + agents[chat.agent].name + " in " + chat.project + "."
 		add("text", "")
 		add("muted", wrap(hint, inner)...)
 		add("text", "")
 	}
-	for _, message := range chat.messages {
+	for _, message := range chat.messages[start:] {
+		cache.lastStart = len(lines)
 		switch message.role {
 		case "user":
 			// User messages sit on the same lighter background as the focused input.
@@ -441,18 +465,34 @@ func (m model) layoutTranscript(chat chat, inner int) []transcriptLine {
 				add("subtle", hanging("     ", "     ", message.text, inner)...)
 			}
 		case "tool":
-			add("muted", hanging("› ", "  ", message.text, inner)...)
 			if m.expanded {
-				add("subtle", hanging("  ", "  ", "Tool activity · read, edit, shell", inner)...)
+				add("muted", hanging("› ", "  ", message.text, inner)...)
+			} else {
+				summary := strings.Join(strings.Fields(message.text), " ")
+				if tool, path, ok := strings.Cut(summary, " "); ok && filepath.IsAbs(path) && runewidth.StringWidth(summary)+2 > inner {
+					summary = tool + " …/" + filepath.Base(path)
+				}
+				add("muted", fit("› "+summary, inner, true))
 			}
+		case "result":
+			if !m.expanded && !strings.HasPrefix(message.text, "Failed:") {
+				continue
+			}
+			add("subtle", hanging("  ", "  ", message.text, inner)...)
+		case "notice":
+			add("notice", wrap(message.text, inner)...)
 		default:
 			lines = append(lines, m.messageLines(message.text, "text", inner, blocks)...)
 		}
 		add("text", "")
 	}
-	if m.lines != nil {
-		m.lines.blocks = blocks
+	if chat.approval != nil {
+		add("notice", "Allow this action?")
+		add("text", wrap(chat.approval.text, inner)...)
+		add("text", "")
 	}
+	cache.key, cache.lines, cache.blocks = key, lines, blocks
+	cache.messages = append(cache.messages[:start], chat.messages[start:]...)
 	return lines
 }
 
@@ -502,7 +542,9 @@ func (m model) composer(c *canvas) {
 		return
 	}
 	status := "●"
-	if chat.status == "working" {
+	if chat.approval != nil {
+		status = "?"
+	} else if chat.status == "working" {
 		status = spinnerFrames[m.spinner]
 	} else if chat.status == "error" {
 		status = "×"
@@ -511,9 +553,12 @@ func (m model) composer(c *canvas) {
 	if m.isFavorite(chat.agent, chat.model) {
 		modelLabel = "★ " + modelLabel
 	}
-	workspace := chat.branch
+	workspace := chat.project
 	if chat.worktree != "Current directory" {
 		workspace = chat.worktree
+		if filepath.IsAbs(workspace) {
+			workspace = filepath.Base(workspace)
+		}
 	}
 	left := fit(status+" "+modelLabel, max(1, inner-4), true) + " "
 	leftWidth := runewidth.StringWidth(left)
@@ -535,6 +580,12 @@ func (m model) composer(c *canvas) {
 	role := "text"
 	if placeholder == "" {
 		placeholder = "Ask anything…   /new chat   /fav pairing"
+		if chat.approval != nil {
+			placeholder = "Waiting for approval…"
+		}
+		if chat.approval == nil && chat.status == "working" {
+			placeholder = "Draft a follow-up…"
+		}
 		role = "muted"
 	}
 	available := max(1, inner-2)
@@ -597,12 +648,15 @@ func (m model) statusBar(c *canvas) {
 	}
 	title := " ORCHESTRA  /  " + m.chats[m.selected].title
 	label := ""
-	hint := "/ Search   p Pin   u Updates   ? Help"
+	hint := "/ Search   p Pin   d Delete   u Updates   ? Help"
 	switch m.focus {
 	case focusChat:
 		hint = "Enter Write   Tab Chats   ? Help"
 	case focusComposer:
 		hint = "Enter Send   Esc Done"
+		if m.chat().status == "working" {
+			hint = "Esc Cancel   Tab Chats"
+		}
 	case focusSearch:
 		hint = "Enter Open   Esc Cancel"
 	}
@@ -611,12 +665,12 @@ func (m model) statusBar(c *canvas) {
 			label = fmt.Sprintf(" ● %d", unread)
 		}
 		available := m.width - runewidth.StringWidth(label) - 3
-		hints := []string{"/ Search   u Updates   ? Help", "/ Search   ? Help", "? Help"}
+		hints := []string{hint, "/ Search   d Delete   u Updates   ? Help", "/ Search   d Delete   ? Help", "d Delete   ? Help", "? Help"}
 		switch m.focus {
 		case focusChat:
 			hints = []string{"Enter Write   Tab Chats   ? Help", "Enter Write   Tab Chats", "Tab Chats"}
 		case focusComposer:
-			hints = []string{"Enter Send   Esc Done", "↵ Send   Esc Done"}
+			hints = []string{hint, "↵ Send   Esc Done"}
 		case focusSearch:
 			hints = []string{"Enter Open   Esc Cancel", "↵ Open   Esc Cancel"}
 		}
@@ -633,6 +687,12 @@ func (m model) statusBar(c *canvas) {
 		hint = fit(hint, max(0, available), true)
 	} else if m.notice != "" {
 		hint = m.notice
+	}
+	if m.chat().approval != nil && (m.focus == focusComposer || m.focus == focusChat) && !m.form.open {
+		hint = "Ctrl+Y Allow once   Ctrl+N Deny"
+		if m.width < 37 {
+			hint = "^Y Allow once  ^N Deny"
+		}
 	}
 	hintWidth := min(max(0, m.width-2), runewidth.StringWidth(hint))
 	if !m.narrow() {
@@ -695,7 +755,11 @@ func (m model) formView(c *canvas) {
 	}
 	project := m.projects[m.form.project]
 	put(rows[0]-1, 0, "Project", "title", 0)
-	put(rows[0], 0, " "+project.name+"  ‹ ›", formRole(m.form.field, 0), 0)
+	projectLabel := project.name
+	if len(m.projects) > 1 {
+		projectLabel += "  ‹ ›"
+	}
+	put(rows[0], 0, " "+projectLabel, formRole(m.form.field, 0), 0)
 	if pathRow >= 0 {
 		put(pathRow, 1, project.path, "muted", 0)
 	}
@@ -726,21 +790,30 @@ func (m model) formView(c *canvas) {
 		}
 		xx += runewidth.StringWidth(label) + gap
 	}
-	selectedModel := agents[m.form.agent].models[m.form.model]
+	selectedModel := m.models[m.form.agent][m.form.model]
 	if m.isFavorite(m.form.agent, selectedModel) {
 		selectedModel = "★ " + selectedModel
 	}
 	put(rows[2]-1, 0, "Model", "title", 0)
-	put(rows[2], 0, " "+selectedModel+"  ‹ ›", formRole(m.form.field, 2), 0)
+	if len(m.models[m.form.agent]) > 1 {
+		selectedModel = fit(selectedModel, inner-6, true) + "  ‹ ›"
+	} else if !m.catalogRequested[m.form.agent] {
+		selectedModel += "  ·  model list unavailable"
+	}
+	put(rows[2], 0, " "+selectedModel, formRole(m.form.field, 2), 0)
 	put(rows[3]-1, 0, "Workspace", "title", 0)
-	label := "[ ] Use the current directory"
+	label := "[ ] Create a Git worktree"
 	if m.form.worktree {
 		label = "[x] Create a Git worktree"
 	}
 	put(rows[3], 0, " "+label, formRole(m.form.field, 3), 0)
-	put(rows[4], 0, " Create session  ↵", formRole(m.form.field, 4), 0)
+	create := " Create session  ↵"
+	if m.form.creating {
+		create = " Creating worktree…"
+	}
+	put(rows[4], 0, create, formRole(m.form.field, 4), 0)
 	if footnote >= 0 {
-		put(footnote, 0, "A worktree gets its own branch and directory.", "muted", 0)
+		put(footnote, 0, "Leave unchecked to run in the project directory.", "muted", 0)
 	}
 	m.dialogFrame(c, r, " New session ")
 	m.dialogFooter(c, r, " Tab Next   ← → Change   f Favorites   Esc ", " Tab Next  ← → Change  Esc ", " Tab  ← →  Esc ")
@@ -830,7 +903,17 @@ func (m model) notificationsView(c *canvas) {
 			role = "focus"
 		}
 		chat := m.chats[chatIndex]
-		label := " ✓ Done  " + agents[chat.agent].name + "  /  " + chat.title
+		prefix := " ✓ Done  "
+		if chat.approval != nil {
+			prefix = " ? Approval  "
+		}
+		if chat.status == "error" {
+			prefix = " × Failed  "
+		}
+		if chat.status == "cancelled" {
+			prefix = " Cancelled  "
+		}
+		label := prefix + agents[chat.agent].name + "  /  " + chat.title
 		c.put(y+2+i, x+2, fit(label, width-4, true), role, width-4, 0)
 	}
 	hint := "Enter Open   j/k Navigate   Esc Close"
@@ -839,6 +922,39 @@ func (m model) notificationsView(c *canvas) {
 	}
 	c.put(y+height-2, x+3, fit(hint, width-6, true), "muted", width-6, 0)
 	m.dialogFrame(c, r, " Agent updates ")
+}
+
+func (m model) deleteRect() rect { return m.centered(50, 7) }
+
+func (m model) deleteView(c *canvas) {
+	r := m.deleteRect()
+	if r.width < 8 || r.height < 4 {
+		return
+	}
+	m.dialogBackground(c, r)
+	chat := m.chat()
+	question := " Delete chat? "
+	if chat.status == "working" {
+		question = " Stop run and delete chat? "
+		if r.width < len(question)+4 {
+			question = " Stop and delete? "
+		}
+	}
+	inner := r.width - 6
+	middle := r.y + r.height/2
+	c.put(middle-1, r.x+3, fit(chat.title, inner, true), "title", inner, chat.agent)
+	if r.height >= 6 {
+		info := agents[chat.agent].name + "  /  " + chat.project
+		c.put(middle, r.x+3, fit(info, inner, true), "muted", inner, chat.agent)
+		middle++
+	}
+	detail := "Removes the local transcript and draft."
+	if len(detail) > inner {
+		detail = "Remove chat and draft?"
+	}
+	c.put(middle, r.x+3, fit(detail, inner, true), "text", inner, 0)
+	m.dialogFrame(c, r, question)
+	m.dialogFooter(c, r, " y Delete   Esc Cancel ", " y Delete  Esc Back ", " y / Esc ")
 }
 
 func (m model) quitRect() rect { return m.centered(36, 7) }
@@ -906,9 +1022,11 @@ var helpEntries = []helpEntry{
 	{"/new", "New session"}, {"/fav", "Star harness/model pairing"},
 	{"f", "Open starred pairings"}, {"/", "Search chats and messages"},
 	{"n (sidebar)", "New chat"}, {"n / u", "Open agent updates"},
+	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
 	{"Tab", "Switch chats and conversation"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
+	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
 	{"Esc", "Back to the session list or close a dialog"}, {"q / Esc (list)", "Quit"},
 }

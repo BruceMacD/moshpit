@@ -1,10 +1,12 @@
 package main
 
 import (
-	"fmt"
+	"context"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -12,17 +14,21 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
-type agent struct {
-	name   string
-	mark   string
-	models []string
-}
+const (
+	claude = iota
+	codex
+	pi
+	agentCount
+)
+const defaultModel = "Default"
 
-var agents = []agent{
-	{name: "Claude", mark: "✳", models: []string{"Sonnet 4.6", "Opus 4.6", "Haiku 4.5"}},
-	{name: "Codex", mark: "✺", models: []string{"GPT-5.2 Codex", "GPT-5.2", "GPT-5.1 Codex mini"}},
-	{name: "Pi", mark: "π", models: []string{"Claude Sonnet 4.6", "GPT-5.2", "Gemini 3 Pro"}},
-	{name: "OMP", mark: "π", models: []string{"Claude Opus 4.6", "GPT-5.2 Codex", "Kimi K2.5"}},
+// A chat follows the stream until the user scrolls away from the bottom.
+const latest = 1<<31 - 1
+
+var agents = [agentCount]struct{ name, mark string }{
+	claude: {"Claude", "✳"},
+	codex:  {"Codex", "✺"},
+	pi:     {"Pi", "π"},
 }
 
 type project struct {
@@ -36,14 +42,15 @@ type message struct {
 }
 
 type chat struct {
+	approval    *harnessEvent
+	id          int
+	saved       int
+	savedLast   message
 	title       string
 	agent       int
 	model       string
-	branch      string
 	worktree    string
 	status      string
-	age         string
-	changes     string
 	messages    []message
 	draft       string
 	cursor      int
@@ -77,10 +84,13 @@ type sessionForm struct {
 	agent    int
 	model    int
 	worktree bool
+	creating bool
 }
 
 type model struct {
 	chats             []chat
+	installed         [agentCount]bool
+	welcomeAgent      int
 	projects          []project
 	favorites         []favorite
 	selected          int
@@ -93,43 +103,29 @@ type model struct {
 	helpScroll        int
 	showNotifications bool
 	showQuit          bool
+	showDelete        bool
 	notificationIndex int
 	showFavorites     bool
 	favoriteIndex     int
-	favoritesFromForm bool
-	searchQuery       string
-	searchReturn      focus
-	expanded          bool
-	draggingSidebar   bool
-	notice            string
-	nextRunID         int
-	spinner           int
-	harness           harness
-	agentRunning      bool
-	agentStream       *agentStream
-	persistNow        bool
-	lines             *lineCache
-}
 
-type activityTickMsg struct {
-	runID     int
-	remaining int
-}
-
-type agentEventMsg struct {
-	runID int
-	event harnessEvent
-}
-
-type agentFinishedMsg struct {
-	runID int
-	err   error
-}
-
-type agentStream struct {
-	events  chan harnessEvent
-	done    chan error
-	process harnessRequest
+	searchQuery      string
+	searchReturn     focus
+	expanded         bool
+	draggingSidebar  bool
+	notice           string
+	nextRunID        int
+	spinner          int
+	ticking          bool
+	harness          harness
+	streams          map[int]*agentStream
+	models           [agentCount][]string
+	catalogRequested [agentCount]bool
+	nextChatID       int
+	ctx              context.Context
+	cancel           context.CancelFunc
+	persistNow       bool
+	deletedID        int
+	lines            *lineCache
 }
 
 type sidebarRow struct {
@@ -138,110 +134,71 @@ type sidebarRow struct {
 	header    string
 }
 
-const (
-	activityInterval = 140 * time.Millisecond
-	activityTicks    = 12
-)
-
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 func newModel(projectPath string) model {
-	return model{
-		chats: sampleChats(),
-		projects: []project{
-			{name: "orchestra", path: projectPath},
-			{name: "website", path: "~/git/website"},
-			{name: "api", path: "~/git/api"},
-		},
-		favorites:    []favorite{{agent: 1, model: "GPT-5.2 Codex"}},
-		sidebarWidth: 34,
-		lines:        &lineCache{},
-		notice:       "Local preview · agents run in mock mode",
-		nextRunID:    1,
-		harness:      newClaudeHarness(),
-	}
-}
-
-func sampleChats() []chat {
-	return []chat{
-		{
-			title: "Trace the auth regression", agent: 1, model: "GPT-5.2 Codex", project: "orchestra",
-			branch: "fix/session-refresh", worktree: ".trees/session-refresh",
-			status: "working", age: "2m", changes: "2 files  +28 −6", pinned: true, runID: 1,
-			messages: []message{
-				{role: "user", text: "Users are logged out after exactly thirty minutes. Find the cause and fix it."},
-				{role: "thinking", text: "I’ll trace the refresh path and compare token expiry with session expiry."},
-				{role: "tool", text: "Read 4 files · Ran 2 commands"},
-				{role: "agent", text: "The refresh handler compares seconds with a millisecond timestamp. The session expires immediately after the first refresh."},
-				{role: "tool", text: "Edited 2 files · 5 tests passed"},
-				{role: "agent", text: "Fixed the unit mismatch and added a regression test for the first refresh. All five session tests pass."},
-			},
-		},
-		{
-			title: "Fix the rate-limit window", agent: 0, model: "Sonnet 4.6", project: "orchestra",
-			branch: "fix/rate-window", worktree: ".trees/rate-window",
-			status: "done", age: "18m", changes: "2 files  +12 −1", unread: true,
-			messages: []message{
-				{role: "user", text: "Clients can exceed the rate limit at a window boundary. Find out why and fix it."},
-				{role: "thinking", text: "I’ll inspect the window rollover and reproduce the boundary case in a test."},
-				{role: "tool", text: "Read 2 files · Ran 1 command"},
-				{role: "agent", text: "The estimate drops the previous window one millisecond after rollover. The next request can then use a full allowance."},
-				{role: "tool", text: "Edited 2 files · 5 tests passed"},
-				{role: "agent", text: "The estimate now includes the previous window’s share. A test covers the first millisecond after rollover. Nothing is committed."},
-			},
-		},
-		{
-			title: "Tidy the session renderer", agent: 2, model: "Claude Sonnet 4.6", project: "orchestra",
-			branch: "main", worktree: "Current directory", status: "ready", age: "1h", changes: "No changes",
-			messages: []message{
-				{role: "user", text: "Explain how the session renderer handles partial messages."},
-				{role: "tool", text: "Read 3 files"},
-				{role: "agent", text: "Partial deltas update the current block. A completed message replaces that block, so completed text never appears twice."},
-			},
-		},
-		{
-			title: "Normalize CLI events", agent: 3, model: "GPT-5.2 Codex", project: "orchestra",
-			branch: "main", worktree: "Current directory", status: "ready", age: "3h", changes: "No changes",
-			messages: []message{
-				{role: "user", text: "What should the shared event model contain?"},
-				{role: "agent", text: "Start with messages, tool activity, usage, errors, and completion. Keep provider payloads beside the normalized event."},
-			},
+	ctx, cancel := context.WithCancel(context.Background())
+	m := model{
+		projects:     []project{{name: filepath.Base(projectPath), path: projectPath}},
+		sidebarWidth: 34, lines: &lineCache{}, harness: localHarness{},
+		streams: make(map[int]*agentStream), ctx: ctx, cancel: cancel,
+		models: [agentCount][]string{
+			claude: {defaultModel, "Sonnet", "Opus", "Haiku"},
+			codex:  {defaultModel}, pi: {defaultModel},
 		},
 	}
-}
-
-func (m model) Init() tea.Cmd {
-	var commands []tea.Cmd
-	for _, chat := range m.chats {
-		if chat.agent != 0 && chat.status == "working" {
-			commands = append(commands, activityCommand(chat.runID, activityTicks))
+	// Check executables once, without launching a CLI or contacting a provider.
+	m.welcomeAgent = -1
+	for i, agent := range agents {
+		_, err := exec.LookPath(strings.ToLower(agent.name))
+		m.installed[i] = err == nil
+		if m.installed[i] && m.welcomeAgent < 0 {
+			m.welcomeAgent = i
 		}
 	}
-	return tea.Batch(commands...)
+	return m
 }
 
+func (m model) Init() tea.Cmd { return nil }
+
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	wasOpen, creating := m.form.open, m.form.creating
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.resizeSidebar(m.sidebarWidth)
 	case tea.PasteMsg:
-		if m.focus == focusComposer && !m.form.open && !m.showHelp && !m.showFavorites && !m.showNotifications && !m.showQuit {
+		if len(m.chats) > 0 && m.focus == focusComposer && !m.dialogOpen() {
 			m.chat().insert(msg.Content)
-			m.chat().scroll = 10_000
+			m.chat().scroll = latest
 		}
 	case tea.KeyPressMsg:
 		quit, command := m.handleKey(msg)
 		if quit {
 			return m, tea.Quit
 		}
-		return m, command
-	case activityTickMsg:
-		return m, m.advanceActivity(msg)
+		cmd = command
+	case spinnerMsg:
+		m.ticking = len(m.streams) > 0
+		if m.ticking {
+			m.spinner = (m.spinner + 1) % len(spinnerFrames)
+			cmd = spinnerTick()
+		}
+	case catalogMsg:
+		m.addModels(msg)
+	case worktreeMsg:
+		m.form.creating = false
+		if msg.err != nil {
+			m.notice = msg.err.Error()
+		} else {
+			m.createChat()
+			m.chat().worktree = msg.path
+		}
 	case agentEventMsg:
-		return m, m.applyAgentEvent(msg)
+		cmd = m.applyAgentEvent(msg)
 	case agentFinishedMsg:
-		return m, m.finishAgent(msg)
+		m.finishAgent(msg)
 	case tea.MouseClickMsg:
 		m.handleMouseClick(msg.Mouse())
 	case tea.MouseMotionMsg:
@@ -253,43 +210,29 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseWheelMsg:
 		m.handleMouseWheel(msg.Mouse())
 	}
-	return m, nil
-}
 
-func activityCommand(runID, remaining int) tea.Cmd {
-	return tea.Tick(activityInterval, func(time.Time) tea.Msg {
-		return activityTickMsg{runID: runID, remaining: remaining - 1}
-	})
-}
-
-func (m *model) advanceActivity(tick activityTickMsg) tea.Cmd {
-	for i := range m.chats {
-		chat := &m.chats[i]
-		if chat.runID != tick.runID || chat.status != "working" {
-			continue
-		}
-		m.spinner = (m.spinner + 1) % len(spinnerFrames)
-		if tick.remaining > 0 {
-			return activityCommand(tick.runID, tick.remaining)
-		}
-		chat.status = "done"
-		chat.age = "now"
-		chat.scroll = 10_000
-		chat.messages = append(chat.messages, message{
-			role: "agent",
-			text: "This is a static preview. Connect an asynchronous agent backend to receive a response.",
-		})
-		if m.selected != i {
-			chat.unread = true
-		}
-		m.notice = "✓ " + chat.title + " finished"
-		return nil
+	if !wasOpen && m.form.open {
+		cmd = m.discoverModels()
 	}
-	return nil
+	if !creating && m.form.creating {
+		cmd = m.prepareWorktree()
+	}
+	return m, cmd
 }
 
-// handleKey returns whether the mock should quit and an optional asynchronous command.
 func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
+	if m.form.creating {
+		return key.String() == "ctrl+c", nil
+	}
+	if m.showDelete {
+		switch key.String() {
+		case "y":
+			m.deleteSelectedChat()
+		case "esc", "n", "q", "ctrl+c":
+			m.showDelete = false
+		}
+		return false, nil
+	}
 	if m.showQuit {
 		switch key.String() {
 		case "enter", "y", "ctrl+c":
@@ -324,6 +267,24 @@ func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 	if m.form.open {
 		return m.handleFormKey(key), nil
 	}
+	if len(m.chats) == 0 {
+		return m.handleWelcomeKey(key.String()), nil
+	}
+	if c := m.chat(); c.approval != nil && (m.focus == focusComposer || m.focus == focusChat) {
+		if key.String() == "ctrl+y" || key.String() == "ctrl+n" {
+			yes := key.String() == "ctrl+y"
+			c.approval.reply <- yes
+			c.approval = nil
+			answer := "Request declined."
+			if yes {
+				answer = "Allowed once."
+			}
+			m.appendAgentText(c, "notice", answer)
+			c.scroll = latest
+			c.unread = false
+			return false, nil
+		}
+	}
 	if m.focus == focusComposer {
 		return m.handleComposerKey(key)
 	}
@@ -338,6 +299,10 @@ func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 		m.openSearch()
 	case "p":
 		m.chat().pinned = !m.chat().pinned
+	case "d", "delete":
+		if m.focus == focusSidebar {
+			m.showDelete = true
+		}
 	case "n":
 		if m.focus == focusSidebar {
 			m.openForm()
@@ -379,7 +344,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "esc":
 		if m.focus == focusSidebar {
 			m.showQuit = true
-		} else if m.focus == focusChat && m.chat().status == "working" && m.chat().agent == 0 {
+		} else if m.focus == focusChat && m.chat().status == "working" {
 			m.cancelAgent(m.chat().runID)
 		}
 	case "enter", "l", "right":
@@ -398,7 +363,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 		}
 	case "g":
 		if m.focus == focusChat {
-			m.chat().scroll = 10_000
+			m.chat().scroll = latest
 		}
 	}
 	return false, nil
@@ -409,7 +374,7 @@ func (m *model) handleFormKey(key tea.KeyPressMsg) bool {
 	case "ctrl+c":
 		return true
 	case "ctrl+enter":
-		m.createChat()
+		m.requestChat()
 	case "esc":
 		m.form.open = false
 	case "f":
@@ -428,7 +393,7 @@ func (m *model) handleFormKey(key tea.KeyPressMsg) bool {
 		}
 	case "enter":
 		if m.form.field == 4 {
-			m.createChat()
+			m.requestChat()
 		} else {
 			m.form.field++
 		}
@@ -441,10 +406,13 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 		return true, nil
 	}
 	chat := m.chat()
-	chat.scroll = 10_000
+	chat.scroll = latest
 	switch key.String() {
 	case "esc", "tab":
-		// Leaving the composer returns to the session list.
+		if key.String() == "esc" && m.streams[chat.runID] != nil {
+			m.cancelAgent(chat.runID)
+			return false, nil
+		}
 		m.focus = focusSidebar
 	case "enter":
 		switch strings.TrimSpace(chat.draft) {
@@ -563,7 +531,11 @@ func (m *model) handleFavoritesKey(key tea.KeyPressMsg) bool {
 }
 
 func (m *model) openForm() {
-	m.form = sessionForm{open: true, worktree: true}
+	m.form = sessionForm{open: true}
+	if len(m.chats) == 0 && m.welcomeAgent >= 0 {
+		m.form.agent = m.welcomeAgent
+	}
+	m.notice = ""
 }
 
 func (m *model) changeForm(direction int) {
@@ -574,36 +546,38 @@ func (m *model) changeForm(direction int) {
 		m.form.agent = wrapIndex(m.form.agent+direction, len(agents))
 		m.form.model = 0
 	case 2:
-		m.form.model = wrapIndex(m.form.model+direction, len(agents[m.form.agent].models))
+		m.form.model = wrapIndex(m.form.model+direction, len(m.models[m.form.agent]))
 	case 3:
 		m.form.worktree = !m.form.worktree
 	}
 }
 
-func (m *model) createChat() {
-	number := len(m.chats) + 1
-	slug := fmt.Sprintf("session-%d", number)
-	project := m.projects[m.form.project]
-	chat := chat{
-		title: fmt.Sprintf("New session %d", number), agent: m.form.agent,
-		model: agents[m.form.agent].models[m.form.model], branch: "main",
-		worktree: "Current directory", status: "ready", age: "now", changes: "No changes",
-		project: project.name, projectPath: project.path,
-	}
+func (m *model) requestChat() {
 	if m.form.worktree {
-		chat.branch = "orchestra/" + slug
-		chat.worktree = ".trees/" + slug
+		m.form.creating = true
+		m.notice = "Creating worktree…"
+		return
 	}
-	m.chats = append(m.chats, chat)
+	m.createChat()
+}
+
+func (m *model) createChat() {
+	project := m.projects[m.form.project]
+	m.nextChatID++
+	c := chat{
+		id: m.nextChatID, title: "New chat", agent: m.form.agent,
+		model: m.models[m.form.agent][m.form.model], worktree: "Current directory",
+		status: "ready", project: project.name, projectPath: project.path, scroll: latest,
+	}
+	m.chats = append(m.chats, c)
 	m.selected = len(m.chats) - 1
-	m.form.open = false
+	m.form = sessionForm{}
 	m.focus = focusComposer
-	chat.cursor = len(chat.draft)
-	m.chats[m.selected] = chat
-	m.notice = "Created a mock session · no agent started"
-	if chat.agent == 0 {
-		m.notice = "Created Claude session · ready for a prompt"
-	}
+	m.notice = ""
+}
+
+func promptTitle(prompt string) string {
+	return fit(strings.Join(strings.Fields(prompt), " "), 64, true)
 }
 
 func (m *model) send() tea.Cmd {
@@ -616,31 +590,26 @@ func (m *model) send() tea.Cmd {
 		m.notice = "This agent is already working"
 		return nil
 	}
-	if chat.agent == 0 && m.agentRunning {
-		m.notice = "Wait for the active Claude run or cancel it with Esc"
-		return nil
+	if len(chat.messages) == 0 {
+		chat.title = promptTitle(text)
 	}
 	chat.messages = append(chat.messages, message{role: "user", text: text})
 	chat.draft, chat.cursor = "", 0
-	chat.scroll = 10_000
+	chat.scroll = latest
 	chat.status = "working"
-	chat.age = "now"
 	chat.unread = false
 	m.nextRunID++
 	chat.runID = m.nextRunID
-	m.spinner = 0
-	if chat.agent != 0 {
-		m.notice = "Mock agent running · completion will appear in notifications"
-		return activityCommand(chat.runID, activityTicks)
-	}
-	request := harnessRequest{
-		runID: chat.runID, prompt: text, model: chat.model,
-		directory: claudeWorkingDirectory(*chat), sessionID: chat.sessionID,
+	dir := chat.projectPath
+	if filepath.IsAbs(chat.worktree) {
+		dir = chat.worktree
 	}
 	m.persistNow = true
-	m.agentRunning = true
-	m.notice = "Claude Code running · Esc in conversation to cancel"
-	return m.startAgent(request)
+	m.notice = agents[chat.agent].name + " running · Esc to cancel"
+	return m.startAgent(harnessRequest{
+		runID: chat.runID, agent: chat.agent, prompt: text,
+		model: chat.model, directory: dir, sessionID: chat.sessionID,
+	})
 }
 
 func (m *model) toggleFavorite() {
@@ -660,12 +629,15 @@ func (m *model) toggleFavorite() {
 
 func (m *model) openFavorites(fromForm bool) {
 	m.showFavorites = true
-	m.favoritesFromForm = fromForm
+
 	m.favoriteIndex = 0
-	agentIndex, modelName := m.chat().agent, m.chat().model
+	var agentIndex int
+	var modelName string
 	if fromForm {
 		agentIndex = m.form.agent
-		modelName = agents[m.form.agent].models[m.form.model]
+		modelName = m.models[m.form.agent][m.form.model]
+	} else {
+		agentIndex, modelName = m.chat().agent, m.chat().model
 	}
 	for i, favorite := range m.favorites {
 		if favorite.agent == agentIndex && favorite.model == modelName {
@@ -675,22 +647,23 @@ func (m *model) openFavorites(fromForm bool) {
 	}
 }
 
-func (m *model) applyFavorite(favorite favorite) {
-	if m.favoritesFromForm && m.form.open {
-		m.form.agent = favorite.agent
-		m.form.model = 0
-		for i, modelName := range agents[favorite.agent].models {
-			if modelName == favorite.model {
-				m.form.model = i
-				break
-			}
-		}
-	} else {
-		m.chat().agent = favorite.agent
-		m.chat().model = favorite.model
-	}
+func (m *model) applyFavorite(f favorite) {
 	m.showFavorites = false
-	m.notice = "Applied ★ " + agents[favorite.agent].name + " · " + favorite.model
+	if !m.form.open && m.chat().status == "working" {
+		m.notice = "Wait for this run to finish before changing models"
+		return
+	}
+	if !m.form.open && f.agent != m.chat().agent && (len(m.chat().messages) > 0 || m.chat().sessionID != "") {
+		// A native conversation belongs to one harness.
+		m.openForm()
+	}
+	if m.form.open {
+		m.form.agent = f.agent
+		m.form.model = max(0, slices.Index(m.models[f.agent], f.model))
+	} else {
+		m.chat().agent, m.chat().model = f.agent, f.model
+	}
+	m.notice = "Applied ★ " + agents[f.agent].name + " · " + f.model
 }
 
 func (m *model) openSearch() {
@@ -736,11 +709,29 @@ func (m *model) moveSelection(direction int) {
 func (m *model) openSelectedChat() {
 	m.focus = focusComposer
 	m.chat().unread = false
-	m.chat().scroll = 10_000
+	m.chat().scroll = latest
+}
+
+func (m *model) deleteSelectedChat() {
+	m.showDelete = false
+	m.deletedID = m.chat().id
+	position := slices.Index(m.visibleChats(), m.selected)
+	// Keep the previous slice intact until SQLite commits the deletion.
+	m.chats = slices.Delete(slices.Clone(m.chats), m.selected, m.selected+1)
+	m.selected = 0
+	if visible := m.visibleChats(); len(visible) > 0 {
+		m.selected = visible[min(max(0, position), len(visible)-1)]
+	}
+	m.lines = &lineCache{}
+	m.notice = "Chat deleted"
 }
 
 func (m *model) scrollBy(rows int) {
-	m.chat().scroll = max(0, min(m.maxScroll(), m.scrollOffset()+rows))
+	next := max(0, m.scrollOffset()+rows)
+	if next >= m.maxScroll() {
+		next = latest
+	}
+	m.chat().scroll = next
 }
 
 func (m *model) visibleChats() []int {
@@ -845,10 +836,14 @@ func (m *model) resizeSidebar(width int) {
 }
 
 func (m *model) handleMouseClick(mouse tea.Mouse) {
-	if mouse.Button != tea.MouseLeft {
+	if m.form.creating || mouse.Button != tea.MouseLeft {
 		return
 	}
 	if m.handleDialogClick(mouse) {
+		return
+	}
+	if len(m.chats) == 0 {
+		m.clickWelcome(mouse.X, mouse.Y)
 		return
 	}
 	if !m.narrow() {
@@ -902,7 +897,7 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 	// position unless the input is scrolled out of view.
 	m.focus = focusComposer
 	if y := m.composerInputY(); y < transcriptTop || y > m.transcriptBottom() {
-		m.chat().scroll = 10_000
+		m.chat().scroll = latest
 	}
 }
 
@@ -923,6 +918,10 @@ func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 		if index := mouse.Y - r.y - 2; index >= 0 && index < len(m.favorites) && 2+index < r.height-3 {
 			m.favoriteIndex = index
 			m.applyFavorite(m.favorites[index])
+		}
+	case m.showDelete:
+		if !m.deleteRect().contains(mouse.X, mouse.Y) {
+			m.showDelete = false
 		}
 	case m.showQuit:
 		if !m.quitRect().contains(mouse.X, mouse.Y) {
@@ -954,7 +953,13 @@ func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 			}
 			m.form.field = field
 			switch field {
+			case 0, 2:
+				m.changeForm(1)
 			case 1:
+				if m.formHarnessGap(r) == 0 {
+					m.changeForm(1)
+					break
+				}
 				x := r.x + 4
 				for i, agent := range agents {
 					labelWidth := runewidth.StringWidth("○ " + agent.name)
@@ -966,7 +971,7 @@ func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 			case 3:
 				m.form.worktree = !m.form.worktree
 			case 4:
-				m.createChat()
+				m.requestChat()
 			}
 		}
 	default:
@@ -976,7 +981,7 @@ func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 }
 
 func (m *model) handleMouseWheel(mouse tea.Mouse) {
-	if m.form.open || m.showFavorites || m.showNotifications || m.showQuit {
+	if m.form.open || m.showFavorites || m.showNotifications || m.showQuit || m.showDelete {
 		return
 	}
 	direction := 0
@@ -990,6 +995,10 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 	}
 	if m.showHelp {
 		m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll+direction))
+		return
+	}
+	if len(m.chats) == 0 {
+		m.moveWelcome(direction)
 		return
 	}
 	if m.showConversation() && mouse.X >= m.conversationX() {
