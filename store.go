@@ -19,18 +19,18 @@ type store struct {
 }
 
 func openStore(ctx context.Context) (*store, error) {
-	dataDir := os.Getenv("ORCHESTRA_DATA_DIR")
+	dataDir := os.Getenv("PIT_DATA_DIR")
 	if dataDir == "" {
 		configDir, err := os.UserConfigDir()
 		if err != nil {
 			return nil, fmt.Errorf("locate application-data directory: %w", err)
 		}
-		dataDir = filepath.Join(configDir, "orchestra")
+		dataDir = filepath.Join(configDir, "pit")
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
-	return openStoreAt(ctx, filepath.Join(dataDir, "orchestra.db"))
+	return openStoreAt(ctx, filepath.Join(dataDir, "pit.db"))
 }
 
 func openStoreAt(ctx context.Context, path string) (*store, error) {

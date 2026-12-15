@@ -70,7 +70,7 @@ func (w wire) codexCall(id int, method string, params object, result any) error 
 
 func withCodex(ctx context.Context, dir string, fn func(wire) error) error {
 	return runCLI(ctx, dir, "codex", []string{"app-server"}, func(w wire) error {
-		info := object{"name": "orchestra", "title": "Orchestra", "version": "0.1.0"}
+		info := object{"name": "pit", "title": "Pit", "version": "0.1.0"}
 		if err := w.codexCall(0, "initialize", object{"clientInfo": info}, &struct{}{}); err != nil {
 			return err
 		}

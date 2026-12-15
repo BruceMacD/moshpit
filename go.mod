@@ -1,4 +1,4 @@
-module orchestra
+module pit
 
 go 1.27.1
 

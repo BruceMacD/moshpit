@@ -10,8 +10,8 @@ import (
 
 // Opt-in: two short model calls per installed CLI, in an empty project.
 func TestLiveHarness(t *testing.T) {
-	if os.Getenv("ORCHESTRA_LIVE") != "1" {
-		t.Skip("set ORCHESTRA_LIVE=1 to exercise authenticated CLIs")
+	if os.Getenv("PIT_LIVE") != "1" {
+		t.Skip("set PIT_LIVE=1 to exercise authenticated CLIs")
 	}
 	for agent, info := range agents {
 		t.Run(info.name, func(t *testing.T) {

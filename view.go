@@ -288,7 +288,7 @@ func (m model) View() tea.View {
 	view := tea.NewView(c.String())
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
-	view.WindowTitle = "Orchestra"
+	view.WindowTitle = "Pit"
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
 		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), 3)
@@ -312,7 +312,7 @@ func (m model) sidebar(c *canvas) {
 	for y := 0; y < m.height-1; y++ {
 		c.put(y, 0, "", "subtle", width, 0)
 	}
-	c.put(1, 2, "◇ orchestra", "title", right-3, 0)
+	c.put(1, 2, "◇ pit", "title", right-3, 0)
 	if running := m.runningCount(); running > 0 {
 		label := fmt.Sprintf("%s %d running", spinnerFrames[m.spinner], running)
 		if 15+runewidth.StringWidth(label) > right-1 {
@@ -646,7 +646,7 @@ func (m model) statusBar(c *canvas) {
 			updates += "s"
 		}
 	}
-	title := " ORCHESTRA  /  " + m.chats[m.selected].title
+	title := " PIT  /  " + m.chats[m.selected].title
 	label := ""
 	hint := "/ Search   p Pin   d Delete   u Updates   ? Help"
 	switch m.focus {

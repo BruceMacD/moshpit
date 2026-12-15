@@ -12,7 +12,7 @@ import (
 
 func openTestStore(t *testing.T) *store {
 	t.Helper()
-	s, err := openStoreAt(context.Background(), filepath.Join(t.TempDir(), "orchestra.db"))
+	s, err := openStoreAt(context.Background(), filepath.Join(t.TempDir(), "pit.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 }
 
 func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "orchestra.db")
+	path := filepath.Join(t.TempDir(), "pit.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -123,12 +123,12 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(`
-        INSERT INTO projects VALUES ('orchestra','/repo'),('website','~/git/website');
+        INSERT INTO projects VALUES ('pit','/repo'),('website','~/git/website');
         INSERT INTO favorites(agent,model) VALUES (1,'GPT-5.2 Codex');
         INSERT INTO chats(id,title,agent,model,branch,worktree,status,age,changes,project,project_path,draft)
-        VALUES (1,'Trace the auth regression',1,'GPT-5.2 Codex','fix','.trees/session-refresh','working','2m','','orchestra','',''),
-               (3,'Tidy the session renderer',2,'Claude Sonnet 4.6','main','Current directory','ready','1h','','orchestra','','draft'),
-               (4,'Normalize CLI events',3,'Kimi','main','Current directory','ready','3h','','orchestra','','');
+        VALUES (1,'Trace the auth regression',1,'GPT-5.2 Codex','fix','.trees/session-refresh','working','2m','','pit','',''),
+               (3,'Tidy the session renderer',2,'Claude Sonnet 4.6','main','Current directory','ready','1h','','pit','','draft'),
+               (4,'Normalize CLI events',3,'Kimi','main','Current directory','ready','3h','','pit','','');
         INSERT INTO messages(chat_id,position,role,text) VALUES
             (1,0,'user','Seed prompt'),(1,5,'agent','Seed reply'),
             (1,6,'user','Keep this prompt'),
