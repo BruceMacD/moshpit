@@ -88,7 +88,7 @@ func (m model) welcomeView(c *canvas) {
 	put := func(y int, text, role string) {
 		c.put(y, r.x, fit(text, r.width, true), role, r.width, 0)
 	}
-	put(r.y, "◇  Welcome to Orchestra", "title")
+	put(r.y, "◇  Welcome to Pit", "title")
 	c.put(r.y, r.x, "◇", "accent", 1, 0)
 	if r.height >= 9 {
 		intro := "Run coding agents side by side in " + m.projects[0].name + "."

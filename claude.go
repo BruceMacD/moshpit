@@ -78,7 +78,7 @@ func (w wire) claudeStream(emit func(harnessEvent)) error {
 		switch frame.Type {
 		case "control_request":
 			r := frame.Request
-			decision := object{"behavior": "deny", "message": "Orchestra declined this request."}
+			decision := object{"behavior": "deny", "message": "Pit declined this request."}
 			if r.Subtype == "can_use_tool" && r.Name != "AskUserQuestion" && w.approve != nil && w.approve(approvalDetail(r.Name, r.Input)) {
 				decision = object{"behavior": "allow", "updatedInput": r.Input}
 			}

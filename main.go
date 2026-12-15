@@ -10,7 +10,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "orchestra:", err)
+		fmt.Fprintln(os.Stderr, "pit:", err)
 		os.Exit(1)
 	}
 }

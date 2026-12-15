@@ -502,7 +502,7 @@ func TestViewPreservesWideCharactersAndBoundaries(t *testing.T) {
 		t.Error("view did not configure the terminal interface")
 	}
 	plain := ansi.Strip(view.Content)
-	for _, want := range []string{"◇ orchestra", "1 running", "Trace the auth regression", "Codex", "Claude", "Pi", "Thought process", "Draft a follow-up"} {
+	for _, want := range []string{"◇ pit", "1 running", "Trace the auth regression", "Codex", "Claude", "Pi", "Thought process", "Draft a follow-up"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("view does not contain %q", want)
 		}

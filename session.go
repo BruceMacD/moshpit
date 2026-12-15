@@ -65,7 +65,7 @@ func (m model) prepareWorktree() tea.Cmd {
 		dir := m.projects[m.form.project].path
 		slug := fmt.Sprintf("session-%d", m.nextChatID+1)
 		path := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+"-worktrees", slug)
-		cmd := exec.CommandContext(m.ctx, "git", "worktree", "add", "-b", "orchestra/"+slug, path, "HEAD")
+		cmd := exec.CommandContext(m.ctx, "git", "worktree", "add", "-b", "pit/"+slug, path, "HEAD")
 		cmd.Dir = dir
 		if output, err := cmd.CombinedOutput(); err != nil {
 			detail := strings.TrimSpace(string(output))
