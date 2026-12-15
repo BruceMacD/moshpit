@@ -4,111 +4,185 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
 
-func (m *model) startAgent(request harnessRequest) tea.Cmd {
-	if chat := m.chatByRun(request.runID); chat != nil {
-		chat.messages = append(chat.messages, message{role: "agent"})
-	}
-	stream := &agentStream{
-		events:  make(chan harnessEvent, 64),
-		done:    make(chan error, 1),
-		process: request,
-	}
-	m.agentStream = stream
-	go func() {
-		stream.done <- m.harness.run(context.Background(), request, func(event harnessEvent) {
-			stream.events <- event
-		})
-		close(stream.events)
-	}()
-	return waitAgentEvent(stream)
+type agentStream struct {
+	events chan harnessEvent
+	done   chan struct{}
+	cancel context.CancelFunc
+	err    error // read only after events closes
 }
 
-func waitAgentEvent(stream *agentStream) tea.Cmd {
+type agentEventMsg struct {
+	runID  int
+	events []harnessEvent
+}
+
+type agentFinishedMsg struct {
+	runID int
+	err   error
+}
+
+type spinnerMsg struct{}
+
+func spinnerTick() tea.Cmd {
+	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return spinnerMsg{} })
+}
+
+func (m *model) startAgent(req harnessRequest) tea.Cmd {
+	ctx, cancel := context.WithCancel(m.ctx)
+	stream := &agentStream{events: make(chan harnessEvent, 128), cancel: cancel, done: make(chan struct{})}
+	m.streams[req.runID] = stream
+	h := m.harness
+	// Bubble Tea starts the command after persistence has saved the prompt.
+	start := func() tea.Msg {
+		go func() {
+			emit := func(event harnessEvent) {
+				select {
+				case stream.events <- event:
+				case <-ctx.Done():
+				}
+			}
+			req.approve = func(detail string) bool {
+				reply := make(chan bool, 1)
+				emit(harnessEvent{kind: "approval", text: detail, reply: reply})
+				select {
+				case yes := <-reply:
+					return yes
+				case <-ctx.Done():
+					return false
+				}
+			}
+			stream.err = h.run(ctx, req, emit)
+			close(stream.events)
+			close(stream.done)
+		}()
+		return waitAgentEvent(req.runID, stream)()
+	}
+	if !m.ticking {
+		m.ticking = true
+		return tea.Batch(start, spinnerTick())
+	}
+	return start
+}
+
+// Deliver bursts in frame-sized batches instead of redrawing on every token.
+func waitAgentEvent(runID int, stream *agentStream) tea.Cmd {
 	return func() tea.Msg {
-		event, ok := <-stream.events
+		first, ok := <-stream.events
 		if !ok {
-			return agentFinishedMsg{runID: stream.process.runID, err: <-stream.done}
+			return agentFinishedMsg{runID, stream.err}
 		}
-		return agentEventMsg{runID: stream.process.runID, event: event}
+		msg := agentEventMsg{runID: runID, events: []harnessEvent{first}}
+		timer := time.NewTimer(12 * time.Millisecond)
+		defer timer.Stop()
+		for len(msg.events) < 128 {
+			select {
+			case e, ok := <-stream.events:
+				if !ok {
+					return msg
+				}
+				msg.events = append(msg.events, e)
+			case <-timer.C:
+				return msg
+			}
+		}
+		return msg
 	}
 }
 
 func (m *model) applyAgentEvent(msg agentEventMsg) tea.Cmd {
-	if m.agentStream == nil || m.agentStream.process.runID != msg.runID {
+	stream := m.streams[msg.runID]
+	if stream == nil {
 		return nil
 	}
 	chat := m.chatByRun(msg.runID)
 	if chat == nil {
-		return waitAgentEvent(m.agentStream)
+		// A deleted chat may still have queued events. Drain through completion.
+		return waitAgentEvent(msg.runID, stream)
 	}
-	event := msg.event
-	switch event.kind {
-	case "session":
-		chat.sessionID = event.sessionID
-	case "text":
-		m.appendAgentText(chat, "agent", event.text)
-	case "thinking":
-		m.appendAgentText(chat, "thinking", event.text)
-	case "tool":
-		m.appendAgentText(chat, "tool", event.text)
+	for i := 0; i < len(msg.events); i++ {
+		event := msg.events[i]
+		if (event.kind == "text" || event.kind == "thinking") && i+1 < len(msg.events) && msg.events[i+1].kind == event.kind {
+			var chunk strings.Builder
+			chunk.WriteString(event.text)
+			for i+1 < len(msg.events) && msg.events[i+1].kind == event.kind {
+				i++
+				chunk.WriteString(msg.events[i].text)
+			}
+			event.text = chunk.String()
+		}
+		switch event.kind {
+		case "session":
+			if event.sessionID != chat.sessionID {
+				chat.sessionID = event.sessionID
+				m.persistNow = true
+			}
+		case "approval":
+			chat.approval = &event
+			if m.chat() != chat || !m.showConversation() {
+				chat.unread = true
+			}
+		case "text":
+			m.appendAgentText(chat, "agent", event.text)
+		case "thinking", "tool", "result":
+			m.appendAgentText(chat, event.kind, event.text)
+		}
 	}
-	chat.scroll = 10_000
-	m.spinner = (m.spinner + 1) % len(spinnerFrames)
-	return waitAgentEvent(m.agentStream)
+	return waitAgentEvent(msg.runID, stream)
 }
 
 func (m *model) appendAgentText(chat *chat, role, text string) {
 	if text == "" {
 		return
 	}
-	if len(chat.messages) > 0 && chat.messages[len(chat.messages)-1].role == role {
-		chat.messages[len(chat.messages)-1].text += text
+	n := len(chat.messages)
+	if (role == "agent" || role == "thinking") && n > 0 && chat.messages[n-1].role == role {
+		chat.messages[n-1].text += text
 		return
 	}
 	chat.messages = append(chat.messages, message{role: role, text: text})
 }
 
-func (m *model) finishAgent(msg agentFinishedMsg) tea.Cmd {
-	if m.agentStream == nil || m.agentStream.process.runID != msg.runID {
-		return nil
+func (m *model) finishAgent(msg agentFinishedMsg) {
+	stream := m.streams[msg.runID]
+	if stream == nil {
+		return
 	}
-	m.agentStream = nil
-	m.agentRunning = false
+	stream.cancel()
+	delete(m.streams, msg.runID)
 	chat := m.chatByRun(msg.runID)
 	if chat == nil {
-		return nil
+		return
 	}
+	name := agents[chat.agent].name
+	chat.approval = nil
 	chat.status = "done"
-	chat.age = "now"
-	chat.scroll = 10_000
+	m.notice = "✓ " + name + " finished"
 	if msg.err != nil {
 		chat.status = "error"
-		if errors.Is(msg.err, context.Canceled) || strings.Contains(msg.err.Error(), "signal: killed") {
-			m.appendAgentText(chat, "agent", "Run cancelled.")
-			m.notice = "Claude run cancelled"
+		if errors.Is(msg.err, context.Canceled) {
+			chat.status = "cancelled"
+			m.appendAgentText(chat, "notice", "Run cancelled.")
+			m.notice = name + " run cancelled"
 		} else {
-			m.appendAgentText(chat, "agent", "Claude Code error: "+msg.err.Error())
-			m.notice = "Claude Code failed · see transcript"
+			m.appendAgentText(chat, "notice", name+" error: "+msg.err.Error())
+			m.notice = name + " failed · see transcript"
 		}
-	} else {
-		m.notice = "✓ " + chat.title + " finished"
 	}
-	if m.selectedChatRun() != msg.runID {
+	if m.chat() != chat || !m.showConversation() {
 		chat.unread = true
 	}
-	return nil
 }
 
 func (m *model) cancelAgent(runID int) {
-	if m.agentStream == nil || m.agentStream.process.runID != runID {
-		return
+	if stream := m.streams[runID]; stream != nil {
+		stream.cancel()
+		m.notice = "Cancelling run…"
 	}
-	m.harness.cancel(runID)
-	m.notice = "Cancelling Claude run…"
 }
 
 func (m *model) chatByRun(runID int) *chat {
@@ -120,15 +194,18 @@ func (m *model) chatByRun(runID int) *chat {
 	return nil
 }
 
-func (m model) selectedChatRun() int {
-	if m.selected < 0 || m.selected >= len(m.chats) {
-		return 0
-	}
-	return m.chats[m.selected].runID
-}
-
 func (m *model) CloseAgents() {
-	if m.agentStream != nil {
-		m.harness.cancel(m.agentStream.process.runID)
+	m.cancel()
+	// Let CommandContext terminate and reap children before main exits.
+	if len(m.streams) == 0 {
+		return
+	}
+	timeout := time.After(1500 * time.Millisecond)
+	for _, s := range m.streams {
+		select {
+		case <-s.done:
+		case <-timeout:
+			return
+		}
 	}
 }

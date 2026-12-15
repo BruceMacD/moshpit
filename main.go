@@ -33,13 +33,10 @@ func run() error {
 	program := tea.NewProgram(&model)
 	finalModel, err := program.Run()
 	if err != nil {
-		model.CloseAgents()
 		return err
 	}
 	if persistent, ok := finalModel.(persistentModel); ok {
-		persistent.CloseAgents()
 		return persistent.Close()
 	}
-	model.CloseAgents()
 	return model.Close()
 }

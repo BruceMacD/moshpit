@@ -1,20 +1,36 @@
 # Orchestra
 
-A standalone terminal mock for asynchronous coding agents, written in Go with Bubble Tea. It does not need Neovim.
+A terminal workspace for Claude Code, Codex, and Pi, written in Go with Bubble Tea.
 
 ## Run
+
+Install and sign in to the CLIs you want to use. Orchestra finds `claude`, `codex`, and `pi` on `PATH` and uses their existing settings and credentials.
 
 ```sh
 ./run.sh
 ```
 
-Claude Code is the first real harness. Codex, Pi, and OMP remain mock sessions. Worktree selection is still a preview and does not create worktrees.
+When there are no saved chats, the welcome screen shows which agents Orchestra found on `PATH`. Select one with the arrow keys and press `Enter`, or click its row. Press `n` to choose a project, model, or worktree first. The first prompt names the chat. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 
-Claude requires the `claude` CLI on `PATH` and an authenticated Claude Code installation. Prompts run in the selected project directory using `--output-format stream-json`. Assistant text, thinking, tool activity, errors, and Claude's native resume ID are stored in SQLite. Headless permission prompts are denied; Orchestra does not bypass Claude's permissions. Only one Claude run is active at a time in this first integration.
+To work in a different directory, build with `go build -o orchestra .` and run the binary from that directory. The new-session form lists the current project first, followed by previously opened projects.
 
-Chats, messages, pins, favorites, drafts, unread status, selected chat, and sidebar width persist in a local SQLite database. On macOS the default is `~/Library/Application Support/orchestra/orchestra.db`; on Linux it is `${XDG_CONFIG_HOME:-~/.config}/orchestra/orchestra.db`. Set `ORCHESTRA_DATA_DIR` to override the directory. Closing the UI currently cancels its active Claude subprocess and stops mock activity timers; the native Claude session ID remains available for follow-up prompts after restarting. A detached engine is still planned.
+| Harness | Transport | Resume state |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/headless) | `claude --print` with streaming JSON input and output | Session ID |
+| [Codex](https://developers.openai.com/codex/app-server/) | `codex app-server` with JSON-RPC over stdio | Thread ID |
+| [Pi](https://pi.dev/docs/latest/rpc) | `pi --mode rpc` with newline-delimited JSON | Native session file |
 
-Terminals narrower than 70 columns, such as a phone, show one pane at a time: the chat list, or the open conversation with `‹` before its title. Tap the title or press `Tab` to return to the list.
+Each turn starts a local CLI in the selected project or worktree. **Default** uses the CLI's model selection. Claude also offers Sonnet, Opus, and Haiku. Orchestra loads additional Codex and Pi models from the CLIs in the background.
+
+The CLI's own permissions apply. When Claude asks to use a tool, Codex requests a command or file change, or Pi asks for confirmation, open the chat and use `Ctrl+Y` to allow once or `Ctrl+N` to decline. Other interactive questions are declined or cancelled. Tools that the CLI already permits can run without a prompt.
+
+## Local history
+
+Orchestra saves messages, tool activity, native resume state, drafts, favorites, pins, unread status, and layout in SQLite. It saves prompts and session identifiers immediately, checkpoints streamed text, and flushes on completion and exit. Closing Orchestra stops active runs. Open a chat again to continue its native session.
+
+The default database is `~/Library/Application Support/orchestra/orchestra.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/orchestra/orchestra.db` on Linux. Set `ORCHESTRA_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy OMP chats and chats for placeholder projects stay out of the sidebar.
+
+Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap the title or press `Tab` to return to the list.
 
 ## Controls
 
@@ -22,8 +38,9 @@ Terminals narrower than 70 columns, such as a phone, show one pane at a time: th
 | --- | --- |
 | `/` | Search chat titles, projects, harnesses, models, and messages |
 | `p` | Pin or unpin the selected chat |
-| `n` in the sidebar | Open the new-chat form |
-| `n` in the conversation, or `u` | Open completed-agent notifications |
+| `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
+| `n` on the welcome screen or in the sidebar | Open the new-chat form |
+| `n` in the conversation, or `u` | Open agent updates |
 | `f` | Choose a starred harness/model pairing |
 | `Tab` | Move between the sidebar and the conversation |
 | `h` or left arrow in the conversation | Return to the chat list |
@@ -35,9 +52,9 @@ Terminals narrower than 70 columns, such as a phone, show one pane at a time: th
 | Scroll wheel or swipe | Scroll the conversation |
 | Click outside a dialog | Close it |
 | `i` or `Enter` | Edit the composer |
-| `Enter` in the composer | Run a Claude prompt or a mock prompt in other harnesses |
-| `Esc` in the composer | Return to the session list |
-| `Esc` in the conversation | Cancel the active Claude run |
+| `Enter` in the composer | Send the prompt to this chat’s harness |
+| `Esc` in the composer or conversation | Cancel this chat’s run, or leave the idle composer |
+| `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the new-chat form |
 | `/fav`, then `Enter` | Star or unstar the current harness/model pairing |
 | `e` | Expand tool activity |
@@ -45,6 +62,14 @@ Terminals narrower than 70 columns, such as a phone, show one pane at a time: th
 | `?` | Show the keyboard controls |
 | `q` | Quit |
 
+Deleting a chat stops its active run and removes the transcript, draft, and resume link from Orchestra. Project files, Git worktrees, and the agent CLI’s own history stay in place. Deleting the last chat brings back the welcome screen.
+
 ### New session
 
-Use `Tab` to move between fields. Use the left and right arrows to change the project, harness, or model. Use `Space` to toggle the worktree. Press `Enter` on `Create session` to add an automatically named mock session.
+Use `Tab` to move between fields and the arrow keys to change the project, harness, or model. Press `Enter` on `Create session` or use `Ctrl+Enter` from any field.
+
+By default the agent runs in the project directory. To isolate changes, press `Space` on the worktree field. Orchestra creates a branch named `orchestra/session-N` at `HEAD` and a sibling worktree under `.<project>-worktrees/session-N`. It leaves that worktree in place for future turns.
+
+## Verify
+
+`go test -race ./...` runs the local tests. `ORCHESTRA_LIVE=1 go test -run TestLiveHarness -count=1 -v` also sends two short prompts per CLI in temporary directories. It requires all three authenticated CLIs and uses your provider accounts.

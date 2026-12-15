@@ -1,0 +1,244 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+type codexFrame struct {
+	ID             json.RawMessage
+	Method         string
+	Result, Params json.RawMessage
+	Error          *struct{ Message string }
+}
+
+func (w wire) nextCodex() (codexFrame, error) {
+	for {
+		var f codexFrame
+		if err := w.Decode(&f); err != nil {
+			return f, err
+		}
+		if f.Error != nil {
+			return f, errors.New(f.Error.Message)
+		}
+		if f.ID == nil || f.Method == "" {
+			return f, nil
+		}
+		// Do not leave an unattended turn waiting on a client-side decision.
+		response := object{"id": f.ID}
+		switch f.Method {
+		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+			decision := "decline"
+			action := "Run command"
+			if f.Method == "item/fileChange/requestApproval" {
+				action = "Change files"
+			}
+			if w.approve != nil && w.approve(approvalDetail(action, f.Params)) {
+				decision = "accept"
+			}
+			response["result"] = object{"decision": decision}
+		case "item/permissions/requestApproval":
+			response["result"] = object{"permissions": object{}, "scope": "turn"}
+		case "item/tool/requestUserInput":
+			response["result"] = object{"answers": object{}}
+		default:
+			response["error"] = object{"code": -32601, "message": "Unsupported request: " + f.Method}
+		}
+		if err := w.Encode(response); err != nil {
+			return f, err
+		}
+	}
+}
+
+func (w wire) codexCall(id int, method string, params object, result any) error {
+	if err := w.Encode(object{"method": method, "id": id, "params": params}); err != nil {
+		return err
+	}
+	for {
+		f, err := w.nextCodex()
+		if err != nil {
+			return fmt.Errorf("%s: %w", method, err)
+		}
+		if string(f.ID) == fmt.Sprint(id) {
+			return json.Unmarshal(f.Result, result)
+		}
+	}
+}
+
+func withCodex(ctx context.Context, dir string, fn func(wire) error) error {
+	return runCLI(ctx, dir, "codex", []string{"app-server"}, func(w wire) error {
+		info := object{"name": "orchestra", "title": "Orchestra", "version": "0.1.0"}
+		if err := w.codexCall(0, "initialize", object{"clientInfo": info}, &struct{}{}); err != nil {
+			return err
+		}
+		if err := w.Encode(object{"method": "initialized", "params": object{}}); err != nil {
+			return err
+		}
+		return fn(w)
+	})
+}
+
+func runCodex(ctx context.Context, req harnessRequest, emit func(harnessEvent)) error {
+	return withCodex(ctx, req.directory, func(w wire) error {
+		w.approve = req.approve
+		method := "thread/start"
+		params := object{"cwd": req.directory}
+		if req.model != "" {
+			params["model"] = req.model
+		}
+		if req.sessionID != "" {
+			method = "thread/resume"
+			params["threadId"] = req.sessionID
+			params["excludeTurns"] = true
+		}
+		var result struct{ Thread struct{ ID string } }
+		if err := w.codexCall(1, method, params, &result); err != nil {
+			return err
+		}
+		thread := result.Thread.ID
+		if thread == "" {
+			return errors.New("missing Codex thread ID")
+		}
+		emit(harnessEvent{kind: "session", sessionID: thread})
+		turn := object{"threadId": thread, "input": []object{{"type": "text", "text": req.prompt}}}
+		if req.model != "" {
+			turn["model"] = req.model
+		}
+		if err := w.Encode(object{"id": 2, "method": "turn/start", "params": turn}); err != nil {
+			return err
+		}
+		return w.codexTurn(thread, emit)
+	})
+}
+
+type codexTurn struct {
+	ID, Status string
+	Error      *struct{ Message string }
+}
+
+type codexItem struct {
+	ID, Type, Text, Command, Tool, Server, Query, AggregatedOutput, Status string
+	Changes                                                                []struct{ Path, Diff string }
+	Summary                                                                []string
+	Result                                                                 struct{ Content []struct{ Text string } }
+}
+
+func (w wire) codexTurn(thread string, emit func(harnessEvent)) error {
+	pending := partials{}
+	turnID := ""
+	for {
+		frame, err := w.nextCodex()
+		if err != nil {
+			return err
+		}
+		var p struct {
+			ThreadID, TurnID, ItemID, Delta, TextDelta string
+			Turn                                       codexTurn
+			Item                                       codexItem
+			WillRetry                                  bool
+			Error                                      struct{ Message string }
+		}
+		if string(frame.ID) == "2" {
+			if err := json.Unmarshal(frame.Result, &p); err != nil {
+				return err
+			}
+			turnID = p.Turn.ID
+			continue
+		}
+		if len(frame.Params) == 0 {
+			continue
+		}
+		if err := json.Unmarshal(frame.Params, &p); err != nil {
+			continue
+		}
+		if p.ThreadID != "" && p.ThreadID != thread {
+			continue
+		}
+		if turnID != "" && ((p.TurnID != "" && p.TurnID != turnID) || (p.Turn.ID != "" && p.Turn.ID != turnID)) {
+			continue
+		}
+		if p.Delta == "" {
+			p.Delta = p.TextDelta
+		}
+		item := p.Item
+		switch frame.Method {
+		case "item/agentMessage/delta", "item/agentMessage/textDelta", "item/plan/delta":
+			pending.delta(p.ItemID, "text", p.Delta, emit)
+		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+			pending.delta(p.ItemID, "thinking", p.Delta, emit)
+		case "item/started":
+			switch item.Type {
+			case "commandExecution":
+				emit(harnessEvent{kind: "tool", text: "Run " + item.Command})
+			case "fileChange":
+				for _, change := range item.Changes {
+					emit(harnessEvent{kind: "tool", text: "Edit " + change.Path})
+				}
+			case "mcpToolCall", "dynamicToolCall":
+				emit(harnessEvent{kind: "tool", text: strings.TrimSpace(item.Server + " " + item.Tool)})
+			case "webSearch":
+				emit(harnessEvent{kind: "tool", text: "Search " + item.Query})
+			}
+		case "item/completed":
+			switch item.Type {
+			case "agentMessage", "plan":
+				pending.complete(item.ID, "text", item.Text, emit)
+			case "reasoning":
+				pending.complete(item.ID, "thinking", strings.Join(item.Summary, "\n"), emit)
+			case "commandExecution", "mcpToolCall", "fileChange":
+				output := item.AggregatedOutput
+				for _, part := range item.Result.Content {
+					output += part.Text + "\n"
+				}
+				for _, change := range item.Changes {
+					output += change.Diff + "\n"
+				}
+				emit(toolResult(output, item.Status == "failed" || item.Status == "declined"))
+			}
+		case "error":
+			if !p.WillRetry && p.Error.Message != "" {
+				return errors.New(p.Error.Message)
+			}
+		case "turn/completed", "turn/failed", "turn/aborted":
+			if p.Turn.Error != nil {
+				return errors.New(p.Turn.Error.Message)
+			}
+			if p.Turn.Status != "completed" {
+				return fmt.Errorf("turn %s", p.Turn.Status)
+			}
+			return nil
+		}
+	}
+}
+
+func codexModels(ctx context.Context, dir string) ([]string, error) {
+	var models []string
+	err := withCodex(ctx, dir, func(w wire) error {
+		params := object{}
+		for id := 1; ; id++ {
+			var page struct {
+				Data []struct {
+					Model  string
+					Hidden bool
+				}
+				NextCursor string
+			}
+			if err := w.codexCall(id, "model/list", params, &page); err != nil {
+				return err
+			}
+			for _, entry := range page.Data {
+				if !entry.Hidden && entry.Model != "" {
+					models = append(models, entry.Model)
+				}
+			}
+			if page.NextCursor == "" {
+				return nil
+			}
+			params["cursor"] = page.NextCursor
+		}
+	})
+	return models, err
+}

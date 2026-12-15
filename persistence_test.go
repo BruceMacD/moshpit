@@ -8,7 +8,6 @@ import (
 type fakeHarness struct{}
 
 func (fakeHarness) run(context.Context, harnessRequest, func(harnessEvent)) error { return nil }
-func (fakeHarness) cancel(int)                                                    {}
 
 func TestPersistentModelRetainsNewClaudeSession(t *testing.T) {
 	ctx := context.Background()
@@ -18,7 +17,7 @@ func TestPersistentModelRetainsNewClaudeSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	persistent.model.harness = fakeHarness{}
-	persistent.model.focus = focusComposer
+	persistent.model.createChat()
 	for _, r := range "/new" {
 		updated, _ := persistent.Update(keyPress(string(r)))
 		persistent = updated.(persistentModel)
@@ -31,7 +30,7 @@ func TestPersistentModelRetainsNewClaudeSession(t *testing.T) {
 	}
 	updated, _ = persistent.Update(keyPress("enter"))
 	persistent = updated.(persistentModel)
-	if len(persistent.chats) != 5 {
+	if len(persistent.chats) != 2 {
 		t.Fatalf("created %d chats", len(persistent.chats))
 	}
 	updated, _ = persistent.Update(keyPress("i"))
@@ -46,12 +45,12 @@ func TestPersistentModelRetainsNewClaudeSession(t *testing.T) {
 		t.Fatal(persistent.saveErr)
 	}
 	var title string
-	if err := s.db.QueryRow(`SELECT title FROM chats WHERE id = 5`).Scan(&title); err != nil {
+	if err := s.db.QueryRow(`SELECT title FROM chats WHERE id = 2`).Scan(&title); err != nil {
 		t.Fatal("new chat was not saved before run: ", err)
 	}
-	updated, _ = persistent.Update(agentEventMsg{runID: persistent.chat().runID, event: harnessEvent{kind: "session", sessionID: "claude-resume"}})
+	updated, _ = persistent.Update(agentEventMsg{runID: persistent.chat().runID, events: []harnessEvent{{kind: "session", sessionID: "claude-resume"}}})
 	persistent = updated.(persistentModel)
-	updated, _ = persistent.Update(agentEventMsg{runID: persistent.chat().runID, event: harnessEvent{kind: "text", text: "OK"}})
+	updated, _ = persistent.Update(agentEventMsg{runID: persistent.chat().runID, events: []harnessEvent{{kind: "text", text: "OK"}}})
 	persistent = updated.(persistentModel)
 	updated, _ = persistent.Update(agentFinishedMsg{runID: persistent.chat().runID})
 	persistent = updated.(persistentModel)
@@ -62,7 +61,7 @@ func TestPersistentModelRetainsNewClaudeSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sessionID, status string
-	if err := s.db.QueryRow(`SELECT session_id, status FROM chats WHERE id = 5`).Scan(&sessionID, &status); err != nil {
+	if err := s.db.QueryRow(`SELECT session_id, status FROM chats WHERE id = 2`).Scan(&sessionID, &status); err != nil {
 		t.Fatal(err)
 	}
 	if sessionID != "claude-resume" || status != "done" {
