@@ -48,6 +48,19 @@ func (m *model) selectAgent(i int) {
 	}
 }
 
+func (m *model) moveWelcomeRow(direction int) {
+	f := &m.form
+	if f.field == agentField {
+		for i := f.agent + direction; i >= 0 && i < session.AgentCount; i += direction {
+			if m.installed[i] {
+				m.selectAgent(i)
+				return
+			}
+		}
+	}
+	f.field = wrapIndex(f.field+direction, fieldCount)
+}
+
 func (m *model) changeForm(direction int) {
 	f := &m.form
 	switch f.field {
@@ -100,10 +113,14 @@ func (m *model) handleWelcomeKey(key string) bool {
 		m.openFavorites(true)
 	case "n":
 		m.form.field = projectField
-	case "tab", "j", "down":
+	case "tab":
 		m.form.field = (m.form.field + 1) % fieldCount
-	case "shift+tab", "k", "up":
+	case "shift+tab":
 		m.form.field = wrapIndex(m.form.field-1, fieldCount)
+	case "j", "down":
+		m.moveWelcomeRow(1)
+	case "k", "up":
+		m.moveWelcomeRow(-1)
 	case "left":
 		m.changeForm(-1)
 	case "right", "space":

@@ -77,7 +77,7 @@ Deleting a chat stops its active run and removes the transcript, draft, and resu
 
 ### New session
 
-Use `Tab`, `↑` or `↓` to move between settings and `←` or `→` to change them. Press `Enter` on **Project** or **Model**, or click the field, to open the list. Move with `↑` or `↓` and press `Enter` to select, or `Esc` to cancel. You can also click a list item, click an installed harness or press `f` for favorite harness/model pairings.
+Use `Tab` to move between settings and `←` or `→` to change them. `↑` and `↓` move row by row, selecting each installed harness and skipping unavailable ones. Press `Enter` on **Project** or **Model**, or click the field, to open the list. Move with `↑` or `↓` and press `Enter` to select, or `Esc` to cancel. You can also click a list item, click an installed harness or press `f` for favorite harness/model pairings.
 
 In **Project**, choose **+ Add project** or press `a`. Type or paste an existing directory. `Tab` completes the name and appends `/` for a unique match. For multiple matches, it completes the common prefix. Use `↑` or `↓` and `Tab` to enter a folder, or click a suggestion. `Enter` saves and selects the directory without starting a chat.
 
