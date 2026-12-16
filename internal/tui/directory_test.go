@@ -45,7 +45,7 @@ func TestAddProjectWithTab(t *testing.T) {
 	if m.form.picking || m.form.dir != nil || sent(m, session.Create, 0) {
 		t.Fatal("adding a project should only select it")
 	}
-	press(&m, "ctrl+enter")
+	pressStart(&m)
 	acceptCreation(t, &m, session.Codex, session.DefaultModel, "/home/user/work/my repo")
 }
 

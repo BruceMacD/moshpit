@@ -123,16 +123,25 @@ func (m *model) handleWelcomeKey(key string) bool {
 		m.moveWelcomeRow(-1)
 	case "left":
 		m.changeForm(-1)
-	case "right", "space":
+	case "right":
 		m.changeForm(1)
-	case "enter":
-		if m.form.canPick() {
-			m.openPicker()
+	case "space":
+		if m.form.field == startField {
+			m.requestChat()
 		} else {
+			m.changeForm(1)
+		}
+	case "enter":
+		switch m.form.field {
+		case projectField, modelField:
+			m.openPicker()
+		case agentField:
+			m.form.field = modelField
+		case worktreeField:
+			m.changeForm(1)
+		case startField:
 			m.requestChat()
 		}
-	case "ctrl+enter":
-		m.requestChat()
 	}
 	return false
 }
@@ -300,7 +309,12 @@ func (m *model) clickWelcome(x, y int) {
 	case y == l.footer && m.installed[m.form.agent]:
 		for _, action := range m.form.welcomeActions(l.width) {
 			if x >= l.x+action.x && x < l.x+action.x+runewidth.StringWidth(action.label) {
-				m.handleWelcomeKey(action.key)
+				if action.key == "start" {
+					m.form.field = startField
+					m.requestChat()
+				} else {
+					m.handleWelcomeKey(action.key)
+				}
 				return
 			}
 		}
@@ -411,7 +425,7 @@ func (m model) welcomeView(c *canvas) {
 	}
 	for _, a := range f.welcomeActions(l.width) {
 		role := "muted"
-		if a.key == "ctrl+enter" {
+		if a.key == "start" {
 			role = "accent"
 			if m.welcomeFocus(startField) {
 				role = "focus"
@@ -455,32 +469,28 @@ type welcomeAction struct {
 }
 
 func (f sessionForm) welcomeActions(width int) []welcomeAction {
-	fav, start := "f Favorites", "Enter Start"
+	fav, start := "f Favorites", "[ Start ]"
 	if width < 26 {
-		fav, start = "f Stars", "↵ Start"
+		fav = "f Stars"
 	}
-	if f.canPick() {
-		pick := "Enter Select"
-		start = "Ctrl+Enter Start"
-		if width < 44 {
-			pick, start = "↵ Pick", "Start"
-		}
-		actions := []welcomeAction{
-			{0, fav, "f"},
-			{(width + len(fav) - len(start) - runewidth.StringWidth(pick)) / 2, pick, "enter"},
-			{width - len(start), start, "ctrl+enter"},
-		}
-		if width >= 54 {
-			actions[1].x = 25
-			actions = append(actions, welcomeAction{14, "Tab Next", "tab"})
-		}
-		return actions
+	if f.field == startField && width >= 30 {
+		start = "[ Enter Start ]"
 	}
-	actions := []welcomeAction{{0, fav, "f"}, {width - runewidth.StringWidth(start), start, "ctrl+enter"}}
+	actions := []welcomeAction{{0, fav, "f"}, {width - len(start), start, "start"}}
 	if width >= 50 {
-		actions = append(actions, welcomeAction{15, "Tab Next", "tab"}, welcomeAction{26, "←", "left"}, welcomeAction{28, "→ Change", "right"})
-	} else if width >= 32 {
-		actions = append(actions, welcomeAction{(width - 3) / 2, "Tab", "tab"})
+		actions = append(actions, welcomeAction{14, "Tab Next", "tab"})
+		if f.field != startField {
+			hint := "Enter Select"
+			switch f.field {
+			case agentField:
+				hint = "Enter Next"
+			case worktreeField:
+				hint = "Enter Toggle"
+			}
+			actions = append(actions, welcomeAction{25, hint, "enter"})
+		}
+	} else if width >= 34 {
+		actions = append(actions, welcomeAction{14, "Tab", "tab"})
 	}
 	return actions
 }

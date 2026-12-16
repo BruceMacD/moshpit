@@ -83,7 +83,7 @@ In **Project**, choose **+ Add project** or press `a`. Type or paste an existing
 
 Paths are read on the Pit server, including over SSH. `~` means the server user's home. Relative paths start in the directory where you launched this client.
 
-Press `Ctrl+Enter` from the form or choose `Start` to create the session. `Esc` returns to your previous chat.
+`Enter` on a harness moves to **Model**. On **Worktree**, it toggles the checkbox. To create the session, click **Start** at the bottom or focus it with `Tab` and press `Enter`. `Esc` returns to your previous chat.
 
 By default the agent runs in the project directory. To isolate changes, press `Space` on the worktree field. Pit creates a branch named `pit/session-N` at `HEAD` and a sibling worktree under `.<project>-worktrees/session-N`. It leaves that worktree in place for future turns.
 

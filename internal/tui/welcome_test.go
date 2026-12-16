@@ -106,6 +106,7 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 		if m.form.field != worktreeField {
 			t.Fatal("Worktree must follow Model")
 		}
+		press(&m, "tab")
 		press(&m, "enter")
 		acceptCreation(t, &m, session.Pi, session.DefaultModel, "/work/score")
 		if len(m.chats) != 1 || m.chat().Agent != session.Pi || m.chat().ProjectPath != "/work/score" || m.focus != focusComposer || m.View().Cursor == nil {
@@ -138,7 +139,7 @@ func TestArrowsSelectInstalledHarnessRows(t *testing.T) {
 	}
 	press(&m, "up")
 	press(&m, "down")
-	press(&m, "enter")
+	pressStart(&m)
 	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/repo")
 }
 
@@ -209,7 +210,7 @@ func TestWelcomeMosh(t *testing.T) {
 	if second := strings.Join(plainRows(m), "\n"); first == second {
 		t.Fatal("dots did not move")
 	}
-	press(&m, "ctrl+enter")
+	pressStart(&m)
 	acceptCreation(t, &m, session.Codex, session.DefaultModel, "/project")
 	updated, tick = m.Update(welcomeFrameMsg{})
 	m = updated.(model)
@@ -335,7 +336,7 @@ func TestEnterPicksProjectAndModelBeforeCreating(t *testing.T) {
 	}
 	press(&m, "down")
 	press(&m, "esc")
-	press(&m, "ctrl+enter")
+	pressStart(&m)
 	acceptCreation(t, &m, session.Claude, "Sonnet", "/git/website")
 }
 
