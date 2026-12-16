@@ -92,6 +92,82 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 	}
 }
 
+func TestWelcomeMosh(t *testing.T) {
+	localAgentPath(t, "codex", "pi")
+	m := resized(newModel("/project"), 80, 32)
+	first := strings.Join(plainRows(m), "\n")
+	r, _, _ := m.welcomeLayout()
+	rows := plainRows(m)
+	field := strings.Join(rows[r.y:r.y+8], "\n")
+	hasParticles := false
+	for _, char := range field {
+		if char > 0x2800 && char <= 0x28ff {
+			hasParticles = true
+			break
+		}
+	}
+	if !hasParticles {
+		t.Fatalf("expected subcell particles\n%s", field)
+	}
+	for y, row := range rows[r.y : r.y+8] {
+		for _, char := range row {
+			if char >= 0x2800 && char <= 0x28ff {
+				continue
+			}
+			if char != ' ' {
+				t.Fatalf("non-particle content in row %d: %q", r.y+y, row)
+			}
+		}
+	}
+	if !strings.Contains(rows[r.y+8], "Pit") {
+		t.Fatalf("title should follow the visualization\n%s", first)
+	}
+	if m.Init() == nil {
+		t.Fatal("welcome animation did not start")
+	}
+	var updated tea.Model
+	var tick tea.Cmd
+	for range 12 {
+		updated, tick = m.Update(welcomeFrameMsg{})
+		m = updated.(model)
+		if tick == nil || !m.welcomeTicking {
+			t.Fatal("welcome animation did not advance")
+		}
+	}
+	if m.welcomeFrame != 12 {
+		t.Fatal("welcome animation lost frames")
+	}
+	m.welcomeFrame = 0
+	before := plainRows(m)
+	m.welcomeFrame = 1
+	after := plainRows(m)
+	changed, cells := 0, 0
+	for y := r.y; y < r.y+8; y++ {
+		for _, char := range before[y] {
+			if char >= 0x2800 && char <= 0x28ff {
+				cells++
+			}
+		}
+		for x, char := range []rune(after[y]) {
+			if char >= 0x2800 && char <= 0x28ff && []rune(before[y])[x] != char {
+				changed++
+			}
+		}
+	}
+	if changed == 0 || changed >= cells {
+		t.Fatalf("expected subcell movement without a full-field jump: %d changed, %d cells", changed, cells)
+	}
+	if second := strings.Join(plainRows(m), "\n"); first == second {
+		t.Fatal("dots did not move")
+	}
+	m.createChat()
+	updated, tick = m.Update(welcomeFrameMsg{})
+	m = updated.(model)
+	if tick != nil || m.welcomeTicking {
+		t.Fatal("welcome animation continued in a chat")
+	}
+}
+
 func TestWelcomeMouseAndNoAgents(t *testing.T) {
 	localAgentPath(t)
 	m := resized(newModel("/project"), 80, 24)

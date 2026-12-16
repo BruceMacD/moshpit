@@ -32,7 +32,7 @@ func BenchmarkStreamingView(b *testing.B) {
 
 func TestEmptyWorkspaceAndModelChoices(t *testing.T) {
 	m := resized(newModel("/workspace/score"), 80, 24)
-	if len(m.chats) != 0 || len(m.projects) != 1 || len(m.favorites) != 0 || m.projects[0].name != "score" || m.Init() != nil {
+	if len(m.chats) != 0 || len(m.projects) != 1 || len(m.favorites) != 0 || m.projects[0].name != "score" || m.Init() == nil {
 		t.Fatal("unexpected initial state")
 	}
 

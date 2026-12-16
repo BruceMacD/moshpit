@@ -26,6 +26,7 @@ type styles struct {
 	input      lipgloss.Style
 	inputMuted lipgloss.Style
 	agents     [agentCount]lipgloss.Style
+	mosh       [3]lipgloss.Style
 }
 
 func newStyles() styles {
@@ -43,6 +44,11 @@ func newStyles() styles {
 			lipgloss.NewStyle().Foreground(lipgloss.Color("215")),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("116")),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("111")),
+		},
+		mosh: [3]lipgloss.Style{
+			lipgloss.NewStyle().Foreground(lipgloss.Color("208")),
+			lipgloss.NewStyle().Foreground(lipgloss.Color("141")),
+			lipgloss.NewStyle().Foreground(lipgloss.Color("154")).Bold(true),
 		},
 	}
 }
@@ -67,6 +73,8 @@ func (s styles) role(name string, agentIndex int) lipgloss.Style {
 		return s.inputMuted
 	case "agent":
 		return s.agents[agentIndex]
+	case "mosh":
+		return s.mosh[agentIndex]
 	default:
 		return s.text
 	}

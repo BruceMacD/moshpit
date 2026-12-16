@@ -1,10 +1,19 @@
 package main
 
 import (
+	"math"
 	"strings"
+	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/mattn/go-runewidth"
 )
+
+type welcomeFrameMsg struct{}
+
+func welcomeTick() tea.Cmd {
+	return tea.Tick(40*time.Millisecond, func(time.Time) tea.Msg { return welcomeFrameMsg{} })
+}
 
 func (m *model) moveWelcome(direction int) {
 	if m.welcomeAgent < 0 {
@@ -66,7 +75,72 @@ func (m model) welcomeLayout() (r rect, first, step int) {
 	if r.height < 9 {
 		first = r.y + 2
 	}
+	if m.height >= 22 && m.width >= 24 {
+		height := min(26, m.height-2)
+		r = m.centered(56, height)
+		first = r.y + 13
+		if r.width < 47 {
+			first++
+		}
+	}
 	return
+}
+
+const (
+	moshWidth  = 50
+	moshHeight = 7
+	moshCount  = 56
+)
+
+type moshParticle struct{ x, y, phase float64 }
+
+var moshParticles = func() []moshParticle {
+	particles := make([]moshParticle, moshCount)
+	for i := range particles {
+		shell := math.Sqrt((float64(i) + .5) / moshCount)
+		angle := float64(i) * 2.399963229728653
+		particles[i] = moshParticle{
+			x:     math.Cos(angle) * shell * moshWidth / 2,
+			y:     math.Sin(angle) * shell * moshHeight / 2,
+			phase: float64(i*37%moshCount) / moshCount * 2 * math.Pi,
+		}
+	}
+	return particles
+}()
+
+// Braille gives each terminal cell two by four drawing positions.
+var moshBits = [2][4]rune{{0x01, 0x02, 0x04, 0x40}, {0x08, 0x10, 0x20, 0x80}}
+
+// welcomeMosh draws subcell particles so motion does not jump a full terminal cell.
+func (m model) welcomeMosh(c *canvas, r rect) {
+	var field [8][256]rune
+	var colors [8][256]uint8
+	centerX, centerY := float64(c.width-1)/2, float64(14)/4
+	scaleX := min(1, float64(r.width-4)/moshWidth)
+	t := float64(m.welcomeFrame%120) / 120 * 2 * math.Pi
+	for i, particle := range moshParticles {
+		x := particle.x + 1.2*math.Sin(t*3+particle.phase) + .35*math.Sin(t*5+particle.phase)
+		y := particle.y + .35*math.Sin(t*4+particle.phase*3)
+		px := int(math.Round((centerX + x*scaleX) * 2))
+		py := int(math.Round((centerY + y) * 4))
+		if px < 0 || px >= c.width*2 || py < 0 || py >= 32 {
+			continue
+		}
+		cellX, cellY := px/2, py/4
+		field[cellY][cellX] |= moshBits[px%2][py%4]
+		color := i % 2
+		if i%3 == 0 && math.Sin(t*4+particle.phase) > -.1 {
+			color = 2
+		}
+		colors[cellY][cellX] = uint8(color)
+	}
+	for y, row := range field {
+		for x, dots := range row {
+			if dots != 0 {
+				c.put(r.y+y, x, string(0x2800+dots), "mosh", 1, int(colors[y][x]))
+			}
+		}
+	}
 }
 
 func (m *model) clickWelcome(x, y int) {
@@ -95,11 +169,19 @@ func (m model) welcomeView(c *canvas) {
 	put := func(y int, text, role string) {
 		c.put(y, r.x, fit(text, r.width, true), role, r.width, 0)
 	}
-	put(r.y, "◇  Pit", "title")
-	c.put(r.y, r.x, "◇", "accent", 1, 0)
+	if first > r.y+8 {
+		m.welcomeMosh(c, r)
+	}
+	titleY := r.y
+	if first > r.y+8 {
+		titleY = r.y + 8
+	}
+	put(titleY, "◇  Pit", "title")
+	c.put(titleY, r.x, "◇", "accent", 1, 0)
+	descriptionY := titleY + 1
 	if r.height >= 13 {
 		for i, text := range wrap("Manage your agents in one place across projects.", r.width) {
-			put(r.y+1+i, text, "muted")
+			put(descriptionY+i, text, "muted")
 		}
 	}
 	if r.height >= 9 {
