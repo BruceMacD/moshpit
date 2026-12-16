@@ -10,9 +10,13 @@ import (
 )
 
 func testModel() model {
-	m := welcome("/repo")
+	m := newModel("/repo", session.Event{
+		State:     &session.State{Projects: []session.Project{{Name: "repo", Path: "/repo"}, {Name: "website", Path: "/git/website"}}, SidebarWidth: 34},
+		Installed: [session.AgentCount]bool{true, true, true},
+	})
+	m.form = sessionForm{}
+	m.outbox = nil
 	m.welcomeTicking = false
-	m.projects = append(m.projects, session.Project{Name: "website", Path: "/git/website"})
 	m.models[session.Codex] = append(m.models[session.Codex], "gpt-test")
 	m.models[session.Pi] = append(m.models[session.Pi], "test/model")
 	m.favorites = []session.Favorite{{Agent: session.Codex, Model: "gpt-test"}}
@@ -622,21 +626,15 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 		check("help")
 		press(&m, "esc")
 		press(&m, "n")
-		check("form")
-		r, _, _ := m.formLayout()
-		rows := plainRows(m)
-		for y := r.y; y < r.y+r.height; y++ {
-			row := []rune(rows[y])
-			left, right := string(row[r.x]), string(row[r.x+r.width-1])
-			want := [2]string{"│", "│"}
-			if y == r.y {
-				want = [2]string{"╭", "╮"}
-			} else if y == r.y+r.height-1 {
-				want = [2]string{"╰", "╯"}
+		check("welcome")
+		screen := strings.Join(plainRows(m), "\n")
+		for _, want := range []string{"New session", "Esc Back", "Project", "Harness", "Model", "Worktree", "Start"} {
+			if !strings.Contains(screen, want) {
+				t.Fatalf("%dx%d missing %s on new session screen:\n%s", m.width, m.height, want, screen)
 			}
-			if left != want[0] || right != want[1] {
-				t.Fatalf("%dx%d form border is broken on row %d: %q", m.width, m.height, y, rows[y])
-			}
+		}
+		if strings.Contains(screen, m.chat().Title) || m.View().Cursor != nil {
+			t.Fatalf("new session screen leaked the previous chat:\n%s", screen)
 		}
 	}
 }

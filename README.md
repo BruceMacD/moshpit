@@ -10,9 +10,9 @@ Install and sign in to the CLIs you want to use. Pit finds `claude`, `codex`, an
 ./run.sh
 ```
 
-When there are no saved chats, the welcome screen shows which agents Pit found on `PATH`. Select one with the arrow keys and press `Enter`, or click its row. Press `n` to choose a project, model, or worktree first. The first prompt names the chat. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
+The welcome screen doubles as the **New session** screen. Choose a project, harness, model and optional worktree, then select `Start`. The first prompt names the chat. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 
-To work in a different directory, build with `go build -o pit ./cmd/pit` and run the binary from that directory. The new-session form lists the current project first, followed by previously opened projects.
+To work in a different directory, build with `go build -o pit ./cmd/pit` and run the binary from that directory. The welcome screen lists the current project first, followed by previously opened projects.
 
 ## Background server
 
@@ -47,7 +47,7 @@ Terminals narrower than 70 columns show the chat list or the conversation at ful
 | `/` | Search chat titles, projects, harnesses, models, and messages |
 | `p` | Pin or unpin the selected chat |
 | `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
-| `n` on the welcome screen or in the sidebar | Open the new-chat form |
+| `n` in the sidebar | Open the welcome screen for a new session |
 | `n` in the conversation, or `u` | Open agent updates |
 | `f` | Choose a starred harness/model pairing |
 | `Tab` | Move between the sidebar and the conversation |
@@ -63,7 +63,7 @@ Terminals narrower than 70 columns show the chat list or the conversation at ful
 | `Enter` in the composer | Send the prompt to this chat’s harness |
 | `Esc` in the composer or conversation | Cancel this chat’s run, or leave the idle composer |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
-| `/new`, then `Enter` | Open the new-chat form |
+| `/new`, then `Enter` | Open the welcome screen for a new session |
 | `/fav`, then `Enter` | Star or unstar the current harness/model pairing |
 | `e` | Expand tool activity |
 | `g` | Show the newest message |
@@ -75,7 +75,13 @@ Deleting a chat stops its active run and removes the transcript, draft, and resu
 
 ### New session
 
-Use `Tab` to move between fields and the arrow keys to change the project, harness, or model. Press `Enter` on `Create session` or use `Ctrl+Enter` from any field.
+Use `Tab`, `↑` or `↓` to move between settings and `←` or `→` to change them. Press `Enter` on **Project** or **Model**, or click the field, to open the list. Move with `↑` or `↓` and press `Enter` to select, or `Esc` to cancel. You can also click a list item, click an installed harness or press `f` for favorite harness/model pairings.
+
+In **Project**, choose **+ Add project** or press `a`. Type or paste an existing directory. `Tab` completes the name and appends `/` for a unique match. For multiple matches, it completes the common prefix. Use `↑` or `↓` and `Tab` to enter a folder, or click a suggestion. `Enter` saves and selects the directory without starting a chat.
+
+Paths are read on the Pit server, including over SSH. `~` means the server user's home. Relative paths start in the directory where you launched this client.
+
+Press `Ctrl+Enter` from the form or choose `Start` to create the session. `Esc` returns to your previous chat.
 
 By default the agent runs in the project directory. To isolate changes, press `Space` on the worktree field. Pit creates a branch named `pit/session-N` at `HEAD` and a sibling worktree under `.<project>-worktrees/session-N`. It leaves that worktree in place for future turns.
 

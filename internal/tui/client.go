@@ -67,6 +67,9 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			c.err = fmt.Errorf("send to Pit server: %w", err)
 			return c, tea.Quit
 		}
+		if req.Kind == session.ListDirs {
+			cmd = tea.Batch(cmd, c.form.dir.loading.timeout())
+		}
 	}
 	clear(c.outbox)
 	c.outbox = c.outbox[:0]
@@ -78,7 +81,7 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func newModel(project string, initial session.Event) model {
 	state := initial.State
-	m := model{projects: state.Projects, favorites: state.Favorites, installed: initial.Installed, welcomeAgent: -1,
+	m := model{projects: state.Projects, favorites: state.Favorites, installed: initial.Installed,
 		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, welcomeTicking: len(state.Chats) == 0,
 		models: [session.AgentCount][]string{
 			session.Claude: {session.DefaultModel, "Sonnet", "Opus", "Haiku"},
@@ -91,11 +94,8 @@ func newModel(project string, initial session.Event) model {
 			break
 		}
 	}
-	for i, installed := range m.installed {
-		if installed {
-			m.welcomeAgent = i
-			break
-		}
+	if len(state.Chats) == 0 {
+		m.openForm()
 	}
 	m.chats = make([]chat, len(state.Chats))
 	for i, c := range state.Chats {
@@ -125,7 +125,33 @@ func (m *model) index(id int) int {
 
 func (m *model) apply(e session.Event) {
 	switch e.Kind {
+	case session.Directories:
+		m.receiveDirectories(e)
+	case session.ProjectAdded:
+		index := slices.IndexFunc(m.projects, func(p session.Project) bool { return p.Path == e.Project.Path })
+		if index < 0 {
+			index = len(m.projects)
+			m.projects = append(m.projects, *e.Project)
+		}
+		if e.Self {
+			m.form.project, m.form.picking, m.form.dir = index, false, nil
+			m.notice = ""
+		}
 	case session.Failure:
+		if e.Failed != nil && (e.Failed.Kind == session.ListDirs || e.Failed.Kind == session.AddProject) {
+			// Servers predating the project commands dispatch them as
+			// chat operations, then reject the missing chat ID.
+			notice := e.Notice
+			if notice == "chat no longer exists" {
+				notice = "Server out of date. Restart Pit server"
+			}
+			if e.Failed.Kind == session.ListDirs {
+				m.receiveDirectories(session.Event{Path: e.Failed.Path, Notice: notice})
+			} else if d := m.form.dir; d != nil {
+				d.saving, d.notice = false, notice
+			}
+			return
+		}
 		m.notice = e.Notice
 		if e.Failed == nil {
 			return

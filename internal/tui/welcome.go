@@ -16,77 +16,159 @@ func welcomeTick() tea.Cmd {
 	return tea.Tick(40*time.Millisecond, func(time.Time) tea.Msg { return welcomeFrameMsg{} })
 }
 
-func (m *model) moveWelcome(direction int) {
-	if m.welcomeAgent < 0 {
-		return
+const (
+	projectField = iota
+	agentField
+	modelField
+	worktreeField
+	startField
+	fieldCount
+)
+
+func (m *model) openForm() {
+	m.form = sessionForm{open: true}
+	m.notice = ""
+	for i, installed := range m.installed {
+		if installed {
+			m.form.agent = i
+			break
+		}
 	}
-	for range session.Agents {
-		m.welcomeAgent = wrapIndex(m.welcomeAgent+direction, len(session.Agents))
-		if m.installed[m.welcomeAgent] {
-			return
+	for _, i := range []int{session.Codex, session.Pi} {
+		if m.installed[i] && !m.catalogRequested[i] {
+			m.catalogRequested[i] = true
+			m.queue(session.Command{Kind: session.Discover, Agent: i, Path: m.projects[0].Path})
 		}
 	}
 }
 
-func (m *model) startWelcomeChat(agent int) {
-	if agent < 0 || !m.installed[agent] {
+func (m *model) selectAgent(i int) {
+	if m.installed[i] && i != m.form.agent {
+		m.form.agent, m.form.model = i, 0
+	}
+}
+
+func (m *model) changeForm(direction int) {
+	f := &m.form
+	switch f.field {
+	case agentField:
+		for step := 1; step <= session.AgentCount; step++ {
+			i := wrapIndex(f.agent+direction*step, session.AgentCount)
+			if m.installed[i] {
+				m.selectAgent(i)
+				break
+			}
+		}
+	case projectField:
+		f.project = wrapIndex(f.project+direction, len(m.projects))
+	case modelField:
+		f.model = wrapIndex(f.model+direction, len(m.models[f.agent]))
+	case worktreeField:
+		f.worktree = !f.worktree
+	}
+}
+
+func (m *model) requestChat() {
+	f := &m.form
+	if !m.installed[f.agent] {
 		return
 	}
-	m.form = sessionForm{agent: agent}
-	m.requestChat()
+	f.creating = true
+	m.queue(session.Command{Kind: session.Create, Agent: f.agent, Model: m.models[f.agent][f.model], Path: m.projects[f.project].Path, Worktree: f.worktree})
 }
 
 func (m *model) handleWelcomeKey(key string) bool {
+	if m.form.picking {
+		return m.handlePickerKey(key)
+	}
 	m.notice = ""
 	switch key {
-	case "q", "ctrl+c":
+	case "ctrl+c":
 		return true
-	case "esc":
-		m.showQuit = true
+	case "esc", "q":
+		if len(m.chats) > 0 {
+			m.form.open = false
+		} else if key == "q" {
+			return true
+		} else {
+			m.showQuit = true
+		}
 	case "?":
 		m.showHelp = true
 		m.helpScroll = 0
-	case "j", "down", "tab":
-		m.moveWelcome(1)
-	case "k", "up", "shift+tab":
-		m.moveWelcome(-1)
-	case "enter":
-		m.startWelcomeChat(m.welcomeAgent)
+	case "f":
+		m.openFavorites(true)
 	case "n":
-		m.openForm()
+		m.form.field = projectField
+	case "tab", "j", "down":
+		m.form.field = (m.form.field + 1) % fieldCount
+	case "shift+tab", "k", "up":
+		m.form.field = wrapIndex(m.form.field-1, fieldCount)
+	case "left":
+		m.changeForm(-1)
+	case "right", "space":
+		m.changeForm(1)
+	case "enter":
+		if m.form.canPick() {
+			m.openPicker()
+		} else {
+			m.requestChat()
+		}
+	case "ctrl+enter":
+		m.requestChat()
 	}
 	return false
 }
 
 const welcomeWidth = 56
 
-// The welcome replaces both panes until the user chooses a chat.
-func (m model) welcomeLayout() (r rect, first, step int) {
-	r = m.centered(welcomeWidth, 16)
-	if r.height < 16 {
-		r = m.centered(welcomeWidth, 13)
-	}
-	first = r.y + 4
-	if r.height >= 13 {
-		first += len(wrap("Manage your agents in one place across projects.", r.width))
-	}
-	step = 2
-	if r.height < 13 {
-		r = m.centered(welcomeWidth, 10)
-		first, step = r.y+4, 1
-	}
-	if r.height < 9 {
-		first = r.y + 2
-	}
+// Use the same rows for drawing and hit testing. Reserve the controls first;
+// extra height goes to the project path, spacing and the mosh pit.
+type welcomeLayout struct {
+	rect
+	title, project, harness, first, step, model, worktree, footer int
+}
+
+func (m model) welcomeLayout() welcomeLayout {
+	art := 0
 	if m.showMosh() {
-		height := min(26, m.height-2)
-		r = m.centered(welcomeWidth, height)
-		first = r.y + 13
-		if r.width < 47 {
-			first++
-		}
+		art = 8
 	}
-	return
+	r := m.centered(welcomeWidth, 20+art)
+	// Nine rows fit the title, four settings (including all three
+	// harnesses), and the actions. Reclaim the top margin if needed.
+	if r.height < 9 {
+		r.y, r.height = 0, min(9, m.height)
+	}
+	h := r.height - art
+	l := welcomeLayout{rect: r, title: r.y + art, footer: r.y + r.height - 1, step: 1}
+	if h >= 17 {
+		l.step = 2
+	}
+	l.worktree = l.footer - 1
+	if h >= 10 {
+		l.worktree--
+	}
+	l.model = l.worktree - 1
+	if h >= 19 {
+		l.model--
+	}
+	l.first = l.model - 1 - (session.AgentCount-1)*l.step
+	if h >= 13 {
+		l.first--
+	}
+	l.harness = l.first - 1
+	if h >= 20 {
+		l.harness--
+	}
+	l.project = l.harness - 1
+	if h >= 12 {
+		l.project-- // project path
+	}
+	if h >= 15 {
+		l.project--
+	}
+	return l
 }
 
 func (m model) showMosh() bool { return m.height >= 22 && m.width >= 24 }
@@ -161,19 +243,46 @@ func (m model) welcomeMosh(c *canvas, r rect) {
 }
 
 func (m *model) clickWelcome(x, y int) {
-	r, first, step := m.welcomeLayout()
-	if !r.contains(x, y) {
+	l := m.welcomeLayout()
+	if !l.contains(x, y) {
 		return
 	}
-	for i := range session.Agents {
-		if y == first+i*step {
-			m.startWelcomeChat(i)
+	m.notice = ""
+	switch {
+	case y == l.title && len(m.chats) > 0 && x >= l.x+l.width-10:
+		m.handleWelcomeKey("esc")
+	case y >= l.first && y < l.first+session.AgentCount*l.step:
+		m.form.field = agentField
+		m.selectAgent((y - l.first) / l.step)
+	case (y >= l.project && y < l.harness) || y == l.model || y == l.worktree:
+		switch {
+		case y >= l.worktree:
+			m.form.field = worktreeField
+		case y >= l.model:
+			m.form.field = modelField
+		default:
+			m.form.field = projectField
+		}
+		if !m.form.canPick() {
+			m.changeForm(1)
 			return
 		}
-	}
-	if y == r.y+r.height-1 && m.welcomeAgent >= 0 {
-		for _, action := range welcomeActions(r.width) {
-			if x >= r.x+action.x && x < r.x+action.x+runewidth.StringWidth(action.label) {
+		// Only the two chevrons cycle inline. The rest of the row
+		// opens the same list as Enter, including the project path.
+		if y == l.project || y == l.model {
+			if col := x - l.x; m.choiceCount() > 1 && col >= l.width-6 {
+				if col < l.width-3 {
+					m.changeForm(-1)
+				} else {
+					m.changeForm(1)
+				}
+				return
+			}
+		}
+		m.openPicker()
+	case y == l.footer && m.installed[m.form.agent]:
+		for _, action := range m.form.welcomeActions(l.width) {
+			if x >= l.x+action.x && x < l.x+action.x+runewidth.StringWidth(action.label) {
 				m.handleWelcomeKey(action.key)
 				return
 			}
@@ -182,68 +291,145 @@ func (m *model) clickWelcome(x, y int) {
 }
 
 func (m model) welcomeView(c *canvas) {
-	r, first, step := m.welcomeLayout()
+	l := m.welcomeLayout()
 	put := func(y int, text, role string) {
-		c.put(y, r.x, fit(text, r.width, true), role, r.width, 0)
+		c.put(y, l.x, fit(text, l.width, true), role, l.width, 0)
 	}
-	titleY := r.y
 	if m.showMosh() {
-		m.welcomeMosh(c, r)
-		titleY += 8
+		m.welcomeMosh(c, l.rect)
 	}
-	put(titleY, "◇  Pit", "title")
-	c.put(titleY, r.x, "◇", "accent", 1, 0)
-	descriptionY := titleY + 1
-	if r.height >= 13 {
-		for i, text := range wrap("Manage your agents in one place across projects.", r.width) {
-			put(descriptionY+i, text, "muted")
+	if len(m.chats) > 0 && l.width < 32 {
+		put(l.title, "New session", "title")
+	} else {
+		put(l.title, "◇  Pit  /  New session", "title")
+		c.put(l.title, l.x, "◇", "accent", 1, 0)
+	}
+	if len(m.chats) > 0 {
+		c.put(l.title, l.x+l.width-8, "Esc Back", "muted", 8, 0)
+	}
+	const description = "Manage your agents in one place across projects."
+	if l.project-l.title >= 3 {
+		if l.width >= len(description) {
+			put(l.title+1, description, "muted")
+		} else if lines := wrap(description, l.width); len(lines) < l.project-l.title {
+			for i, text := range lines {
+				put(l.title+1+i, text, "muted")
+			}
 		}
 	}
-	if r.height >= 9 {
-		put(first-2, "Agents  "+strings.Repeat("─", max(0, r.width-8)), "muted")
+
+	f := m.form
+	project := m.projects[f.project]
+	m.welcomeOption(c, l, l.project, projectField, "Project", project.Name, len(m.projects) > 1)
+	if l.harness-l.project >= 2 {
+		c.put(l.project+1, l.x+2, fit(project.Path, l.width-2, true), "muted", l.width-2, 0)
 	}
+
+	harnessFocus := m.welcomeFocus(agentField)
+	headerRole := "muted"
+	if harnessFocus && !m.installed[f.agent] {
+		headerRole = "focus"
+		put(l.harness, "❯", headerRole)
+	}
+	c.put(l.harness, l.x+2, "Harness", headerRole, 7, 0)
+	c.put(l.harness, l.x+11, strings.Repeat("─", max(0, l.width-11)), headerRole, max(0, l.width-11), 0)
 	for i, a := range session.Agents {
-		y := first + i*step
+		y := l.first + i*l.step
 		label := a.Name
-		if i == session.Claude && r.width >= 29 {
+		if i == session.Claude && l.width >= 29 {
 			label = "Claude Code"
 		}
 		state, role := "Installed", "accent"
 		if !m.installed[i] {
 			state, role = "Not found", "muted"
 		}
-		nameRole := "text"
-		if i == m.welcomeAgent {
-			put(y, "›", "accent")
-			nameRole = "title"
+		nameRole, markRole := "text", "agent"
+		if i == f.agent && m.installed[i] {
+			if harnessFocus {
+				put(y, "❯", "focus")
+				nameRole, markRole, role = "focus", "focus", "focus"
+			} else {
+				put(y, "•", "accent")
+				nameRole = "title"
+			}
 		}
-		c.put(y, r.x+2, a.Mark, "agent", 1, i)
-		if r.width < 22 {
+		c.put(y, l.x+2, a.Mark, markRole, 1, i)
+		if l.width < 22 {
 			state = "✓"
 			if !m.installed[i] {
 				state = "–"
 			}
 		}
 		w := runewidth.StringWidth(state)
-		c.put(y, r.x+5, label, nameRole, max(0, r.width-6-w), 0)
-		c.put(y, r.x+r.width-w, state, role, w, 0)
+		c.put(y, l.x+5, label, nameRole, max(0, l.width-6-w), 0)
+		c.put(y, l.x+l.width-w, state, role, w, 0)
 	}
-	if r.y+r.height-1 <= first+(session.AgentCount-1)*step {
+
+	name := m.models[f.agent][f.model]
+	if m.isFavorite(f.agent, name) {
+		name = "★ " + name
+	}
+	if !m.installed[f.agent] {
+		name = "–"
+	} else if f.agent != session.Claude && !m.catalogRequested[f.agent] && f.model == 0 {
+		name += " · list unavailable"
+	}
+	m.welcomeOption(c, l, l.model, modelField, "Model", name, len(m.models[f.agent]) > 1)
+	check := "[ ] Create"
+	if f.worktree {
+		check = "[x] Create"
+	}
+	m.welcomeOption(c, l, l.worktree, worktreeField, "Worktree", check, false)
+	if !m.installed[f.agent] {
+		put(l.footer, "Add an agent to PATH.", "notice")
 		return
 	}
-	if m.welcomeAgent < 0 {
-		hint := "Add claude, codex or pi to PATH."
-		if r.width < 32 {
-			hint = "Install an agent on PATH."
+	if f.creating {
+		label := "Creating session…"
+		if f.worktree {
+			label = "Creating worktree…"
 		}
-		put(r.y+r.height-1, hint, "muted")
+		put(l.footer, label, "accent")
 		return
 	}
-	for _, action := range welcomeActions(r.width) {
-		key, _, _ := strings.Cut(action.label, " ")
-		c.put(r.y+r.height-1, r.x+action.x, action.label, "muted", r.width-action.x, 0,
-			styleSpan{0, runewidth.StringWidth(key), styleID("title", 0)})
+	for _, a := range f.welcomeActions(l.width) {
+		role := "muted"
+		if a.key == "ctrl+enter" {
+			role = "accent"
+			if m.welcomeFocus(startField) {
+				role = "focus"
+				if l.width >= 18 {
+					c.put(l.footer, l.x+a.x-2, "❯", role, 2, 0)
+				}
+			}
+		}
+		c.put(l.footer, l.x+a.x, a.label, role, runewidth.StringWidth(a.label), 0)
 	}
+}
+
+func (m model) welcomeFocus(field int) bool {
+	return m.form.field == field && !m.form.picking && !m.form.creating &&
+		!m.showFavorites && !m.showHelp && !m.showQuit
+}
+
+func (m model) welcomeOption(c *canvas, l welcomeLayout, y, field int, label, value string, cycle bool) {
+	labelRole, valueRole := "muted", "text"
+	if m.welcomeFocus(field) {
+		c.put(y, l.x, "❯", "focus", l.width, 0)
+		labelRole, valueRole = "focus", "focus"
+	}
+	c.put(y, l.x+2, label, labelRole, 8, 0)
+	right := l.x + l.width
+	available := max(0, l.width-11)
+	if cycle {
+		available = max(0, available-6)
+	}
+	value = fit(value, available, true)
+	if cycle {
+		value += "  ‹  ›"
+	}
+	w := runewidth.StringWidth(value)
+	c.put(y, right-w, value, valueRole, w, 0)
 }
 
 type welcomeAction struct {
@@ -251,20 +437,33 @@ type welcomeAction struct {
 	label, key string
 }
 
-func welcomeActions(width int) []welcomeAction {
-	if width < 18 {
-		return []welcomeAction{{0, "↵ Start", "enter"}}
+func (f sessionForm) welcomeActions(width int) []welcomeAction {
+	fav, start := "f Favorites", "Enter Start"
+	if width < 26 {
+		fav, start = "f Stars", "↵ Start"
 	}
-	left, center, right := "↑↓ Select", "Enter Start", "n Options"
-	if width < 39 {
-		left, center = "↑↓ Pick", "↵ Start"
+	if f.canPick() {
+		pick := "Enter Select"
+		start = "Ctrl+Enter Start"
+		if width < 44 {
+			pick, start = "↵ Pick", "Start"
+		}
+		actions := []welcomeAction{
+			{0, fav, "f"},
+			{(width + len(fav) - len(start) - runewidth.StringWidth(pick)) / 2, pick, "enter"},
+			{width - len(start), start, "ctrl+enter"},
+		}
+		if width >= 54 {
+			actions[1].x = 25
+			actions = append(actions, welcomeAction{14, "Tab Next", "tab"})
+		}
+		return actions
 	}
-	if width < 27 {
-		left, center, right = "↑↓", "↵ Start", "n More"
+	actions := []welcomeAction{{0, fav, "f"}, {width - runewidth.StringWidth(start), start, "ctrl+enter"}}
+	if width >= 50 {
+		actions = append(actions, welcomeAction{15, "Tab Next", "tab"}, welcomeAction{26, "←", "left"}, welcomeAction{28, "→ Change", "right"})
+	} else if width >= 32 {
+		actions = append(actions, welcomeAction{(width - 3) / 2, "Tab", "tab"})
 	}
-	return []welcomeAction{
-		{0, left, "down"},
-		{(width - runewidth.StringWidth(center)) / 2, center, "enter"},
-		{width - len(right), right, "n"},
-	}
+	return actions
 }

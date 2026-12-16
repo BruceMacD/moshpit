@@ -1,0 +1,116 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"pit/internal/session"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+func TestAddProjectWithTab(t *testing.T) {
+	m := resized(welcome("/repo"), 80, 24)
+	press(&m, "enter")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "+ Add project") {
+		t.Fatal("project picker lacks Add project")
+	}
+	press(&m, "up")
+	press(&m, "enter")
+	if m.form.dir == nil || m.View().Cursor == nil {
+		t.Fatal("missing path editor")
+	}
+	press(&m, "~")
+	press(&m, "tab")
+	press(&m, "w")
+	press(&m, "tab") // completion before the response arrives
+	m.apply(session.Event{Kind: session.Directories, Path: "", Dirs: []string{"wrong/"}})
+	m.apply(session.Event{Kind: session.Directories, Path: "~/", Dirs: []string{".work/", "work/", "workspace/"}})
+	if got := m.form.dir.path; got != "~/work" {
+		t.Fatalf("ambiguous completion = %q", got)
+	}
+	press(&m, "down")
+	press(&m, "tab")
+	if req := m.outbox[len(m.outbox)-1]; req.Kind != session.ListDirs || req.Path != "~/work/" {
+		t.Fatalf("not browsing next level: %+v", req)
+	}
+	m.apply(session.Event{Kind: session.Directories, Path: "~/work/", Dirs: []string{".cache/", "my repo/"}})
+	press(&m, "tab")
+	press(&m, "enter")
+	req := m.outbox[len(m.outbox)-1]
+	if req.Kind != session.AddProject || req.Path != "~/work/my repo/" {
+		t.Fatalf("wrong registration: %+v", req)
+	}
+	m.apply(session.Event{Kind: session.ProjectAdded, Self: true, Project: &session.Project{Name: "my repo", Path: "/home/user/work/my repo"}})
+	if m.form.picking || m.form.dir != nil || sent(m, session.Create, 0) {
+		t.Fatal("adding a project should only select it")
+	}
+	press(&m, "ctrl+enter")
+	acceptCreation(t, &m, session.Codex, session.DefaultModel, "/home/user/work/my repo")
+}
+
+func TestDirectoryRequestFailureAndRetry(t *testing.T) {
+	m := resized(welcome("/repo"), 80, 24)
+	press(&m, "enter")
+	press(&m, "a")
+	status := func() string { return plainRows(m)[m.pathLayout().y+2] }
+	first := m.form.dir.loading
+	req := m.outbox[len(m.outbox)-1]
+	press(&m, "tab")
+	m.apply(session.Event{Kind: session.Failure, Failed: &req, Notice: "chat no longer exists"})
+	press(&m, "w")
+	if row := status(); !strings.Contains(row, "Restart Pit server") {
+		t.Fatalf("legacy server rejection hidden: %q", row)
+	}
+	press(&m, "tab")
+	updated, _ := m.Update(first)
+	m = updated.(model)
+	if row := status(); !strings.Contains(row, "Reading directory") {
+		t.Fatalf("old timeout cancelled retry: %q", row)
+	}
+	m.apply(session.Event{Kind: session.Directories, Path: "", Notice: "open /repo: permission denied"})
+	if row := status(); !strings.Contains(row, "permission denied") {
+		t.Fatalf("permissions error hidden: %q", row)
+	}
+	press(&m, "tab")
+	updated, _ = m.Update(m.form.dir.loading)
+	m = updated.(model)
+	if row := status(); !strings.Contains(row, "Tab to retry") {
+		t.Fatalf("no recovery from stalled listing: %q", row)
+	}
+	press(&m, "tab")
+	m.apply(session.Event{Kind: session.Directories, Path: "", Dirs: []string{"work/"}})
+	if got := m.form.dir.path; got != "work/" {
+		t.Fatalf("completion after retry: %q", got)
+	}
+}
+
+func TestAddProjectPasteAndClick(t *testing.T) {
+	m := resized(testModel(), 26, 10)
+	press(&m, "n")
+	press(&m, "enter")
+	r := m.pickerLayout()
+	click(&m, r.x+3, r.y+1)
+	updated, _ := m.Update(tea.PasteMsg{Content: "/srv/projects/é\r\n"})
+	m = updated.(model)
+	m.apply(session.Event{Kind: session.Directories, Path: "/srv/projects/", Dirs: []string{"app/", "école/", "études/"}})
+	l := m.pathLayout()
+	if !strings.Contains(plainRows(m)[l.y+3], "école/") {
+		t.Fatal("paste did not filter directory choices")
+	}
+	click(&m, l.x+3, l.y+4)
+	click(&m, l.x+l.width-3, l.y+l.height-2)
+	req := m.outbox[len(m.outbox)-1]
+	if req.Kind != session.AddProject || req.Path != "/srv/projects/études/" {
+		t.Fatalf("wrong selection: %+v", req)
+	}
+	m.apply(session.Event{Kind: session.Failure, Failed: &req, Notice: "Not a directory"})
+	if !strings.Contains(plainRows(m)[l.y+2], "Not a directory") || m.View().Cursor == nil {
+		t.Fatal("invalid path not editable")
+	}
+	press(&m, "esc")
+	m.apply(session.Event{Kind: session.Directories, Path: req.Path, Dirs: []string{"late/"}})
+	if !m.form.picking || m.form.dir != nil || m.form.project != 0 || m.chat().Draft != "" {
+		t.Fatal("cancel changed project or draft")
+	}
+}

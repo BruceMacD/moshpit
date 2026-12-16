@@ -260,10 +260,8 @@ func (m model) View() tea.View {
 		return tea.View{AltScreen: true, MouseMode: tea.MouseModeCellMotion}
 	}
 	c := newCanvas(m.width, m.height)
-	if len(m.chats) == 0 {
-		if !m.dialogOpen() {
-			m.welcomeView(c)
-		}
+	if m.form.open {
+		m.welcomeView(c)
 		if m.notice != "" {
 			c.put(m.height-1, 1, fit(m.notice, m.width-2, true), "notice", m.width-2, 0)
 		}
@@ -277,8 +275,10 @@ func (m model) View() tea.View {
 		}
 		m.statusBar(c)
 	}
-	if m.form.open {
-		m.formView(c)
+	if m.form.dir != nil {
+		m.pathView(c)
+	} else if m.form.picking {
+		m.pickerView(c)
 	}
 	if m.showHelp {
 		m.helpView(c)
@@ -302,7 +302,7 @@ func (m model) View() tea.View {
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
 		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), 3)
-	} else if m.focus == focusComposer && !dialogOpen && c.hasInput {
+	} else if c.hasInput && (m.form.dir != nil || (m.focus == focusComposer && !dialogOpen)) {
 		view.Cursor = tea.NewCursor(c.inputX, c.inputY)
 	}
 	return view
@@ -729,124 +729,6 @@ func (m model) centered(width, height int) rect {
 	return rect{max(0, (m.width-width)/2), max(0, (m.height-height)/2), width, height}
 }
 
-// formLayout returns the dialog-relative rows of the form fields and project path.
-func (m model) formLayout() (r rect, rows [5]int, pathRow int) {
-	full := 22
-	r = m.centered(64, full)
-	if r.height >= full {
-		return r, [5]int{5, 9, 12, 15, 17}, 6
-	}
-	// Compact layout: drop the project path and reduce spacing as needed.
-	r = m.centered(64, 15)
-	if r.height >= 15 {
-		return r, [5]int{3, 6, 9, 12, 13}, 4
-	}
-	r = m.centered(64, 12)
-	return r, [5]int{2, 4, 6, 8, 9}, -1
-}
-
-func (m model) formView(c *canvas) {
-	r, rows, pathRow := m.formLayout()
-	if r.width < 8 || r.height < 4 {
-		return
-	}
-	x, y, width := r.x, r.y, r.width
-	inner := width - 6
-	m.dialogBackground(c, r)
-	put := func(row, indent int, text, role string, agentIndex int) {
-		if row < 1 || row >= r.height-1 {
-			return
-		}
-		c.put(y+row, x+3+indent, fit(text, inner-indent, true), role, inner-indent, agentIndex)
-	}
-	project := m.projects[m.form.project]
-	put(rows[0]-1, 0, "Project", "title", 0)
-	projectLabel := project.Name
-	if len(m.projects) > 1 {
-		projectLabel += "  ‹ ›"
-	}
-	put(rows[0], 0, " "+projectLabel, formRole(m.form.field, 0), 0)
-	if pathRow >= 0 {
-		put(pathRow, 1, project.Path, "muted", 0)
-	}
-	put(rows[1]-1, 0, "Harness", "title", 0)
-	gap := m.formHarnessGap(r)
-	if gap == 0 {
-		role := "agent"
-		if m.form.field == 1 {
-			role = "focus"
-		}
-		put(rows[1], 0, " "+session.Agents[m.form.agent].Name+"  ‹ ›", role, m.form.agent)
-	}
-	xx := x + 4
-	for i, agent := range session.Agents {
-		if gap == 0 {
-			break
-		}
-		label := "○ " + agent.Name
-		role := "agent"
-		if i == m.form.agent {
-			label = "● " + agent.Name
-			if m.form.field == 1 {
-				role = "focus"
-			}
-		}
-		if available := x + width - 3 - xx; available > 0 && rows[1] < r.height-1 {
-			c.put(y+rows[1], xx, label, role, available, i)
-		}
-		xx += runewidth.StringWidth(label) + gap
-	}
-	selectedModel := m.models[m.form.agent][m.form.model]
-	if m.isFavorite(m.form.agent, selectedModel) {
-		selectedModel = "★ " + selectedModel
-	}
-	put(rows[2]-1, 0, "Model", "title", 0)
-	if len(m.models[m.form.agent]) > 1 {
-		selectedModel = fit(selectedModel, inner-6, true) + "  ‹ ›"
-	} else if !m.catalogRequested[m.form.agent] {
-		selectedModel += "  ·  model list unavailable"
-	}
-	put(rows[2], 0, " "+selectedModel, formRole(m.form.field, 2), 0)
-	put(rows[3]-1, 0, "Workspace", "title", 0)
-	label := "[ ] Create a Git worktree"
-	if m.form.worktree {
-		label = "[x] Create a Git worktree"
-	}
-	put(rows[3], 0, " "+label, formRole(m.form.field, 3), 0)
-	create := " Create session  ↵"
-	if m.form.creating {
-		create = " Creating worktree…"
-	}
-	put(rows[4], 0, create, formRole(m.form.field, 4), 0)
-	m.dialogFrame(c, r, " New session ")
-	m.dialogFooter(c, r, " Tab Next   ← → Change   f Favorites   Esc ", " Tab Next  ← → Change  Esc ", " Tab  ← →  Esc ")
-}
-
-// formHarnessGap returns the spacing between harness options, or 0 when
-// they do not fit on one row and only the selected harness is shown.
-func (m model) formHarnessGap(r rect) int {
-	labels := 0
-	for _, agent := range session.Agents {
-		labels += runewidth.StringWidth("● " + agent.Name)
-	}
-	for _, gap := range []int{4, 2, 1} {
-		if labels+gap*(len(session.Agents)-1) <= r.width-7 {
-			return gap
-		}
-	}
-	return 0
-}
-
-func formRole(field, target int) string {
-	if field == target {
-		return "focus"
-	}
-	if target == 4 {
-		return "accent"
-	}
-	return "text"
-}
-
 func (m model) favoritesRect() rect {
 	return m.centered(60, max(9, len(m.favorites)+6))
 }
@@ -1025,6 +907,9 @@ var helpEntries = []helpEntry{
 	{"/new", "New session"}, {"/fav", "Star harness/model pairing"},
 	{"f", "Open starred pairings"}, {"/", "Search chats and messages"},
 	{"n (sidebar)", "New chat"}, {"n / u", "Open agent updates"},
+	{"Tab (new chat)", "Next setting"}, {"← / →", "Change setting"},
+	{"Enter (setting)", "Choose a project or model"}, {"Ctrl+Enter", "Start session"},
+	{"Esc (new chat)", "Back to chats"},
 	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
 	{"Tab", "Switch chats and conversation"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},

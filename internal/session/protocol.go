@@ -4,6 +4,8 @@ package session
 // IDs are server-assigned; a client's selection index never goes over the wire.
 const (
 	Attach      = "attach"
+	ListDirs    = "list-dirs"
+	AddProject  = "add-project"
 	Create      = "create"
 	Prompt      = "prompt"
 	Cancel      = "cancel"
@@ -34,14 +36,16 @@ type Draft struct {
 }
 
 const (
-	Snapshot = "snapshot"
-	Created  = "created"
-	Changed  = "changed"
-	Deleted  = "deleted"
-	Starred  = "starred"
-	Catalog  = "catalog"
-	Failure  = "failure"
-	Stopped  = "stopped"
+	Snapshot     = "snapshot"
+	Directories  = "directories"
+	ProjectAdded = "project-added"
+	Created      = "created"
+	Changed      = "changed"
+	Deleted      = "deleted"
+	Starred      = "starred"
+	Catalog      = "catalog"
+	Failure      = "failure"
+	Stopped      = "stopped"
 )
 
 type Event struct {
@@ -55,6 +59,9 @@ type Event struct {
 	Favorites []Favorite `json:",omitempty"`
 	Agent     int        `json:",omitempty"`
 	Models    []string   `json:",omitempty"`
+	Path      string     `json:",omitempty"`
+	Dirs      []string   `json:",omitempty"`
+	Project   *Project   `json:",omitempty"`
 	Notice    string     `json:",omitempty"`
 	Failed    *Command   `json:",omitempty"`
 }

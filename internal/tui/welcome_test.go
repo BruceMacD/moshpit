@@ -16,14 +16,14 @@ func welcome(path string) model {
 func TestWelcomeDoesNotCreateSessions(t *testing.T) {
 	m := welcome("/work/score")
 	for _, msg := range []tea.Msg{
-		tea.WindowSizeMsg{Width: 80, Height: 24}, keyPress("p"), keyPress("/"), keyPress("f"), tea.PasteMsg{Content: "ignore"},
-		keyPress("?"), keyPress("esc"), keyPress("n"), keyPress("f"), keyPress("esc"), keyPress("esc"), keyPress("esc"), keyPress("n"),
+		tea.WindowSizeMsg{Width: 80, Height: 24}, keyPress("p"), keyPress("/"), tea.PasteMsg{Content: "ignore"},
+		keyPress("?"), keyPress("esc"), keyPress("n"), keyPress("f"), keyPress("esc"), keyPress("esc"), keyPress("n"),
 	} {
 		updated, _ := m.Update(msg)
 		m = updated.(model)
 		m.View()
 	}
-	if len(m.chats) != 0 || m.form.open || m.showQuit || m.showFavorites || sent(m, session.Create, 0) {
+	if len(m.chats) != 0 || !m.form.open || m.showQuit || m.showFavorites || sent(m, session.Create, 0) {
 		t.Fatal("expected clean return to welcome without requesting a chat")
 	}
 }
@@ -38,7 +38,7 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			}
 		}
 		screen := strings.Join(rows, "\n")
-		for _, want := range []string{"Pit", "Claude", "Not found", "Codex", "Pi", "Installed"} {
+		for _, want := range []string{"Pit", "Claude", "Not found", "Codex", "Pi", "Installed", "Project", "score", "Model", "Default", "Worktree", "Start"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("missing %q at %v\n%s", want, size, screen)
 			}
@@ -46,18 +46,30 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 		if size[1] >= 18 && (!strings.Contains(screen, "Manage your agents") || !strings.Contains(screen, "projects.")) {
 			t.Fatalf("missing product description at %v\n%s", size, screen)
 		}
-		if strings.Contains(screen, "New session") || m.View().Cursor != nil {
-			t.Fatal("unexpected placeholder session")
+		position := -1
+		for _, label := range []string{"New session", "Project", "Harness", "Claude", "Codex", "Pi ", "Model", "Worktree", "Start"} {
+			if next := strings.Index(screen, label); next <= position {
+				t.Fatalf("%q missing or out of order at %v\n%s", label, size, screen)
+			} else {
+				position = next
+			}
 		}
-		press(&m, "up")
-		if m.welcomeAgent != session.Pi {
+		if m.View().Cursor != nil || m.form.field != projectField {
+			t.Fatal("expected initial focus on Project")
+		}
+		press(&m, "tab")
+		press(&m, "left")
+		if m.form.agent != session.Pi {
 			t.Fatal("selection did not wrap past a missing agent")
 		}
-		press(&m, "n")
-		if !m.form.open || m.form.agent != session.Pi {
-			t.Fatal("options lost the selection")
+		press(&m, "down")
+		if m.form.field != modelField || m.form.agent != session.Pi {
+			t.Fatal("moving to Model lost the harness selection")
 		}
-		press(&m, "esc")
+		press(&m, "tab")
+		if m.form.field != worktreeField {
+			t.Fatal("Worktree must follow Model")
+		}
 		press(&m, "enter")
 		acceptCreation(t, &m, session.Pi, session.DefaultModel, "/work/score")
 		if len(m.chats) != 1 || m.chat().Agent != session.Pi || m.chat().ProjectPath != "/work/score" || m.focus != focusComposer || m.View().Cursor == nil {
@@ -69,7 +81,7 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 func TestWelcomeMosh(t *testing.T) {
 	m := resized(welcome("/project"), 80, 32)
 	first := strings.Join(plainRows(m), "\n")
-	r, _, _ := m.welcomeLayout()
+	r := m.welcomeLayout()
 	rows := plainRows(m)
 	field := strings.Join(rows[r.y:r.y+8], "\n")
 	hasParticles := false
@@ -133,7 +145,7 @@ func TestWelcomeMosh(t *testing.T) {
 	if second := strings.Join(plainRows(m), "\n"); first == second {
 		t.Fatal("dots did not move")
 	}
-	press(&m, "enter")
+	press(&m, "ctrl+enter")
 	acceptCreation(t, &m, session.Codex, session.DefaultModel, "/project")
 	updated, tick = m.Update(welcomeFrameMsg{})
 	m = updated.(model)
@@ -145,7 +157,7 @@ func TestWelcomeMosh(t *testing.T) {
 func TestWelcomeVisualBounds(t *testing.T) {
 	for _, width := range []int{24, 37, 80, 600} {
 		m := resized(welcome("/project"), width, 26)
-		r, _, _ := m.welcomeLayout()
+		r := m.welcomeLayout()
 		left, right := strings.Repeat(" ", r.x), strings.Repeat(" ", width-r.x-r.width)
 		for _, frame := range []int{0, 80, 160, 240, 319} {
 			m.welcomeFrame = frame
@@ -166,24 +178,167 @@ func TestWelcomeMouseAndNoAgents(t *testing.T) {
 	m := resized(newModel("/project", session.Event{State: &session.State{Projects: []session.Project{{Name: "project", Path: "/project"}}}}), 80, 24)
 	press(&m, "down")
 	press(&m, "enter")
-	if len(m.chats) != 0 || !strings.Contains(m.View().Content, "PATH") {
+	if sent(m, session.Create, 0) || !strings.Contains(m.View().Content, "PATH") {
 		t.Fatal("missing install guidance")
 	}
 	m = resized(welcome("/project"), 80, 24)
+	l := m.welcomeLayout()
+	click(&m, l.x+5, l.first)
+	if m.form.agent != session.Codex || sent(m, session.Create, 0) {
+		t.Fatal("selected an unavailable agent")
+	}
+	click(&m, l.x+5, l.first+session.Pi*l.step)
+	if m.form.agent != session.Pi || sent(m, session.Create, 0) {
+		t.Fatal("agent selection must allow model changes before starting")
+	}
+	click(&m, l.x+l.width-3, l.footer)
+	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/project")
+}
+
+func TestNewSessionMouseOptions(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {32, 14}, {26, 10}} {
+		m := resized(testModel(), size[0], size[1])
+		click(&m, 4, m.height-4)
+		l := m.welcomeLayout()
+		right := l.x + l.width - 1
+		click(&m, l.x+1, l.footer)
+		if !m.showFavorites {
+			t.Fatal("missing favorites action")
+		}
+		r := m.favoritesRect()
+		click(&m, r.x+3, r.y+2)
+		if m.form.agent != session.Codex || m.form.model != 1 {
+			t.Fatalf("favorite not applied: %+v", m.form)
+		}
+		click(&m, right, l.project)
+		click(&m, right-3, l.model)
+		if m.form.model != 0 {
+			t.Fatal("previous model did not select Default")
+		}
+		click(&m, right, l.model)
+		click(&m, right, l.worktree)
+		if !strings.Contains(plainRows(m)[l.worktree], "[x]") {
+			t.Fatal("worktree not checked")
+		}
+		click(&m, right, l.footer)
+		req := m.outbox[len(m.outbox)-1]
+		if req.Kind != session.Create || req.Agent != session.Codex || req.Model != "gpt-test" || !req.Worktree || req.Path != "/git/website" {
+			t.Fatalf("wrong creation request at %v: %+v", size, req)
+		}
+		m.apply(session.Event{Kind: session.Failure, Failed: &req, Notice: "Worktree failed"})
+		if !strings.Contains(plainRows(m)[m.height-1], "Worktree failed") || !m.form.worktree || m.form.creating {
+			t.Fatal("failed worktree must keep options available for retry")
+		}
+		click(&m, right, l.title)
+		if m.form.open || m.selected != 0 || m.focus != focusSidebar {
+			t.Fatal("Back did not restore the chat list")
+		}
+	}
+}
+
+func TestEnterPicksProjectAndModelBeforeCreating(t *testing.T) {
+	m := testModel()
+	press(&m, "n")
+	press(&m, "enter")
+	screen := strings.Join(plainRows(m), "\n")
+	for _, want := range []string{"Choose project", "› repo", "website", "/repo"} {
+		if !strings.Contains(screen, want) {
+			t.Fatalf("missing %s:\n%s", want, screen)
+		}
+	}
 	press(&m, "down")
-	r, y, step := m.welcomeLayout()
-	click(&m, r.x+r.width-3, r.y+r.height-1)
-	if !m.form.open || m.form.agent != session.Pi {
-		t.Fatal("options shortcut did not open Pi settings")
+	press(&m, "esc")
+	if !m.form.open || m.form.project != 0 || m.form.picking || sent(m, session.Create, 0) {
+		t.Fatal("cancelling the project picker changed the session")
+	}
+	press(&m, "enter")
+	press(&m, "down")
+	press(&m, "enter")
+	press(&m, "tab")
+	press(&m, "tab")
+	press(&m, "enter")
+	if screen := strings.Join(plainRows(m), "\n"); !strings.Contains(screen, "Choose model") || !strings.Contains(screen, "Sonnet") {
+		t.Fatalf("model choices not visible:\n%s", screen)
+	}
+	press(&m, "down")
+	press(&m, "enter")
+	if m.form.picking || m.form.field != modelField || sent(m, session.Create, 0) {
+		t.Fatal("choosing a model should return to the form without starting")
+	}
+	press(&m, "enter")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "› Sonnet") {
+		t.Fatal("picker lost the current model")
+	}
+	press(&m, "down")
+	press(&m, "esc")
+	press(&m, "ctrl+enter")
+	acceptCreation(t, &m, session.Claude, "Sonnet", "/git/website")
+}
+
+func TestCompactPickerMouseAndScroll(t *testing.T) {
+	m := resized(testModel(), 26, 10)
+	press(&m, "n")
+	l := m.welcomeLayout()
+	click(&m, l.x+3, l.project)
+	p := m.pickerLayout()
+	click(&m, p.x+3, p.y+3)
+	if m.form.project != 1 || m.form.picking {
+		t.Fatal("could not click second project")
+	}
+	click(&m, l.x+3, l.model)
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Claude, Models: []string{"provider/fifth", "provider/last"}})
+	for range 5 {
+		updated, _ := m.Update(tea.MouseWheelMsg{X: p.x + 3, Y: p.y + 2, Button: tea.MouseWheelDown})
+		m = updated.(model)
+	}
+	p = m.pickerLayout()
+	last := p.y + 1 + p.rows
+	if row := plainRows(m)[last]; !strings.Contains(row, "› provider/last") {
+		t.Fatalf("scrolled selection not visible: %s", row)
+	}
+	click(&m, p.x+3, last)
+	click(&m, l.x+3, l.model)
+	click(&m, 0, 0)
+	if m.form.picking || !m.form.open || sent(m, session.Create, 0) {
+		t.Fatal("outside click should only dismiss the picker")
+	}
+	click(&m, l.x+l.width-2, l.footer)
+	acceptCreation(t, &m, session.Claude, "provider/last", "/git/website")
+}
+
+func TestOnlyProjectStillOpensPicker(t *testing.T) {
+	m := resized(welcome("/project"), 80, 24)
+	press(&m, "enter")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "Choose project") || sent(m, session.Create, 0) {
+		t.Fatal("Enter skipped the single-project picker")
+	}
+	press(&m, "enter")
+	press(&m, "tab")
+	press(&m, "tab")
+	press(&m, "enter")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "Choose model") || sent(m, session.Create, 0) {
+		t.Fatal("Enter skipped the single-model picker")
+	}
+}
+
+func TestWelcomeReturnsToComposer(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	m.chat().insert("/new")
+	press(&m, "enter")
+	updated, _ := m.Update(welcomeFrameMsg{})
+	m = updated.(model)
+	if m.welcomeFrame == 0 || !m.form.open {
+		t.Fatal("missing animated welcome after /new")
+	}
+	for _, key := range []string{"tab", "tab", "tab", "space"} {
+		press(&m, key)
+	}
+	if !m.form.worktree {
+		t.Fatal("Space did not select a worktree")
 	}
 	press(&m, "esc")
-	click(&m, r.x+5, y)
-	if len(m.chats) != 0 {
-		t.Fatal("started an unavailable agent")
-	}
-	click(&m, r.x+5, y+session.Pi*step)
-	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/project")
-	if len(m.chats) != 1 || m.chat().Agent != session.Pi {
-		t.Fatal("click did not open Pi")
+	if m.form.open || m.focus != focusComposer || m.View().Cursor == nil || sent(m, session.Create, 0) {
+		t.Fatal("Esc did not return to composer")
 	}
 }

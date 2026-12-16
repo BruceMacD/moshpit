@@ -20,15 +20,8 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		if cmd.Kind != session.Attach || !filepath.IsAbs(cmd.Path) {
 			return errors.New("attach with an absolute project path first")
 		}
-		if _, ok := s.project(cmd.Path); !ok {
-			name := filepath.Base(cmd.Path)
-			for _, project := range s.state.Projects {
-				if project.Name == name {
-					name = cmd.Path
-					break
-				}
-			}
-			s.state.Projects = append(s.state.Projects, session.Project{Name: name, Path: cmd.Path})
+		p.cwd = filepath.Clean(cmd.Path)
+		if _, added := s.registerProject(p.cwd); added {
 			s.scheduleSave()
 		}
 		p.attached = true
@@ -39,6 +32,9 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		return errors.New("unknown agent")
 	}
 	switch cmd.Kind {
+	case session.ListDirs, session.AddProject:
+		s.projectRequest(p, cmd)
+		return nil
 	case session.QuitAll:
 		s.stop()
 		return nil
