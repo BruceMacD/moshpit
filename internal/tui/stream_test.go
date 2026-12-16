@@ -36,7 +36,7 @@ func TestEmptyWorkspaceAndModelChoices(t *testing.T) {
 	press(&m, "tab")
 	press(&m, "right")
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"c/d", "e/f"}})
-	press(&m, "ctrl+enter")
+	pressStart(&m)
 	acceptCreation(t, &m, session.Pi, "a/b", "/workspace/score")
 	if m.chat().Model != "a/b" || len(m.models[session.Pi]) != 4 || m.chat().ProjectPath != "/workspace/score" {
 		t.Fatalf("wrong model: %+v", m.chat())

@@ -76,6 +76,16 @@ func press(m *model, key string) tea.Cmd {
 	return cmd
 }
 
+func pressStart(m *model) {
+	for range fieldCount {
+		if m.form.field == startField {
+			break
+		}
+		press(m, "tab")
+	}
+	press(m, "enter")
+}
+
 func keyPress(key string) tea.KeyPressMsg {
 	codes := map[string]rune{
 		"enter": tea.KeyEnter, "tab": tea.KeyTab, "right": tea.KeyRight,
@@ -344,12 +354,24 @@ func TestDirectCreateStartsClaudeComposer(t *testing.T) {
 	}
 }
 
-func TestDirectCreateUsesSelectedHarness(t *testing.T) {
+func TestOnlyStartCreatesSelectedHarness(t *testing.T) {
 	m := testModel()
 	m.openForm()
 	press(&m, "tab")
 	press(&m, "left")
 	press(&m, "ctrl+enter")
+	press(&m, "enter")
+	if m.form.field != modelField || m.form.agent != session.Pi || sent(m, session.Create, 0) {
+		t.Fatal("confirming a harness should move to Model without creating a session")
+	}
+	press(&m, "tab")
+	press(&m, "enter")
+	if !m.form.worktree || sent(m, session.Create, 0) {
+		t.Fatal("Enter on Worktree should only toggle it")
+	}
+	press(&m, "enter")
+	press(&m, "tab")
+	press(&m, "enter")
 	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/repo")
 	if got := m.chat(); got.Title != "New chat" || got.Agent != session.Pi || got.Worktree != "Current directory" {
 		t.Fatalf("wrong directly created session: %+v", got)

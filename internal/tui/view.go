@@ -908,7 +908,7 @@ var helpEntries = []helpEntry{
 	{"f", "Open starred pairings"}, {"/", "Search chats and messages"},
 	{"n (sidebar)", "New chat"}, {"n / u", "Open agent updates"},
 	{"Tab (new chat)", "Next setting"}, {"← / →", "Change setting"},
-	{"Enter (setting)", "Choose a project or model"}, {"Ctrl+Enter", "Start session"},
+	{"Enter (setting)", "Choose a project or model"}, {"Enter (Start)", "Start session"},
 	{"Esc (new chat)", "Back to chats"},
 	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
 	{"Tab", "Switch chats and conversation"}, {"j / k / arrows", "Select a chat"},
