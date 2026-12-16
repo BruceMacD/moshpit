@@ -168,6 +168,26 @@ func TestWelcomeMosh(t *testing.T) {
 	}
 }
 
+func TestWelcomeVisualBounds(t *testing.T) {
+	for _, width := range []int{24, 37, 80, 600} {
+		m := resized(newModel("/project"), width, 26)
+		r, _, _ := m.welcomeLayout()
+		left, right := strings.Repeat(" ", r.x), strings.Repeat(" ", width-r.x-r.width)
+		for _, frame := range []int{0, 80, 160, 240, 319} {
+			m.welcomeFrame = frame
+			rows := plainRows(m)
+			for _, row := range rows[r.y : r.y+8] {
+				if ansi.StringWidth(row) != width || !strings.HasPrefix(row, left) || !strings.HasSuffix(row, right) {
+					t.Fatalf("visual crossed the welcome bounds at %d columns, frame %d: %q", width, frame, row)
+				}
+			}
+			if !strings.Contains(rows[r.y+8], "Pit") {
+				t.Fatalf("visual covered the title at %d columns, frame %d", width, frame)
+			}
+		}
+	}
+}
+
 func TestWelcomeMouseAndNoAgents(t *testing.T) {
 	localAgentPath(t)
 	m := resized(newModel("/project"), 80, 24)

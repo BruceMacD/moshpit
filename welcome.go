@@ -57,11 +57,13 @@ func (m *model) handleWelcomeKey(key string) bool {
 	return false
 }
 
+const welcomeWidth = 56
+
 // The welcome replaces both panes until the user chooses a chat.
 func (m model) welcomeLayout() (r rect, first, step int) {
-	r = m.centered(56, 16)
+	r = m.centered(welcomeWidth, 16)
 	if r.height < 16 {
-		r = m.centered(56, 13)
+		r = m.centered(welcomeWidth, 13)
 	}
 	first = r.y + 4
 	if r.height >= 13 {
@@ -69,15 +71,15 @@ func (m model) welcomeLayout() (r rect, first, step int) {
 	}
 	step = 2
 	if r.height < 13 {
-		r = m.centered(56, 10)
+		r = m.centered(welcomeWidth, 10)
 		first, step = r.y+4, 1
 	}
 	if r.height < 9 {
 		first = r.y + 2
 	}
-	if m.height >= 22 && m.width >= 24 {
+	if m.showMosh() {
 		height := min(26, m.height-2)
-		r = m.centered(56, height)
+		r = m.centered(welcomeWidth, height)
 		first = r.y + 13
 		if r.width < 47 {
 			first++
@@ -86,58 +88,72 @@ func (m model) welcomeLayout() (r rect, first, step int) {
 	return
 }
 
+func (m model) showMosh() bool { return m.height >= 22 && m.width >= 24 }
+
 const (
-	moshWidth  = 50
-	moshHeight = 7
-	moshCount  = 56
+	crowd = iota
+	pit
+	lime
+	ember
+	moshColors
 )
-
-type moshParticle struct{ x, y, phase float64 }
-
-var moshParticles = func() []moshParticle {
-	particles := make([]moshParticle, moshCount)
-	for i := range particles {
-		shell := math.Sqrt((float64(i) + .5) / moshCount)
-		angle := float64(i) * 2.399963229728653
-		particles[i] = moshParticle{
-			x:     math.Cos(angle) * shell * moshWidth / 2,
-			y:     math.Sin(angle) * shell * moshHeight / 2,
-			phase: float64(i*37%moshCount) / moshCount * 2 * math.Pi,
-		}
-	}
-	return particles
-}()
 
 // Braille gives each terminal cell two by four drawing positions.
 var moshBits = [2][4]rune{{0x01, 0x02, 0x04, 0x40}, {0x08, 0x10, 0x20, 0x80}}
 
-// welcomeMosh draws subcell particles so motion does not jump a full terminal cell.
+type moshCell struct {
+	dots rune
+	ink  int
+}
+
+type moshField [8][welcomeWidth]moshCell
+
+func (f *moshField) dot(x, y, ink int) {
+	cell := &f[y/4][x/2]
+	cell.dots |= moshBits[x%2][y%4]
+	// Keep the brighter color when two people share a cell.
+	cell.ink = max(cell.ink, ink)
+}
+
 func (m model) welcomeMosh(c *canvas, r rect) {
-	var field [8][256]rune
-	var colors [8][256]uint8
-	centerX, centerY := float64(c.width-1)/2, float64(14)/4
-	scaleX := min(1, float64(r.width-4)/moshWidth)
-	t := float64(m.welcomeFrame%120) / 120 * 2 * math.Pi
-	for i, particle := range moshParticles {
-		x := particle.x + 1.2*math.Sin(t*3+particle.phase) + .35*math.Sin(t*5+particle.phase)
-		y := particle.y + .35*math.Sin(t*4+particle.phase*3)
-		px := int(math.Round((centerX + x*scaleX) * 2))
-		py := int(math.Round((centerY + y) * 4))
-		if px < 0 || px >= c.width*2 || py < 0 || py >= 32 {
-			continue
+	var field moshField
+	t := float64(m.welcomeFrame%320) * (2 * math.Pi / 320)
+	cx := r.width - 1
+	count := 2 * r.width
+	for i := range count {
+		// The outer crowd sways in place. Inside it, a faster circle pit
+		// opens and closes as small groups surge toward the middle.
+		angle := float64(i) * 2.399963229728653 // golden angle
+		phase := float64(i*37%101) * (2 * math.Pi / 101)
+		bounce := math.Sin(6*t + phase)
+		radius := .81 + .1*math.Cos(phase) + .06*bounce
+		ink := crowd
+		if i%3 == 0 {
+			angle += t + .12*math.Sin(3*t+phase)
+			radius = .56 + .09*bounce + .06*math.Sin(3*angle-2*t)
+			ink = pit
+			if i%12 == 0 {
+				radius -= .42 * math.Pow(.5+.5*math.Cos(3*t+phase), 4)
+				ink = lime
+				if i%24 == 0 {
+					ink = ember
+				}
+			}
+		} else {
+			angle += .04 * math.Sin(4*t+phase)
 		}
-		cellX, cellY := px/2, py/4
-		field[cellY][cellX] |= moshBits[px%2][py%4]
-		color := i % 2
-		if i%3 == 0 && math.Sin(t*4+particle.phase) > -.1 {
-			color = 2
+		sin, cos := math.Sincos(angle)
+		x := cx + int(math.Round(float64(cx)*radius*cos))
+		y := 14 + int(math.Round(14*radius*sin))
+		field.dot(x, y, ink)
+		if ink >= lime {
+			field.dot(x, y+1, ink)
 		}
-		colors[cellY][cellX] = uint8(color)
 	}
-	for y, row := range field {
-		for x, dots := range row {
-			if dots != 0 {
-				c.put(r.y+y, x, string(0x2800+dots), "mosh", 1, int(colors[y][x]))
+	for y := range field {
+		for x, cell := range field[y][:r.width] {
+			if cell.dots != 0 {
+				c.put(r.y+y, r.x+x, string(0x2800+cell.dots), "mosh", 1, cell.ink)
 			}
 		}
 	}
@@ -169,12 +185,10 @@ func (m model) welcomeView(c *canvas) {
 	put := func(y int, text, role string) {
 		c.put(y, r.x, fit(text, r.width, true), role, r.width, 0)
 	}
-	if first > r.y+8 {
-		m.welcomeMosh(c, r)
-	}
 	titleY := r.y
-	if first > r.y+8 {
-		titleY = r.y + 8
+	if m.showMosh() {
+		m.welcomeMosh(c, r)
+		titleY += 8
 	}
 	put(titleY, "◇  Pit", "title")
 	c.put(titleY, r.x, "◇", "accent", 1, 0)

@@ -26,7 +26,7 @@ type styles struct {
 	input      lipgloss.Style
 	inputMuted lipgloss.Style
 	agents     [agentCount]lipgloss.Style
-	mosh       [3]lipgloss.Style
+	mosh       [moshColors]lipgloss.Style
 }
 
 func newStyles() styles {
@@ -45,10 +45,11 @@ func newStyles() styles {
 			lipgloss.NewStyle().Foreground(lipgloss.Color("116")),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("111")),
 		},
-		mosh: [3]lipgloss.Style{
-			lipgloss.NewStyle().Foreground(lipgloss.Color("208")),
-			lipgloss.NewStyle().Foreground(lipgloss.Color("141")),
-			lipgloss.NewStyle().Foreground(lipgloss.Color("154")).Bold(true),
+		mosh: [moshColors]lipgloss.Style{
+			crowd: lipgloss.NewStyle().Foreground(lipgloss.Color("#916CD2")),
+			pit:   lipgloss.NewStyle().Foreground(lipgloss.Color("#C6A0FF")),
+			lime:  lipgloss.NewStyle().Foreground(lipgloss.Color("#B3FF45")),
+			ember: lipgloss.NewStyle().Foreground(lipgloss.Color("#FF7043")),
 		},
 	}
 }
@@ -107,7 +108,7 @@ type styleKey struct {
 }
 
 func styleID(role string, agentIndex int) int {
-	if role != "agent" {
+	if role != "agent" && role != "mosh" {
 		agentIndex = 0
 	}
 	return styleKey{role: role, agent: agentIndex}.id()
