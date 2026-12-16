@@ -116,6 +116,8 @@ type model struct {
 	nextRunID        int
 	spinner          int
 	ticking          bool
+	welcomeFrame     int
+	welcomeTicking   bool
 	harness          harness
 	streams          map[int]*agentStream
 	models           [agentCount][]string
@@ -159,7 +161,13 @@ func newModel(projectPath string) model {
 	return m
 }
 
-func (m model) Init() tea.Cmd { return nil }
+func (m model) Init() tea.Cmd {
+	if len(m.chats) == 0 {
+		m.welcomeTicking = true
+		return welcomeTick()
+	}
+	return nil
+}
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
@@ -184,6 +192,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.ticking {
 			m.spinner = (m.spinner + 1) % len(spinnerFrames)
 			cmd = spinnerTick()
+		}
+	case welcomeFrameMsg:
+		if m.welcomeTicking && len(m.chats) == 0 {
+			m.welcomeFrame++
+			cmd = welcomeTick()
+		} else {
+			m.welcomeTicking = false
 		}
 	case catalogMsg:
 		m.addModels(msg)
@@ -216,6 +231,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if !creating && m.form.creating {
 		cmd = m.prepareWorktree()
+	}
+	if !m.welcomeTicking && len(m.chats) == 0 {
+		m.welcomeTicking = true
+		cmd = tea.Batch(cmd, welcomeTick())
 	}
 	return m, cmd
 }
