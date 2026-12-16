@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"pit/internal/session"
 )
 
@@ -48,6 +49,7 @@ type model struct {
 	width             int
 	height            int
 	sidebarWidth      int
+	lowColor          bool
 	form              sessionForm
 	showHelp          bool
 	helpScroll        int
@@ -102,6 +104,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	before := m.preferences()
 	wasEditing := m.focus == focusComposer || m.focus == focusChat
 	switch msg := msg.(type) {
+	case tea.ColorProfileMsg:
+		m.lowColor = msg.Profile < colorprofile.ANSI256
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.resizeSidebar(m.sidebarWidth)

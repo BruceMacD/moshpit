@@ -15,6 +15,16 @@ import (
 	"pit/internal/session"
 )
 
+// Use neighboring steps of the 256-color gray ramp so the gap stays darker
+// than either pane even when the terminal has a light default background.
+const (
+	windowBG    lipgloss.ANSIColor = 232
+	paneBG      lipgloss.ANSIColor = 233
+	sidebarBG   lipgloss.ANSIColor = 234
+	inputBG     lipgloss.ANSIColor = 235
+	selectionBG lipgloss.ANSIColor = 236
+)
+
 type styles struct {
 	text     lipgloss.Style
 	muted    lipgloss.Style
@@ -30,27 +40,32 @@ type styles struct {
 	mosh       [moshColors]lipgloss.Style
 }
 
-func newStyles() styles {
+func newStyles(bg lipgloss.ANSIColor) styles {
+	base := lipgloss.NewStyle().Background(bg)
+	muted := lipgloss.Color("245")
+	if bg == selectionBG {
+		muted = lipgloss.Color("247")
+	}
 	return styles{
-		text:       lipgloss.NewStyle().Foreground(lipgloss.Color("252")),
-		muted:      lipgloss.NewStyle().Foreground(lipgloss.Color("245")),
-		accent:     lipgloss.NewStyle().Foreground(lipgloss.Color("114")),
-		title:      lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Bold(true),
-		selected:   lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Reverse(true),
-		subtle:     lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Faint(true),
-		notice:     lipgloss.NewStyle().Foreground(lipgloss.Color("223")),
-		input:      lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Background(lipgloss.Color("237")),
-		inputMuted: lipgloss.NewStyle().Foreground(lipgloss.Color("246")).Background(lipgloss.Color("237")),
+		text:       base.Foreground(lipgloss.Color("252")),
+		muted:      base.Foreground(muted),
+		accent:     base.Foreground(lipgloss.Color("114")),
+		title:      base.Foreground(lipgloss.Color("255")).Bold(true),
+		selected:   base.Foreground(lipgloss.Color("255")).Reverse(true),
+		subtle:     base.Foreground(lipgloss.Color("244")),
+		notice:     base.Foreground(lipgloss.Color("223")),
+		input:      base.Foreground(lipgloss.Color("255")).Background(inputBG),
+		inputMuted: base.Foreground(lipgloss.Color("246")).Background(inputBG),
 		agents: [session.AgentCount]lipgloss.Style{
-			lipgloss.NewStyle().Foreground(lipgloss.Color("215")),
-			lipgloss.NewStyle().Foreground(lipgloss.Color("116")),
-			lipgloss.NewStyle().Foreground(lipgloss.Color("111")),
+			base.Foreground(lipgloss.Color("215")),
+			base.Foreground(lipgloss.Color("116")),
+			base.Foreground(lipgloss.Color("111")),
 		},
 		mosh: [moshColors]lipgloss.Style{
-			crowd: lipgloss.NewStyle().Foreground(lipgloss.Color("#916CD2")),
-			pit:   lipgloss.NewStyle().Foreground(lipgloss.Color("#C6A0FF")),
-			lime:  lipgloss.NewStyle().Foreground(lipgloss.Color("#B3FF45")),
-			ember: lipgloss.NewStyle().Foreground(lipgloss.Color("#FF7043")),
+			crowd: base.Foreground(lipgloss.Color("#916CD2")),
+			pit:   base.Foreground(lipgloss.Color("#C6A0FF")),
+			lime:  base.Foreground(lipgloss.Color("#B3FF45")),
+			ember: base.Foreground(lipgloss.Color("#FF7043")),
 		},
 	}
 }
@@ -84,7 +99,7 @@ func (s styles) role(name string, agentIndex int) lipgloss.Style {
 
 type cell struct {
 	text  string
-	style int // index into canvasStyles; unstyled when -1
+	style int // index into canvasStyles
 }
 
 // A styleSpan overrides the line's base style in columns [start, end).
@@ -106,22 +121,22 @@ type styleKey struct {
 	role  string
 	agent int
 	token chroma.TokenType
-}
-
-func styleID(role string, agentIndex int) int {
-	if role != "agent" && role != "mosh" {
-		agentIndex = 0
-	}
-	return styleKey{role: role, agent: agentIndex}.id()
+	bg    lipgloss.ANSIColor
 }
 
 func (key styleKey) id() int {
+	if key.role != "agent" && key.role != "mosh" {
+		key.agent = 0
+	}
+	if key.bg == 0 {
+		key.bg = paneBG
+	}
 	canvasStylesMu.Lock()
 	defer canvasStylesMu.Unlock()
 	if id, ok := canvasStyleIDs[key]; ok {
 		return id
 	}
-	style := newStyles().role(key.role, key.agent)
+	style := newStyles(key.bg).role(key.role, key.agent)
 	if key.token != 0 {
 		style = syntaxStyle(style, key.token)
 	}
@@ -135,6 +150,7 @@ func (key styleKey) id() int {
 type canvas struct {
 	rows     [][]cell
 	width    int
+	bg       lipgloss.ANSIColor
 	inputX   int
 	inputY   int
 	hasInput bool
@@ -142,14 +158,25 @@ type canvas struct {
 
 func newCanvas(width, height int) *canvas {
 	width, height = max(0, width), max(0, height)
+	blank := cell{text: " ", style: styleKey{role: "text"}.id()}
 	rows := make([][]cell, height)
 	for i := range rows {
 		rows[i] = make([]cell, width)
 		for x := range width {
-			rows[i][x] = cell{text: " ", style: -1}
+			rows[i][x] = blank
 		}
 	}
 	return &canvas{rows: rows, width: width, inputX: -1, inputY: -1}
+}
+
+// on shares the cells but scopes the background to this drawing pass.
+func (c canvas) on(bg lipgloss.ANSIColor) *canvas {
+	c.bg = bg
+	return &c
+}
+
+func (c *canvas) styleID(role string, agentIndex int) int {
+	return styleKey{role: role, agent: agentIndex, bg: c.bg}.id()
 }
 
 func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spans ...styleSpan) {
@@ -167,7 +194,7 @@ func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spa
 	if available <= 0 {
 		return
 	}
-	style := styleID(role, agentIndex)
+	style := c.styleID(role, agentIndex)
 	column := 0
 	for len(text) > 0 && column < available {
 		cluster, charWidth := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
@@ -200,7 +227,7 @@ func (c *canvas) String() string {
 	styles := canvasStyles
 	canvasStylesMu.Unlock()
 	var out strings.Builder
-	out.Grow(len(c.rows) * (c.width + 32))
+	out.Grow(len(c.rows) * (c.width + 128))
 	for y, row := range c.rows {
 		if y > 0 {
 			out.WriteByte('\n')
@@ -211,9 +238,7 @@ func (c *canvas) String() string {
 				if current >= 0 {
 					out.WriteString(styles[current].suffix)
 				}
-				if cell.style >= 0 {
-					out.WriteString(styles[cell.style].prefix)
-				}
+				out.WriteString(styles[cell.style].prefix)
 				current = cell.style
 			}
 			out.WriteString(cell.text)
@@ -267,13 +292,13 @@ func (m model) View() tea.View {
 		}
 	} else {
 		if m.showSidebar() {
-			m.sidebar(c)
+			m.sidebar(c.on(sidebarBG))
 		}
 		if m.showConversation() {
 			m.transcript(c)
 			m.composer(c)
 		}
-		m.statusBar(c)
+		m.statusBar(c.on(windowBG))
 	}
 	if m.form.dir != nil {
 		m.pathView(c)
@@ -317,10 +342,9 @@ func (m model) sidebarRight() int {
 }
 
 func (m model) sidebar(c *canvas) {
-	width := m.sidebarPaneWidth()
 	right := m.sidebarRight()
 	for y := 0; y < m.height-1; y++ {
-		c.put(y, 0, "", "subtle", width, 0)
+		c.put(y, 0, "", "text", right, 0)
 	}
 	c.put(1, 2, "◇ pit", "title", right-3, 0)
 	if running := m.runningCount(); running > 0 {
@@ -349,9 +373,15 @@ func (m model) sidebar(c *canvas) {
 		if row.header != "" {
 			c.put(row.y-2, 2, row.header, "muted", right-3, 0)
 		}
-		selectionRole := "text"
+		item := c
+		titleRole := "text"
 		if row.chatIndex == m.selected {
-			selectionRole = "selected"
+			item = c.on(selectionBG)
+			titleRole = "title"
+			if m.lowColor {
+				titleRole = "selected"
+			}
+			item.put(row.y+1, 1, "", "muted", right-2, 0)
 		}
 		pin := " "
 		if chat.Pinned {
@@ -363,9 +393,9 @@ func (m model) sidebar(c *canvas) {
 		if chat.Unread {
 			titleWidth = right - 7 - markWidth
 		}
-		c.put(row.y, 1, " "+mark+pin+fit(chat.Title, titleWidth, true), selectionRole, right-1, 0)
-		c.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
-		c.put(row.y, 2+markWidth, pin, "muted", 1, 0)
+		item.put(row.y, 1, " "+mark+pin+fit(chat.Title, titleWidth, true), titleRole, right-2, 0)
+		item.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
+		item.put(row.y, 2+markWidth, pin, "muted", 1, 0)
 		statusRole := "muted"
 		status := chat.Status
 		if chat.Approval != nil {
@@ -375,10 +405,10 @@ func (m model) sidebar(c *canvas) {
 			statusRole = "agent"
 			status = spinnerFrames[m.spinner] + " running"
 		}
-		c.put(row.y+1, 4, session.Agents[chat.Agent].Name, "muted", min(9, right-4), chat.Agent)
-		c.put(row.y+1, 13, "· "+status, statusRole, right-14, chat.Agent)
+		item.put(row.y+1, 4, session.Agents[chat.Agent].Name, "muted", min(9, right-4), chat.Agent)
+		item.put(row.y+1, 13, "· "+status, statusRole, right-14, chat.Agent)
 		if chat.Unread {
-			c.put(row.y, right-3, "●", "accent", 1, 0)
+			item.put(row.y, right-3, "●", "accent", 1, 0)
 		}
 	}
 	shortcut := "/new"
@@ -391,12 +421,16 @@ func (m model) sidebar(c *canvas) {
 	if m.narrow() {
 		return
 	}
-	role = "muted"
+	// The empty column is still the resize handle.
+	gap := c.on(windowBG)
+	handle, role := "", "muted"
 	if m.draggingSidebar {
-		role = "accent"
+		handle, role = "│", "accent"
+	} else if m.lowColor {
+		handle = "│"
 	}
 	for y := 0; y < m.height-1; y++ {
-		c.put(y, width-1, "│", role, 1, 0)
+		gap.put(y, right, handle, role, 1, 0)
 	}
 }
 
@@ -523,7 +557,6 @@ func (m model) transcript(c *canvas) {
 	}
 	markWidth := runewidth.StringWidth(mark) + 1
 	c.put(2, x+margin+markWidth, fit(modelLabel, inner-markWidth, true), "muted", inner-markWidth, 0)
-	c.put(3, x+margin, strings.Repeat("─", max(0, inner)), "muted", inner, 0)
 
 	lines := m.transcriptLines()
 	scroll := m.scrollOffset()
@@ -570,18 +603,12 @@ func (m model) composer(c *canvas) {
 			workspace = filepath.Base(workspace)
 		}
 	}
-	left := fit(status+" "+modelLabel, max(1, inner-4), true) + " "
-	leftWidth := runewidth.StringWidth(left)
-	workspaceWidth := min(runewidth.StringWidth(workspace), max(0, inner-leftWidth-5))
-	right := ""
-	if workspaceWidth > 0 {
-		right = " " + fit(workspace, workspaceWidth, true)
-	}
-	remaining := max(0, inner-leftWidth-runewidth.StringWidth(right))
+	left := fit(status+" "+modelLabel, max(1, inner-4), true)
+	right := fit(workspace, inner-runewidth.StringWidth(left)-6, true)
 	c.put(y, x+margin, left, "muted", inner, 0)
 	c.put(y, x+margin, status, "agent", 1, chat.Agent)
-	c.put(y, x+margin+leftWidth, strings.Repeat("─", remaining), "muted", remaining, 0)
-	c.put(y, x+margin+leftWidth+remaining, right, "muted", inner-leftWidth-remaining, 0)
+	rightWidth := runewidth.StringWidth(right)
+	c.put(y, x+margin+inner-rightWidth, right, "muted", rightWidth, 0)
 	inputY := m.composerInputY()
 	if inputY > m.transcriptBottom() {
 		return

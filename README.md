@@ -57,7 +57,7 @@ Terminals narrower than 70 columns show the chat list or the conversation at ful
 | `j`, `k`, or arrows | Select a chat |
 | `Enter` | Open the selected chat and focus the composer |
 | `[` and `]` | Resize the sidebar |
-| Drag the sidebar divider | Resize the sidebar with the mouse |
+| Drag the gap between the sidebar and the conversation | Resize the sidebar. A line marks the edge while you drag. |
 | Click a chat | Select and open it, with keyboard focus in the sidebar |
 | Scroll wheel or swipe | Scroll the conversation |
 | Click outside a dialog | Close it |

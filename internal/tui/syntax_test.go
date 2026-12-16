@@ -25,13 +25,13 @@ func TestFencedCodeInTranscript(t *testing.T) {
 				base = "input"
 			}
 			row := c.rows[y][x:]
-			if row[0].style == styleID(base, 0) || row[0].style == row[6].style || row[0].style == row[13].style {
+			if row[0].style == c.styleID(base, 0) || row[0].style == row[6].style || row[0].style == row[13].style {
 				t.Errorf("expected different styles for keyword, name, and string: %+v", row[:17])
 			}
 			if row[14].style != row[15].style || row[16].style != row[14].style || row[18].style == row[14].style {
 				t.Errorf("styles shifted after a wide character: %+v", row[13:20])
 			}
-			if c.rows[y+2][x].style != styleID(base, 0) || c.rows[y+2][x].text != "D" {
+			if c.rows[y+2][x].style != c.styleID(base, 0) || c.rows[y+2][x].text != "D" {
 				t.Error("style leaked into the following prose")
 			}
 			rendered := strings.Split(c.String(), "\n")[y]
