@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"math"
@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/mattn/go-runewidth"
+	"pit/internal/session"
 )
 
 type welcomeFrameMsg struct{}
@@ -19,8 +20,8 @@ func (m *model) moveWelcome(direction int) {
 	if m.welcomeAgent < 0 {
 		return
 	}
-	for range agents {
-		m.welcomeAgent = wrapIndex(m.welcomeAgent+direction, len(agents))
+	for range session.Agents {
+		m.welcomeAgent = wrapIndex(m.welcomeAgent+direction, len(session.Agents))
 		if m.installed[m.welcomeAgent] {
 			return
 		}
@@ -32,7 +33,7 @@ func (m *model) startWelcomeChat(agent int) {
 		return
 	}
 	m.form = sessionForm{agent: agent}
-	m.createChat()
+	m.requestChat()
 }
 
 func (m *model) handleWelcomeKey(key string) bool {
@@ -164,7 +165,7 @@ func (m *model) clickWelcome(x, y int) {
 	if !r.contains(x, y) {
 		return
 	}
-	for i := range agents {
+	for i := range session.Agents {
 		if y == first+i*step {
 			m.startWelcomeChat(i)
 			return
@@ -201,10 +202,10 @@ func (m model) welcomeView(c *canvas) {
 	if r.height >= 9 {
 		put(first-2, "Agents  "+strings.Repeat("─", max(0, r.width-8)), "muted")
 	}
-	for i, a := range agents {
+	for i, a := range session.Agents {
 		y := first + i*step
-		label := a.name
-		if i == claude && r.width >= 29 {
+		label := a.Name
+		if i == session.Claude && r.width >= 29 {
 			label = "Claude Code"
 		}
 		state, role := "Installed", "accent"
@@ -216,7 +217,7 @@ func (m model) welcomeView(c *canvas) {
 			put(y, "›", "accent")
 			nameRole = "title"
 		}
-		c.put(y, r.x+2, a.mark, "agent", 1, i)
+		c.put(y, r.x+2, a.Mark, "agent", 1, i)
 		if r.width < 22 {
 			state = "✓"
 			if !m.installed[i] {
@@ -227,7 +228,7 @@ func (m model) welcomeView(c *canvas) {
 		c.put(y, r.x+5, label, nameRole, max(0, r.width-6-w), 0)
 		c.put(y, r.x+r.width-w, state, role, w, 0)
 	}
-	if r.y+r.height-1 <= first+(agentCount-1)*step {
+	if r.y+r.height-1 <= first+(session.AgentCount-1)*step {
 		return
 	}
 	if m.welcomeAgent < 0 {

@@ -1,6 +1,8 @@
-package main
+package harness
 
 import (
+	"pit/internal/session"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -60,8 +62,8 @@ EVENTS
 `)
 	for _, id := range []string{"", "thread1"} {
 		var got []string
-		req := harnessRequest{agent: codex, prompt: "-test\n界", directory: dir, sessionID: id, model: "example"}
-		err := (localHarness{}).run(t.Context(), req, func(e harnessEvent) { got = append(got, e.kind+":"+e.text+e.sessionID) })
+		req := Request{Agent: session.Codex, Prompt: "-test\n界", Directory: dir, SessionID: id, Model: "example"}
+		err := (Local{}).Run(t.Context(), req, func(e Event) { got = append(got, e.Kind+":"+e.Text+e.SessionID) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,9 +111,9 @@ printf '{"type":"response","id":"settled","success":true,"data":{"sessionFile":"
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	req := harnessRequest{agent: pi, directory: dir, prompt: "read", model: "provider/model", sessionID: path}
+	req := Request{Agent: session.Pi, Directory: dir, Prompt: "read", Model: "provider/model", SessionID: path}
 	var got []string
-	err := (localHarness{}).run(t.Context(), req, func(e harnessEvent) { got = append(got, e.kind+":"+e.text+e.sessionID) })
+	err := (Local{}).Run(t.Context(), req, func(e Event) { got = append(got, e.Kind+":"+e.Text+e.SessionID) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,23 +135,23 @@ func TestProtocolFailure(t *testing.T) {
 		agent      int
 		data, want string
 	}{
-		{claude, `{"type":"system","session_id":"c"}`, "EOF"},
-		{codex, `{"id":2,"error":{"message":"invalid model"}}`, "invalid model"},
-		{codex, `{"method":"turn/completed","params":{"turn":{"status":"failed","error":{"message":"turn failed"}}}}`, "turn failed"},
-		{pi, `{"type":"response","command":"prompt","success":false,"error":"not logged in"}`, "not logged in"},
-		{pi, `{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"quota reached"}}
+		{session.Claude, `{"type":"system","session_id":"c"}`, "EOF"},
+		{session.Codex, `{"id":2,"error":{"message":"invalid model"}}`, "invalid model"},
+		{session.Codex, `{"method":"turn/completed","params":{"turn":{"status":"failed","error":{"message":"turn failed"}}}}`, "turn failed"},
+		{session.Pi, `{"type":"response","command":"prompt","success":false,"error":"not logged in"}`, "not logged in"},
+		{session.Pi, `{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"quota reached"}}
 {"type":"agent_settled"}
 {"type":"response","id":"settled","success":true,"data":{}}`, "quota reached"},
 	} {
 		w := wire{nil, json.NewEncoder(io.Discard), json.NewDecoder(strings.NewReader(tc.data))}
-		emit := func(harnessEvent) {}
+		emit := func(Event) {}
 		var err error
 		switch tc.agent {
-		case claude:
+		case session.Claude:
 			err = w.claudeStream(emit)
-		case pi:
+		case session.Pi:
 			err = w.piTurn(emit)
-		case codex:
+		case session.Codex:
 			err = w.codexTurn("t", emit)
 		}
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -163,15 +165,15 @@ func TestPiHandledPrompt(t *testing.T) {
 	w := wire{nil, json.NewEncoder(&out), json.NewDecoder(strings.NewReader(`
 {"type":"response","id":"prompt","success":true,"data":{"disposition":"handled"}}
 {"type":"response","id":"accepted","success":true,"data":{"isStreaming":false,"isCompacting":false}}`))}
-	if err := w.piTurn(func(harnessEvent) {}); err != nil || !strings.Contains(out.String(), "get_state") {
+	if err := w.piTurn(func(Event) {}); err != nil || !strings.Contains(out.String(), "get_state") {
 		t.Fatalf("barrier: %s %v", out.String(), err)
 	}
 }
 
 func TestMissingExecutableAndEarlyExit(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	for i := range agents {
-		err := (localHarness{}).run(t.Context(), harnessRequest{agent: i}, func(harnessEvent) {})
+	for i := range session.Agents {
+		err := (Local{}).Run(t.Context(), Request{Agent: i}, func(Event) {})
 		if err == nil || !strings.Contains(err.Error(), "executable file not found") {
 			t.Errorf("%d: %v", i, err)
 		}

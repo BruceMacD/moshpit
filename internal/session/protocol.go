@@ -1,0 +1,75 @@
+package session
+
+// Commands and events are ordered JSON streams on a single local connection.
+// IDs are server-assigned; a client's selection index never goes over the wire.
+const (
+	Attach      = "attach"
+	Create      = "create"
+	Prompt      = "prompt"
+	Cancel      = "cancel"
+	Decide      = "decide"
+	Delete      = "delete"
+	Pin         = "pin"
+	Star        = "star"
+	Choose      = "choose"
+	Discover    = "discover"
+	Preferences = "preferences"
+	QuitAll     = "quit-all"
+)
+
+type Command struct {
+	Kind                  string
+	ID, RunID, ApprovalID int
+	Path, Text, Model     string
+	Agent                 int
+	Worktree, Enabled     bool
+	Draft                 *Draft `json:",omitempty"`
+	SidebarWidth, Scroll  int
+	Read                  bool
+}
+
+type Draft struct {
+	Text   string
+	Cursor int
+}
+
+const (
+	Snapshot = "snapshot"
+	Created  = "created"
+	Changed  = "changed"
+	Deleted  = "deleted"
+	Starred  = "starred"
+	Catalog  = "catalog"
+	Failure  = "failure"
+	Stopped  = "stopped"
+)
+
+type Event struct {
+	Kind      string
+	State     *State `json:",omitempty"`
+	Installed [AgentCount]bool
+	// Changed carries metadata plus only the new message fragments.
+	Chat      *Chat      `json:",omitempty"`
+	ID        int        `json:",omitempty"`
+	Self      bool       `json:",omitempty"`
+	Favorites []Favorite `json:",omitempty"`
+	Agent     int        `json:",omitempty"`
+	Models    []string   `json:",omitempty"`
+	Notice    string     `json:",omitempty"`
+	Failed    *Command   `json:",omitempty"`
+}
+
+// Append coalesces successive deltas without conflating distinct tool calls.
+func (c *Chat) Append(messages ...Message) {
+	for _, msg := range messages {
+		if msg.Text == "" {
+			continue
+		}
+		n := len(c.Messages)
+		if n > 0 && (msg.Role == "agent" || msg.Role == "thinking") && c.Messages[n-1].Role == msg.Role {
+			c.Messages[n-1].Text += msg.Text
+		} else {
+			c.Messages = append(c.Messages, msg)
+		}
+	}
+}

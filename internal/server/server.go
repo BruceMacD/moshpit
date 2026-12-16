@@ -1,0 +1,230 @@
+// Package server owns the workspace, SQLite writes and agent lifetimes.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"pit/internal/harness"
+	"pit/internal/session"
+)
+
+type Storage interface {
+	Load(context.Context) (session.State, error)
+	Save(context.Context, *session.State, int) error
+}
+
+// Only the Serve loop mutates state. Network I/O, worktrees, model discovery
+// and agents run independently and submit work to that loop.
+type server struct {
+	state        session.State
+	store        Storage
+	runner       harness.Runner
+	installed    [session.AgentCount]bool
+	clients      map[*peer]bool
+	runs         map[int]*run
+	nextApproval int
+	ctx          context.Context
+	stop         context.CancelFunc
+	jobs         chan func()
+	workers      sync.WaitGroup
+	checkpoint   *time.Timer
+	dirty        bool
+}
+
+type peer struct {
+	net.Conn
+	out      chan []byte
+	attached bool
+}
+
+func Serve(ctx context.Context, listener net.Listener, db Storage, runner harness.Runner) error {
+	state, err := db.Load(ctx)
+	if err != nil {
+		listener.Close()
+		return fmt.Errorf("load sessions: %w", err)
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	s := &server{state: state, store: db, runner: runner, ctx: ctx, stop: stop,
+		clients: make(map[*peer]bool), runs: make(map[int]*run), jobs: make(chan func()),
+		checkpoint: time.NewTimer(time.Second)}
+	s.checkpoint.Stop()
+	for i, agent := range session.Agents {
+		_, err := exec.LookPath(strings.ToLower(agent.Name))
+		s.installed[i] = err == nil
+	}
+	var acceptErr error
+	s.workers.Go(func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				s.post(func() { acceptErr = err; s.stop() })
+				return
+			}
+			if !s.post(func() { s.connect(conn) }) {
+				conn.Close()
+				return
+			}
+		}
+	})
+	for ctx.Err() == nil {
+		select {
+		case job := <-s.jobs:
+			job()
+		case <-s.checkpoint.C:
+			s.flush()
+		case <-ctx.Done():
+		}
+	}
+	s.checkpoint.Stop()
+	for i := range s.state.Chats {
+		c := &s.state.Chats[i]
+		if c.Status == "working" {
+			c.Status, c.Approval = "cancelled", nil
+			c.Append(session.Message{Role: "notice", Text: "Run cancelled."})
+		}
+	}
+	// Commit before releasing the singleton lock, so a new server never
+	// restores a stale snapshot from the previous process.
+	saveErr := s.save(0)
+	listener.Close()
+	s.broadcast(session.Event{Kind: session.Stopped})
+	for p := range s.clients {
+		close(p.out)
+	}
+	s.workers.Wait()
+	return errors.Join(acceptErr, saveErr)
+}
+
+func (s *server) post(job func()) bool {
+	select {
+	case s.jobs <- job:
+		return true
+	case <-s.ctx.Done():
+		return false
+	}
+}
+
+func (s *server) connect(conn net.Conn) {
+	p := &peer{Conn: conn, out: make(chan []byte, 128)}
+	s.clients[p] = true
+	s.workers.Go(func() {
+		defer conn.Close()
+		for data := range p.out {
+			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if _, err := conn.Write(data); err != nil {
+				return
+			}
+		}
+	})
+	s.workers.Go(func() {
+		defer s.post(func() {
+			s.disconnect(p)
+			if s.dirty {
+				s.flush()
+			}
+		})
+		dec := json.NewDecoder(conn)
+		for {
+			var cmd session.Command
+			if dec.Decode(&cmd) != nil {
+				return
+			}
+			if !s.post(func() {
+				if s.clients[p] {
+					if err := s.handle(p, cmd); err != nil {
+						s.fail(p, cmd, err)
+					}
+				}
+			}) {
+				return
+			}
+		}
+	})
+}
+
+func (s *server) disconnect(p *peer) {
+	if s.clients[p] {
+		delete(s.clients, p)
+		p.Close()
+		close(p.out)
+	}
+}
+
+// Serialize while the loop owns the snapshot. A stalled terminal must not
+// block an agent or another terminal; it can reconnect for a fresh snapshot.
+func (s *server) send(to *peer, event session.Event) {
+	if len(s.clients) == 0 {
+		return
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		panic(err) // session.Event contains only JSON primitives and structs.
+	}
+	data = append(data, '\n')
+	for p := range s.clients {
+		if p != to && (to != nil || !p.attached) {
+			continue
+		}
+		select {
+		case p.out <- data:
+		default:
+			s.disconnect(p)
+		}
+	}
+}
+
+func (s *server) broadcast(event session.Event) { s.send(nil, event) }
+
+func (s *server) fail(p *peer, cmd session.Command, err error) {
+	s.send(p, session.Event{Kind: session.Failure, Failed: &cmd, Notice: err.Error()})
+}
+
+func (s *server) changed(c *session.Chat, notice string, messages ...session.Message) {
+	patch := *c
+	patch.Messages = messages
+	patch.Draft, patch.Cursor, patch.Scroll = "", 0, 0
+	s.broadcast(session.Event{Kind: session.Changed, Chat: &patch, Notice: notice})
+}
+
+func (s *server) save(deleted int) error {
+	if err := s.store.Save(context.Background(), &s.state, deleted); err != nil {
+		return fmt.Errorf("SQLite save failed: %w", err)
+	}
+	s.dirty = false
+	s.checkpoint.Stop()
+	return nil
+}
+
+func (s *server) scheduleSave() {
+	if !s.dirty {
+		s.dirty = true
+		s.checkpoint.Reset(500 * time.Millisecond)
+	}
+}
+
+func (s *server) flush() {
+	if err := s.save(0); err != nil {
+		s.dirty = false
+		s.broadcast(session.Event{Kind: session.Failure, Notice: err.Error()})
+	}
+}
+
+func (s *server) chat(id int) *session.Chat {
+	for i := range s.state.Chats {
+		if s.state.Chats[i].ID == id {
+			return &s.state.Chats[i]
+		}
+	}
+	return nil
+}
+
+var errStale = errors.New("this run is no longer active")

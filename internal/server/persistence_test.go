@@ -1,0 +1,363 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"pit/internal/harness"
+	"pit/internal/ipc"
+	"pit/internal/session"
+	"pit/internal/store"
+)
+
+type testRunner func(context.Context, harness.Request, func(harness.Event)) error
+
+func (r testRunner) Run(ctx context.Context, req harness.Request, emit func(harness.Event)) error {
+	return r(ctx, req, emit)
+}
+
+type instance struct {
+	addr string
+	path string
+	done chan error
+}
+
+func start(t *testing.T, dir string, runner harness.Runner) instance {
+	t.Helper()
+	ln, err := ipc.Listen(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "pit.db")
+	db, err := store.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		err := Serve(ctx, ln, db, runner)
+		done <- errors.Join(err, db.Close())
+		close(done)
+	}()
+	s := instance{ln.Addr().String(), path, done}
+	t.Cleanup(func() { cancel(); s.wait(t) })
+	return s
+}
+
+func (s instance) wait(t *testing.T) {
+	t.Helper()
+	select {
+	case err := <-s.done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("server failed to stop")
+	}
+}
+
+type terminal struct {
+	net.Conn
+	in    *json.Decoder
+	out   *json.Encoder
+	state *session.State
+	t     *testing.T
+}
+
+func (s instance) attach(t *testing.T, path string) *terminal {
+	t.Helper()
+	conn, err := net.Dial("unix", s.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	c := &terminal{conn, json.NewDecoder(conn), json.NewEncoder(conn), nil, t}
+	c.send(session.Command{Kind: session.Attach, Path: path})
+	c.state = c.expect(session.Snapshot).State
+	return c
+}
+
+func (c *terminal) send(cmd session.Command) {
+	c.t.Helper()
+	if err := c.out.Encode(cmd); err != nil {
+		c.t.Fatal(err)
+	}
+}
+func (c *terminal) expect(kind string) session.Event {
+	c.t.Helper()
+	var e session.Event
+	if err := c.in.Decode(&e); err != nil {
+		c.t.Fatalf("waiting for %s: %v", kind, err)
+	}
+	if e.Kind != kind {
+		c.t.Fatalf("expected %s, got %+v", kind, e)
+	}
+	return e
+}
+func (c *terminal) create(agent int) *session.Chat {
+	c.t.Helper()
+	c.send(session.Command{Kind: session.Create, Path: c.state.Projects[0].Path, Agent: agent, Model: session.DefaultModel})
+	return c.expect(session.Created).Chat
+}
+func prompt(c *session.Chat, text string) session.Command {
+	return session.Command{Kind: session.Prompt, ID: c.ID, RunID: c.RunID, Agent: c.Agent, Model: c.Model, Text: text}
+}
+
+func TestDetachApprovalResumeAndShutdown(t *testing.T) {
+	dir := t.TempDir()
+	requests := make(chan harness.Request, 2)
+	started := make(chan struct{})
+	runner := testRunner(func(ctx context.Context, r harness.Request, emit func(harness.Event)) error {
+		requests <- r
+		if r.SessionID != "" {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		emit(harness.Event{Kind: "session", SessionID: "claude-resume"})
+		emit(harness.Event{Kind: "text", Text: "Hello"})
+		if !r.Approve("Edit file") {
+			return errors.New("declined")
+		}
+		emit(harness.Event{Kind: "text", Text: " world"})
+		return nil
+	})
+	s := start(t, dir, runner)
+	a := s.attach(t, dir)
+	if len(a.state.Chats) != 0 {
+		t.Fatal("welcome must not create a session")
+	}
+	chat := a.create(session.Claude)
+	a.send(prompt(chat, "hello"))
+	working := a.expect(session.Changed).Chat
+	if working.Status != "working" || working.Title != "hello" {
+		t.Fatalf("prompt not accepted: %+v", working)
+	}
+	pending := a.expect(session.Changed).Chat
+	if pending.Approval == nil || pending.SessionID != "claude-resume" {
+		t.Fatalf("missing approval: %+v", pending)
+	}
+	// The native resume link and prompt are durable before completion.
+	db, err := sql.Open("sqlite", s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM messages JOIN chats ON chats.id=chat_id WHERE session_id='claude-resume' AND text='hello' AND status='working'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("saved prompt count=%d: %v", count, err)
+	}
+	a.send(session.Command{Kind: session.Preferences, ID: chat.ID, Draft: &session.Draft{Text: "follow up", Cursor: 9}, SidebarWidth: 42})
+	a.send(session.Command{Kind: session.Pin, ID: chat.ID, Enabled: true})
+	a.expect(session.Changed)
+	a.Close()
+	b := s.attach(t, "/other")
+	got := b.state.Chats[0]
+	if got.Status != "working" || got.Approval == nil || got.Approval.Text != "Edit file" || got.Messages[1].Text != "Hello" || got.Draft != "follow up" || b.state.SidebarWidth != 42 || !got.Pinned {
+		t.Fatalf("lost live state: %+v", got)
+	}
+	b.send(prompt(&got, "duplicate"))
+	b.expect(session.Failure)
+	decision := session.Command{Kind: session.Decide, ID: got.ID, RunID: got.RunID, ApprovalID: got.Approval.ID, Enabled: true}
+	b.send(decision)
+	b.expect(session.Changed)
+	if delta := b.expect(session.Changed).Chat.Messages; len(delta) != 1 || delta[0].Text != " world" {
+		t.Fatalf("wrong delta: %+v", delta)
+	}
+	finished := b.expect(session.Changed).Chat
+	if finished.Status != "done" || !finished.Unread || finished.Approval != nil {
+		t.Fatalf("not complete: %+v", finished)
+	}
+	b.send(decision)
+	b.expect(session.Failure)
+	b.send(session.Command{Kind: session.QuitAll})
+	b.expect(session.Stopped)
+	s.wait(t)
+	s = start(t, dir, runner)
+	c := s.attach(t, dir)
+	d := s.attach(t, dir)
+	resumed := c.state.Chats[0]
+	if len(resumed.Messages) != 4 || resumed.Messages[2].Text != "Allowed once." || resumed.SessionID != "claude-resume" || resumed.Draft != "follow up" {
+		t.Fatalf("restart: %+v", resumed)
+	}
+	c.send(prompt(&resumed, "follow up"))
+	c.expect(session.Changed)
+	d.expect(session.Changed)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("resume not started")
+	}
+	first, second := <-requests, <-requests
+	if first.Directory != dir || second.SessionID != "claude-resume" || second.Prompt != "follow up" {
+		t.Fatalf("bad resume %+v", second)
+	}
+	d.send(session.Command{Kind: session.QuitAll})
+	c.expect(session.Stopped)
+	d.expect(session.Stopped)
+	s.wait(t)
+	s = start(t, dir, runner)
+	if status := s.attach(t, dir).state.Chats[0].Status; status != "cancelled" {
+		t.Fatalf("shutdown left status %s", status)
+	}
+}
+
+func TestConcurrentStreamsAndApprovals(t *testing.T) {
+	dir := t.TempDir()
+	s := start(t, dir, testRunner(func(ctx context.Context, r harness.Request, emit func(harness.Event)) error {
+		emit(harness.Event{Kind: "session", SessionID: fmt.Sprint(r.Agent)})
+		if !r.Approve("Edit " + r.Prompt) {
+			return ctx.Err()
+		}
+		for range 300 {
+			emit(harness.Event{Kind: "text", Text: "x"})
+		}
+		return nil
+	}))
+	c := s.attach(t, dir)
+	var pending [session.AgentCount]*session.Chat
+	for i := range session.Agents {
+		chat := c.create(i)
+		c.send(prompt(chat, session.Agents[i].Name))
+		c.expect(session.Changed)
+		pending[i] = c.expect(session.Changed).Chat
+	}
+	for i, chat := range pending {
+		if chat.Approval == nil {
+			t.Fatal("missing approval")
+		}
+		cmd := session.Command{Kind: session.Decide, ID: chat.ID, RunID: chat.RunID, ApprovalID: chat.Approval.ID, Enabled: i == session.Pi}
+		if i == session.Codex {
+			cmd.Kind = session.Cancel
+		}
+		c.send(cmd)
+	}
+	for done := 0; done < session.AgentCount; {
+		e := c.expect(session.Changed)
+		if e.Chat.Status != "working" {
+			done++
+		}
+	}
+	for i, got := range s.attach(t, dir).state.Chats {
+		if got.Approval != nil || got.SessionID != fmt.Sprint(i) {
+			t.Fatalf("wrong run %+v", got)
+		}
+		last := got.Messages[len(got.Messages)-1].Text
+		switch i {
+		case session.Claude:
+			if got.Status != "done" || last != "Request declined." {
+				t.Fatal(got)
+			}
+		case session.Codex:
+			if got.Status != "cancelled" {
+				t.Fatal(got)
+			}
+		case session.Pi:
+			if last != strings.Repeat("x", 300) {
+				t.Fatal("lost streamed output")
+			}
+		}
+	}
+}
+
+func TestDeleteActiveChatOnlyCancelsAfterCommit(t *testing.T) {
+	var stopped atomic.Bool
+	dir := t.TempDir()
+	s := start(t, dir, testRunner(func(ctx context.Context, r harness.Request, emit func(harness.Event)) error {
+		emit(harness.Event{Kind: "text", Text: "running"})
+		<-ctx.Done()
+		stopped.Store(true)
+		emit(harness.Event{Kind: "text", Text: "late"})
+		return ctx.Err()
+	}))
+	c := s.attach(t, dir)
+	chat := c.create(session.Claude)
+	c.send(prompt(chat, "Delete me"))
+	active := c.expect(session.Changed).Chat
+	c.expect(session.Changed)
+	db, err := sql.Open("sqlite", s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`CREATE TRIGGER fail BEFORE DELETE ON chats BEGIN SELECT RAISE(ABORT, 'busy'); END`); err != nil {
+		t.Fatal(err)
+	}
+	cmd := session.Command{Kind: session.Delete, ID: active.ID, RunID: active.RunID}
+	c.send(cmd)
+	if e := c.expect(session.Failure); !strings.Contains(e.Notice, "busy") || stopped.Load() {
+		t.Fatalf("rollback: %+v", e)
+	}
+	if _, err = db.Exec(`DROP TRIGGER fail`); err != nil {
+		t.Fatal(err)
+	}
+	c.send(cmd)
+	c.expect(session.Deleted)
+	var count int
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM chats)+(SELECT count(*) FROM messages)+(SELECT count(*) FROM app_state WHERE key='selected_chat')`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("deletion not durable: %d %v", count, err)
+	}
+	c.send(session.Command{Kind: session.QuitAll})
+	s.wait(t)
+	if !stopped.Load() {
+		t.Fatal("agent not cancelled")
+	}
+	s = start(t, dir, harness.Local{})
+	c = s.attach(t, dir)
+	if len(c.state.Chats) != 0 || c.create(session.Claude).ID != 2 {
+		t.Fatal("chat restored or ID reused")
+	}
+}
+
+func TestWorktree(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := start(t, t.TempDir(), harness.Local{})
+	c := s.attach(t, dir)
+	cmd := session.Command{Kind: session.Create, Path: dir, Model: session.DefaultModel, Worktree: true}
+	c.send(cmd)
+	if e := c.expect(session.Failure); !strings.Contains(e.Notice, "Worktree") || len(s.attach(t, dir).state.Chats) != 0 {
+		t.Fatalf("failed worktree created chat: %+v", e)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "initial"}} {
+		git := exec.Command("git", args...)
+		git.Dir = dir
+		if out, err := git.CombinedOutput(); err != nil {
+			t.Fatalf("git: %s, %v", out, err)
+		}
+	}
+	c.send(cmd)
+	created := c.expect(session.Created).Chat
+	if _, err := os.Stat(filepath.Join(created.Worktree, ".git")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAgentFinishPreservesFailure(t *testing.T) {
+	dir := t.TempDir()
+	s := start(t, dir, testRunner(func(context.Context, harness.Request, func(harness.Event)) error {
+		return errors.New("authentication required")
+	}))
+	c := s.attach(t, dir)
+	c.send(prompt(c.create(session.Claude), "check"))
+	c.expect(session.Changed)
+	failed := c.expect(session.Changed).Chat
+	if failed.Status != "error" || !strings.Contains(failed.Messages[0].Text, "authentication required") {
+		t.Fatalf("missing failure: %+v", failed)
+	}
+}

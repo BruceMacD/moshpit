@@ -1,4 +1,4 @@
-package main
+package harness
 
 import (
 	"context"
@@ -81,17 +81,17 @@ func withCodex(ctx context.Context, dir string, fn func(wire) error) error {
 	})
 }
 
-func runCodex(ctx context.Context, req harnessRequest, emit func(harnessEvent)) error {
-	return withCodex(ctx, req.directory, func(w wire) error {
-		w.approve = req.approve
+func runCodex(ctx context.Context, req Request, emit func(Event)) error {
+	return withCodex(ctx, req.Directory, func(w wire) error {
+		w.approve = req.Approve
 		method := "thread/start"
-		params := object{"cwd": req.directory}
-		if req.model != "" {
-			params["model"] = req.model
+		params := object{"cwd": req.Directory}
+		if req.Model != "" {
+			params["model"] = req.Model
 		}
-		if req.sessionID != "" {
+		if req.SessionID != "" {
 			method = "thread/resume"
-			params["threadId"] = req.sessionID
+			params["threadId"] = req.SessionID
 			params["excludeTurns"] = true
 		}
 		var result struct{ Thread struct{ ID string } }
@@ -102,10 +102,10 @@ func runCodex(ctx context.Context, req harnessRequest, emit func(harnessEvent)) 
 		if thread == "" {
 			return errors.New("missing Codex thread ID")
 		}
-		emit(harnessEvent{kind: "session", sessionID: thread})
-		turn := object{"threadId": thread, "input": []object{{"type": "text", "text": req.prompt}}}
-		if req.model != "" {
-			turn["model"] = req.model
+		emit(Event{Kind: "session", SessionID: thread})
+		turn := object{"threadId": thread, "input": []object{{"type": "text", "text": req.Prompt}}}
+		if req.Model != "" {
+			turn["model"] = req.Model
 		}
 		if err := w.Encode(object{"id": 2, "method": "turn/start", "params": turn}); err != nil {
 			return err
@@ -126,7 +126,7 @@ type codexItem struct {
 	Result                                                                 struct{ Content []struct{ Text string } }
 }
 
-func (w wire) codexTurn(thread string, emit func(harnessEvent)) error {
+func (w wire) codexTurn(thread string, emit func(Event)) error {
 	pending := partials{}
 	turnID := ""
 	for {
@@ -172,15 +172,15 @@ func (w wire) codexTurn(thread string, emit func(harnessEvent)) error {
 		case "item/started":
 			switch item.Type {
 			case "commandExecution":
-				emit(harnessEvent{kind: "tool", text: "Run " + item.Command})
+				emit(Event{Kind: "tool", Text: "Run " + item.Command})
 			case "fileChange":
 				for _, change := range item.Changes {
-					emit(harnessEvent{kind: "tool", text: "Edit " + change.Path})
+					emit(Event{Kind: "tool", Text: "Edit " + change.Path})
 				}
 			case "mcpToolCall", "dynamicToolCall":
-				emit(harnessEvent{kind: "tool", text: strings.TrimSpace(item.Server + " " + item.Tool)})
+				emit(Event{Kind: "tool", Text: strings.TrimSpace(item.Server + " " + item.Tool)})
 			case "webSearch":
-				emit(harnessEvent{kind: "tool", text: "Search " + item.Query})
+				emit(Event{Kind: "tool", Text: "Search " + item.Query})
 			}
 		case "item/completed":
 			switch item.Type {

@@ -1,4 +1,4 @@
-package main
+package harness
 
 import (
 	"context"
@@ -53,28 +53,28 @@ func (w wire) nextPi() (piFrame, error) {
 	}
 }
 
-func runPi(ctx context.Context, req harnessRequest, emit func(harnessEvent)) error {
+func runPi(ctx context.Context, req Request, emit func(Event)) error {
 	args := []string{"--mode", "rpc"}
-	if req.sessionID != "" {
+	if req.SessionID != "" {
 		// Pi can create an empty file at a missing path. Never silently lose context.
-		if _, err := os.Stat(req.sessionID); err != nil {
+		if _, err := os.Stat(req.SessionID); err != nil {
 			return fmt.Errorf("resume Pi session: %w", err)
 		}
-		args = append(args, "--session", req.sessionID)
+		args = append(args, "--session", req.SessionID)
 	}
-	if req.model != "" {
-		args = append(args, "--model", req.model)
+	if req.Model != "" {
+		args = append(args, "--model", req.Model)
 	}
-	return runCLI(ctx, req.directory, "pi", args, func(w wire) error {
-		w.approve = req.approve
-		if err := w.Encode(object{"id": "prompt", "type": "prompt", "message": req.prompt}); err != nil {
+	return runCLI(ctx, req.Directory, "pi", args, func(w wire) error {
+		w.approve = req.Approve
+		if err := w.Encode(object{"id": "prompt", "type": "prompt", "message": req.Prompt}); err != nil {
 			return err
 		}
 		return w.piTurn(emit)
 	})
 }
 
-func (w wire) piTurn(emit func(harnessEvent)) error {
+func (w wire) piTurn(emit func(Event)) error {
 	pending := partials{}
 	var failure error
 	var session string
@@ -99,7 +99,7 @@ func (w wire) piTurn(emit func(harnessEvent)) error {
 				_, statErr := os.Stat(file)
 				if file != "" && file != session && statErr == nil {
 					session = file
-					emit(harnessEvent{kind: "session", sessionID: file})
+					emit(Event{Kind: "session", SessionID: file})
 				}
 				if f.ID == "settled" || (!f.Data.IsStreaming && !f.Data.IsCompacting) {
 					return failure

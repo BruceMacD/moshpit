@@ -1,4 +1,4 @@
-package main
+package harness
 
 import (
 	"context"
@@ -8,33 +8,33 @@ import (
 	"strings"
 )
 
-func runClaude(ctx context.Context, req harnessRequest, emit func(harnessEvent)) error {
+func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json",
 		"--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio"}
-	if req.model != "" {
-		args = append(args, "--model", claudeModel(req.model))
+	if req.Model != "" {
+		args = append(args, "--model", claudeModel(req.Model))
 	}
-	if req.sessionID != "" {
-		args = append(args, "--resume", req.sessionID)
+	if req.SessionID != "" {
+		args = append(args, "--resume", req.SessionID)
 	}
-	return runCLI(ctx, req.directory, "claude", args, func(w wire) error {
-		if err := w.Encode(object{"type": "user", "message": object{"role": "user", "content": req.prompt}}); err != nil {
+	return runCLI(ctx, req.Directory, "claude", args, func(w wire) error {
+		if err := w.Encode(object{"type": "user", "message": object{"role": "user", "content": req.Prompt}}); err != nil {
 			return err
 		}
-		w.approve = req.approve
+		w.approve = req.Approve
 		return w.claudeStream(emit)
 	})
 }
 
 func claudeModel(model string) string {
-	alias := legacyClaudeLabel(model)
+	alias := LegacyClaudeLabel(model)
 	if alias == "Sonnet" || alias == "Opus" || alias == "Haiku" {
 		return strings.ToLower(alias)
 	}
 	return model
 }
 
-func (w wire) claudeStream(emit func(harnessEvent)) error {
+func (w wire) claudeStream(emit func(Event)) error {
 	session := ""
 	pending := partials{}
 	hasText := false
@@ -73,7 +73,7 @@ func (w wire) claudeStream(emit func(harnessEvent)) error {
 		}
 		if frame.SessionID != "" && frame.SessionID != session {
 			session = frame.SessionID
-			emit(harnessEvent{kind: "session", sessionID: session})
+			emit(Event{Kind: "session", SessionID: session})
 		}
 		switch frame.Type {
 		case "control_request":
@@ -147,14 +147,14 @@ func (w wire) claudeStream(emit func(harnessEvent)) error {
 				return errors.New(detail)
 			}
 			if !hasText && frame.Result != "" {
-				emit(harnessEvent{kind: "text", text: frame.Result})
+				emit(Event{Kind: "text", Text: frame.Result})
 			}
 			return nil
 		}
 	}
 }
 
-func legacyClaudeLabel(name string) string {
+func LegacyClaudeLabel(name string) string {
 	for _, label := range []string{"Sonnet", "Opus", "Haiku"} {
 		if strings.HasPrefix(name, label) {
 			return label

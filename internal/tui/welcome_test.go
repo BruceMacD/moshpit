@@ -1,63 +1,36 @@
-package main
+package tui
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"pit/internal/session"
 )
 
-func localAgentPath(t *testing.T, names ...string) {
-	t.Helper()
-	dir := t.TempDir()
-	for _, name := range names {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir)
+func welcome(path string) model {
+	return newModel(path, session.Event{State: &session.State{Projects: []session.Project{{Name: "score", Path: path}}, SidebarWidth: 34}, Installed: [session.AgentCount]bool{session.Codex: true, session.Pi: true}})
 }
 
 func TestWelcomeDoesNotCreateSessions(t *testing.T) {
-	localAgentPath(t, "codex", "pi")
-	s := openTestStore(t)
-	for range 2 {
-		m, err := newPersistentModel(t.Context(), "/work/score", s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(m.chats) != 0 || m.welcomeAgent != codex {
-			t.Fatal("expected welcome with Codex selected")
-		}
-		for _, msg := range []tea.Msg{
-			tea.WindowSizeMsg{Width: 80, Height: 24}, keyPress("p"), keyPress("/"), keyPress("f"), tea.PasteMsg{Content: "ignore"},
-			keyPress("?"), keyPress("esc"), keyPress("n"), keyPress("f"), keyPress("esc"), keyPress("esc"),
-			keyPress("esc"), keyPress("n"),
-		} {
-			updated, _ := m.Update(msg)
-			m = updated.(persistentModel)
-			m.View()
-		}
-		if len(m.chats) != 0 || m.form.open || m.showQuit || m.showFavorites {
-			t.Fatal("expected a clean return to welcome")
-		}
-		if err := m.Close(); err != nil {
-			t.Fatal(err)
-		}
-		var count int
-		if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM chats)+(SELECT count(*) FROM app_state WHERE key='selected_chat')`).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("welcome saved chat state: %d %v", count, err)
-		}
+	m := welcome("/work/score")
+	for _, msg := range []tea.Msg{
+		tea.WindowSizeMsg{Width: 80, Height: 24}, keyPress("p"), keyPress("/"), keyPress("f"), tea.PasteMsg{Content: "ignore"},
+		keyPress("?"), keyPress("esc"), keyPress("n"), keyPress("f"), keyPress("esc"), keyPress("esc"), keyPress("esc"), keyPress("n"),
+	} {
+		updated, _ := m.Update(msg)
+		m = updated.(model)
+		m.View()
+	}
+	if len(m.chats) != 0 || m.form.open || m.showQuit || m.showFavorites || sent(m, session.Create, 0) {
+		t.Fatal("expected clean return to welcome without requesting a chat")
 	}
 }
 
 func TestWelcomeSelectionAndLayout(t *testing.T) {
-	localAgentPath(t, "codex", "pi")
 	for _, size := range [][2]int{{120, 38}, {80, 24}, {44, 20}, {32, 14}, {26, 10}} {
-		m := resized(newModel("/work/score"), size[0], size[1])
+		m := resized(welcome("/work/score"), size[0], size[1])
 		rows := plainRows(m)
 		for _, row := range rows {
 			if ansi.StringWidth(row) != m.width {
@@ -77,24 +50,24 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			t.Fatal("unexpected placeholder session")
 		}
 		press(&m, "up")
-		if m.welcomeAgent != pi {
+		if m.welcomeAgent != session.Pi {
 			t.Fatal("selection did not wrap past a missing agent")
 		}
 		press(&m, "n")
-		if !m.form.open || m.form.agent != pi {
+		if !m.form.open || m.form.agent != session.Pi {
 			t.Fatal("options lost the selection")
 		}
 		press(&m, "esc")
 		press(&m, "enter")
-		if len(m.chats) != 1 || m.chat().agent != pi || m.chat().projectPath != "/work/score" || m.focus != focusComposer || m.View().Cursor == nil {
+		acceptCreation(t, &m, session.Pi, session.DefaultModel, "/work/score")
+		if len(m.chats) != 1 || m.chat().Agent != session.Pi || m.chat().ProjectPath != "/work/score" || m.focus != focusComposer || m.View().Cursor == nil {
 			t.Fatalf("missing Pi composer at %v", size)
 		}
 	}
 }
 
 func TestWelcomeMosh(t *testing.T) {
-	localAgentPath(t, "codex", "pi")
-	m := resized(newModel("/project"), 80, 32)
+	m := resized(welcome("/project"), 80, 32)
 	first := strings.Join(plainRows(m), "\n")
 	r, _, _ := m.welcomeLayout()
 	rows := plainRows(m)
@@ -160,7 +133,8 @@ func TestWelcomeMosh(t *testing.T) {
 	if second := strings.Join(plainRows(m), "\n"); first == second {
 		t.Fatal("dots did not move")
 	}
-	m.createChat()
+	press(&m, "enter")
+	acceptCreation(t, &m, session.Codex, session.DefaultModel, "/project")
 	updated, tick = m.Update(welcomeFrameMsg{})
 	m = updated.(model)
 	if tick != nil || m.welcomeTicking {
@@ -170,7 +144,7 @@ func TestWelcomeMosh(t *testing.T) {
 
 func TestWelcomeVisualBounds(t *testing.T) {
 	for _, width := range []int{24, 37, 80, 600} {
-		m := resized(newModel("/project"), width, 26)
+		m := resized(welcome("/project"), width, 26)
 		r, _, _ := m.welcomeLayout()
 		left, right := strings.Repeat(" ", r.x), strings.Repeat(" ", width-r.x-r.width)
 		for _, frame := range []int{0, 80, 160, 240, 319} {
@@ -189,18 +163,17 @@ func TestWelcomeVisualBounds(t *testing.T) {
 }
 
 func TestWelcomeMouseAndNoAgents(t *testing.T) {
-	localAgentPath(t)
-	m := resized(newModel("/project"), 80, 24)
+	m := resized(newModel("/project", session.Event{State: &session.State{Projects: []session.Project{{Name: "project", Path: "/project"}}}}), 80, 24)
 	press(&m, "down")
 	press(&m, "enter")
 	if len(m.chats) != 0 || !strings.Contains(m.View().Content, "PATH") {
 		t.Fatal("missing install guidance")
 	}
-	localAgentPath(t, "pi")
-	m = resized(newModel("/project"), 80, 24)
+	m = resized(welcome("/project"), 80, 24)
+	press(&m, "down")
 	r, y, step := m.welcomeLayout()
 	click(&m, r.x+r.width-3, r.y+r.height-1)
-	if !m.form.open || m.form.agent != pi {
+	if !m.form.open || m.form.agent != session.Pi {
 		t.Fatal("options shortcut did not open Pi settings")
 	}
 	press(&m, "esc")
@@ -208,32 +181,9 @@ func TestWelcomeMouseAndNoAgents(t *testing.T) {
 	if len(m.chats) != 0 {
 		t.Fatal("started an unavailable agent")
 	}
-	click(&m, r.x+5, y+pi*step)
-	if len(m.chats) != 1 || m.chat().agent != pi {
+	click(&m, r.x+5, y+session.Pi*step)
+	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/project")
+	if len(m.chats) != 1 || m.chat().Agent != session.Pi {
 		t.Fatal("click did not open Pi")
-	}
-}
-
-func TestWelcomeIgnoresOnlyUnusedLegacyPlaceholder(t *testing.T) {
-	s := openTestStore(t)
-	m := newModel("/repo")
-	m.createChat()
-	m.chat().title = "New session 1"
-	for _, draft := range []string{"", "keep my work"} {
-		m.chat().draft = draft
-		if err := s.save(t.Context(), m); err != nil {
-			t.Fatal(err)
-		}
-		restored, err := newPersistentModel(t.Context(), "/repo", s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if draft == "" {
-			if len(restored.chats) != 0 {
-				t.Fatal("legacy placeholder appeared")
-			}
-		} else if len(restored.chats) != 1 || restored.chat().draft != draft || restored.chat().title != "New chat" {
-			t.Fatal("legacy draft lost")
-		}
 	}
 }

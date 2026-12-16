@@ -1,0 +1,225 @@
+package tui
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"time"
+
+	"pit/internal/session"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// The terminal owns only local presentation and editing state. A single reader
+// receives ordered updates for every chat, regardless of which one has focus.
+type client struct {
+	model
+	conn net.Conn
+	in   *json.Decoder
+	out  *json.Encoder
+	err  error
+}
+
+func Run(conn net.Conn, project string) error {
+	c := &client{conn: conn, in: json.NewDecoder(conn), out: json.NewEncoder(conn)}
+	if err := c.out.Encode(session.Command{Kind: session.Attach, Path: project}); err != nil {
+		return err
+	}
+	var initial session.Event
+	if err := c.in.Decode(&initial); err != nil {
+		return fmt.Errorf("attach to Pit server: %w", err)
+	}
+	if initial.Kind != session.Snapshot || initial.State == nil {
+		return fmt.Errorf("expected workspace from Pit server: %s", initial.Notice)
+	}
+	c.model = newModel(project, initial)
+	_, err := tea.NewProgram(c).Run()
+	return errors.Join(err, c.err)
+}
+
+type disconnected struct{ err error }
+
+func (c *client) receive() tea.Msg {
+	var event session.Event
+	if err := c.in.Decode(&event); err != nil {
+		return disconnected{err}
+	}
+	return event
+}
+
+func (c *client) Init() tea.Cmd { return tea.Batch(c.model.Init(), c.receive) }
+
+func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if lost, ok := msg.(disconnected); ok {
+		c.err = fmt.Errorf("lost connection to Pit server; relaunch pit to reconnect: %w", lost.err)
+		return c, tea.Quit
+	}
+	updated, cmd := c.model.Update(msg)
+	c.model = updated.(model)
+	// Only the update loop writes. Concurrent Bubble Tea commands could
+	// otherwise reorder draft changes, submissions and approvals.
+	for _, req := range c.outbox {
+		c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if err := c.out.Encode(req); err != nil {
+			c.err = fmt.Errorf("send to Pit server: %w", err)
+			return c, tea.Quit
+		}
+	}
+	clear(c.outbox)
+	c.outbox = c.outbox[:0]
+	if event, ok := msg.(session.Event); ok && event.Kind != session.Stopped {
+		cmd = tea.Batch(cmd, c.receive)
+	}
+	return c, cmd
+}
+
+func newModel(project string, initial session.Event) model {
+	state := initial.State
+	m := model{projects: state.Projects, favorites: state.Favorites, installed: initial.Installed, welcomeAgent: -1,
+		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, welcomeTicking: len(state.Chats) == 0,
+		models: [session.AgentCount][]string{
+			session.Claude: {session.DefaultModel, "Sonnet", "Opus", "Haiku"},
+			session.Codex:  {session.DefaultModel}, session.Pi: {session.DefaultModel},
+		},
+	}
+	for i, p := range m.projects {
+		if p.Path == project {
+			m.projects[0], m.projects[i] = p, m.projects[0]
+			break
+		}
+	}
+	for i, installed := range m.installed {
+		if installed {
+			m.welcomeAgent = i
+			break
+		}
+	}
+	m.chats = make([]chat, len(state.Chats))
+	for i, c := range state.Chats {
+		m.chats[i] = chat(c)
+		if c.ID == state.SelectedID {
+			m.selected = i
+		}
+	}
+	m.ticking = m.runningCount() > 0
+	m.includeFavorites()
+	return m
+}
+
+func (m *model) queue(req session.Command) { m.outbox = append(m.outbox, req) }
+
+func (m *model) includeFavorites() {
+	for _, f := range m.favorites {
+		if !slices.Contains(m.models[f.Agent], f.Model) {
+			m.models[f.Agent] = append(m.models[f.Agent], f.Model)
+		}
+	}
+}
+
+func (m *model) index(id int) int {
+	return slices.IndexFunc(m.chats, func(c chat) bool { return c.ID == id })
+}
+
+func (m *model) apply(e session.Event) {
+	switch e.Kind {
+	case session.Failure:
+		m.notice = e.Notice
+		if e.Failed == nil {
+			return
+		}
+		switch e.Failed.Kind {
+		case session.Create:
+			m.form.creating = false
+		case session.Prompt:
+			if i := m.index(e.Failed.ID); i >= 0 {
+				c := &m.chats[i]
+				c.Draft = e.Failed.Text + c.Draft
+				c.Cursor += len(e.Failed.Text)
+			}
+		}
+	case session.Catalog:
+		if e.Notice != "" {
+			m.catalogRequested[e.Agent] = false
+			return
+		}
+		for _, name := range e.Models {
+			if !slices.Contains(m.models[e.Agent], name) {
+				m.models[e.Agent] = append(m.models[e.Agent], name)
+			}
+		}
+	case session.Created:
+		m.chats = append(m.chats, chat(*e.Chat))
+		if e.Self {
+			m.selected = len(m.chats) - 1
+			m.form = sessionForm{}
+			m.notice, m.searchQuery = "", ""
+			m.openSelectedChat()
+		}
+	case session.Deleted:
+		m.removeChat(m.index(e.ID))
+	case session.Starred:
+		m.favorites = e.Favorites
+		m.favoriteIndex = min(m.favoriteIndex, max(0, len(m.favorites)-1))
+		m.includeFavorites()
+	case session.Changed:
+		i := m.index(e.Chat.ID)
+		old := m.chats[i]
+		c := e.Chat
+		delta := c.Messages
+		c.Messages, c.Draft, c.Cursor, c.Scroll = old.Messages, old.Draft, old.Cursor, old.Scroll
+		c.Append(delta...)
+		m.chats[i] = chat(*c)
+		if e.Notice != "" {
+			m.notice = e.Notice
+		}
+		if i == m.selected && c.Unread && m.showConversation() && !m.dialogOpen() {
+			m.chats[i].Unread = false
+			m.queue(m.preferenceCommand(true))
+		}
+	}
+}
+
+type preferences struct {
+	id, scroll, width int
+	unread            bool
+	draft             session.Draft
+}
+
+func (m *model) preferences() preferences {
+	if len(m.chats) == 0 {
+		return preferences{}
+	}
+	c := m.chat()
+	return preferences{c.ID, c.Scroll, m.sidebarWidth, c.Unread, session.Draft{Text: c.Draft, Cursor: c.Cursor}}
+}
+
+func (m *model) preferenceCommand(read bool) session.Command {
+	c := m.chat()
+	return session.Command{Kind: session.Preferences, ID: c.ID, RunID: c.RunID, SidebarWidth: m.sidebarWidth, Scroll: c.Scroll, Read: read}
+}
+
+func (m *model) syncPreferences(before preferences) {
+	after := m.preferences()
+	if after.id == 0 || before == after {
+		return
+	}
+	cmd := m.preferenceCommand(!after.unread && (before.unread || before.id != after.id))
+	if before.id == after.id && before.draft != after.draft {
+		cmd.Draft = &after.draft
+	}
+	if n := len(m.outbox); n > 0 {
+		switch m.outbox[n-1].Kind {
+		case session.Prompt:
+			// The server clears the draft atomically with the accepted prompt.
+			return
+		case session.QuitAll:
+			m.outbox[n-1] = cmd
+			m.queue(session.Command{Kind: session.QuitAll})
+			return
+		}
+	}
+	m.queue(cmd)
+}
