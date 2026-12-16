@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"pit/internal/session"
 )
@@ -400,7 +402,50 @@ func TestSidebarBoundsAndResize(t *testing.T) {
 	}
 }
 
-func TestComposerHasSingleStatusDividerAndClearInput(t *testing.T) {
+func TestPaneBackgrounds(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	m.chat().Unread = true
+	screen := uv.NewScreenBuffer(m.width, m.height)
+	uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+	check := func(x, y int, want ansi.IndexedColor) {
+		t.Helper()
+		if got := screen.CellAt(x, y).Style.Bg; got != want {
+			t.Fatalf("background at (%d, %d) = %v, want %v", x, y, got, want)
+		}
+	}
+	gap := m.sidebarWidth - 1
+	for y := 0; y < m.height-1; y++ {
+		check(gap-1, y, sidebarBG)
+		check(gap, y, windowBG)
+		check(gap+1, y, paneBG)
+		if got := screen.CellAt(gap, y).Content; got != " " {
+			t.Fatalf("divider on row %d = %q, want a blank cell", y, got)
+		}
+	}
+	// Icons, metadata and padding share the selected chat's background.
+	y := m.sidebarRows()[0].y
+	for x := 1; x < gap-1; x++ {
+		check(x, y, selectionBG)
+		check(x, y+1, selectionBG)
+	}
+	check(m.composerInputX(), transcriptTop+1, inputBG)
+	check(m.composerInputX(), m.composerInputY(), inputBG)
+	check(m.width-1, m.height-1, windowBG)
+}
+
+func TestDividerColorFallback(t *testing.T) {
+	m := testModel()
+	for _, profile := range []colorprofile.Profile{colorprofile.ASCII, colorprofile.ANSI, colorprofile.ANSI256, colorprofile.TrueColor} {
+		updated, _ := m.Update(tea.ColorProfileMsg{Profile: profile})
+		m = updated.(model)
+		if visible := strings.Contains(plainRows(m)[0], "│"); visible != (profile < colorprofile.ANSI256) {
+			t.Errorf("divider visible = %v for %v", visible, profile)
+		}
+	}
+}
+
+func TestComposerStatusAndClearInput(t *testing.T) {
 	m := testModel()
 	m.chats = m.chats[:1]
 	m.chats[0].Messages = nil
@@ -411,6 +456,9 @@ func TestComposerHasSingleStatusDividerAndClearInput(t *testing.T) {
 
 	m.focus = focusComposer
 	plain := ansi.Strip(m.View().Content)
+	if strings.Contains(plain, "─") {
+		t.Fatal("unexpected horizontal rule in the conversation")
+	}
 	for _, want := range []string{"Claude", ".trees/", "Message…"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("composer view does not contain %q", want)
@@ -524,9 +572,12 @@ func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 	if m.sidebarWidth != 41 || !m.draggingSidebar {
 		t.Errorf("drag width = %d, dragging %v", m.sidebarWidth, m.draggingSidebar)
 	}
+	if !strings.Contains(plainRows(m)[0], "│") {
+		t.Error("missing drag indicator")
+	}
 	updated, _ = m.Update(tea.MouseReleaseMsg{X: 40, Y: 10, Button: tea.MouseLeft})
 	m = updated.(model)
-	if m.draggingSidebar {
+	if m.draggingSidebar || strings.Contains(plainRows(m)[0], "│") {
 		t.Error("mouse release did not stop dragging")
 	}
 }
