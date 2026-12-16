@@ -1,10 +1,11 @@
-package main
+package tui
 
 import (
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"pit/internal/session"
 )
 
 func TestFencedCodeInTranscript(t *testing.T) {
@@ -12,7 +13,7 @@ func TestFencedCodeInTranscript(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			m := testModel()
 			source := "Example\n```Go title=main.go\nconst name = \"界\" // greeting\n```\nDone"
-			m.chat().messages = []message{{role: role, text: source}}
+			m.chat().Messages = []session.Message{{Role: role, Text: source}}
 			c := newCanvas(m.width, m.height)
 			m.transcript(c)
 			margin, _ := m.conversationLayout()
@@ -37,7 +38,7 @@ func TestFencedCodeInTranscript(t *testing.T) {
 			if !strings.Contains(ansi.Strip(rendered), "const name = \"界\" // greeting") || ansi.StringWidth(rendered) != m.width {
 				t.Errorf("rendered code row = %q", rendered)
 			}
-			if got := m.chat().messages[0].text; got != source {
+			if got := m.chat().Messages[0].Text; got != source {
 				t.Fatalf("message changed to %q", got)
 			}
 		})
@@ -46,7 +47,7 @@ func TestFencedCodeInTranscript(t *testing.T) {
 
 func TestCodeFallbackAndFences(t *testing.T) {
 	m := testModel()
-	m.chat().messages = []message{{role: "agent", text: "Inline `x`\n````unknown-language\n\tfoo  bar  \n\n```\n````\n~~~\nplain\n~~~\n~~~py\ndef f():\n~~~"}}
+	m.chat().Messages = []session.Message{{Role: "agent", Text: "Inline `x`\n````unknown-language\n\tfoo  bar  \n\n```\n````\n~~~\nplain\n~~~\n~~~py\ndef f():\n~~~"}}
 	lines := m.transcriptLines()
 	want := []string{"Inline `x`", "````unknown-language", "    foo  bar  ", "", "```", "````", "~~~", "plain", "~~~", "~~~py", "def f():", "~~~", ""}
 	if len(lines) != len(want) {
@@ -62,7 +63,7 @@ func TestCodeFallbackAndFences(t *testing.T) {
 func TestStreamingCodeWrapAndResize(t *testing.T) {
 	m := resized(testModel(), 18, 24)
 	m.focus = focusChat
-	m.chat().messages = []message{{role: "agent", text: "```go\n/* a\nlong comment continues */"}}
+	m.chat().Messages = []session.Message{{Role: "agent", Text: "```go\n/* a\nlong comment continues */"}}
 	lines := m.transcriptLines()
 	if len(lines) != 5 || lines[2].text != "long comment c" || lines[3].text != "ontinues */" {
 		t.Fatalf("wrapped code = %+v", lines)
@@ -72,7 +73,7 @@ func TestStreamingCodeWrapAndResize(t *testing.T) {
 			t.Fatalf("lost multiline comment style on line %d: %+v", i, lines)
 		}
 	}
-	m.appendAgentText(m.chat(), "agent", "\n```\nAfter")
+	change(&m, 0, "working", session.Message{Role: "agent", Text: "\n```\nAfter"})
 	m = resized(m, 52, 24)
 	lines = m.transcriptLines()
 	if len(lines) != 6 || lines[2].text != "long comment continues */" || lines[4].text != "After" || len(lines[4].spans) != 0 {
@@ -83,7 +84,7 @@ func TestStreamingCodeWrapAndResize(t *testing.T) {
 func TestCodeGraphemesAndControls(t *testing.T) {
 	m := resized(testModel(), 32, 24)
 	m.focus = focusChat
-	m.chat().messages = []message{{role: "agent", text: "```go\r\ns := \"👩‍💻 é\" // \x1b[31mhi\x1b[0m\a\r\n👩‍💻 := 1\r\n```"}}
+	m.chat().Messages = []session.Message{{Role: "agent", Text: "```go\r\ns := \"👩‍💻 é\" // \x1b[31mhi\x1b[0m\a\r\n👩‍💻 := 1\r\n```"}}
 	row := plainRows(m)[transcriptTop+1]
 	if ansi.StringWidth(row) != m.width || !strings.Contains(row, "s := \"👩‍💻 é\" // hi") || strings.ContainsAny(row, "\a\r") {
 		t.Fatalf("code row (%d columns) = %q", ansi.StringWidth(row), row)
@@ -97,7 +98,7 @@ func TestCodeGraphemesAndControls(t *testing.T) {
 
 func TestDiffHighlightKeepsLastLine(t *testing.T) {
 	m := testModel()
-	m.chat().messages = []message{{role: "agent", text: "```diff\n-old\n+new\n```"}}
+	m.chat().Messages = []session.Message{{Role: "agent", Text: "```diff\n-old\n+new\n```"}}
 	lines := m.transcriptLines()
 	if len(lines) != 5 || lines[2].text != "+new" || len(lines[1].spans) == 0 || len(lines[2].spans) == 0 {
 		t.Fatalf("diff block = %+v", lines)

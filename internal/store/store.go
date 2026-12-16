@@ -1,45 +1,40 @@
-package main
+// Package store persists Pit sessions in SQLite.
+package store
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"pit/internal/harness"
+	"pit/internal/session"
+
 	_ "modernc.org/sqlite"
 )
 
-type store struct {
-	db *sql.DB
+// Store tracks the server's last committed transcript for each chat.
+type Store struct {
+	db    *sql.DB
+	saved map[int]checkpoint
 }
 
-func openStore(ctx context.Context) (*store, error) {
-	dataDir := os.Getenv("PIT_DATA_DIR")
-	if dataDir == "" {
-		configDir, err := os.UserConfigDir()
-		if err != nil {
-			return nil, fmt.Errorf("locate application-data directory: %w", err)
-		}
-		dataDir = filepath.Join(configDir, "pit")
-	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create data directory: %w", err)
-	}
-	return openStoreAt(ctx, filepath.Join(dataDir, "pit.db"))
+type checkpoint struct {
+	count int
+	last  session.Message
 }
 
-func openStoreAt(ctx context.Context, path string) (*store, error) {
+func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &store{db: db}
+	s := &Store{db: db, saved: make(map[int]checkpoint)}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize SQLite: %w", err)
@@ -47,22 +42,22 @@ func openStoreAt(ctx context.Context, path string) (*store, error) {
 	return s, nil
 }
 
-func (s *store) close() error { return s.db.Close() }
+func (s *Store) Close() error { return s.db.Close() }
 
-func (s *store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
 		PRAGMA foreign_keys = ON;
 		PRAGMA journal_mode = WAL;
 		PRAGMA busy_timeout = 5000;
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version INTEGER PRIMARY KEY,
+			applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+		INSERT OR IGNORE INTO schema_migrations(version) VALUES (1);
 	`); err != nil {
 		return err
 	}
 	migrations := []string{`
-		CREATE TABLE schema_migrations (
-			version INTEGER PRIMARY KEY,
-			applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		);
-	`, `
 		CREATE TABLE projects (
 			name TEXT PRIMARY KEY,
 			path TEXT NOT NULL UNIQUE
@@ -147,26 +142,11 @@ func (s *store) migrate(ctx context.Context) error {
         ALTER TABLE chats DROP COLUMN changes;
         ALTER TABLE chats DROP COLUMN age;
 	`}
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version INTEGER PRIMARY KEY,
-		applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-	)`); err != nil {
-		return err
-	}
-	var bootstrapVersion int
-	err := s.db.QueryRowContext(ctx, `SELECT version FROM schema_migrations WHERE version = 1`).Scan(&bootstrapVersion)
-	if errors.Is(err, sql.ErrNoRows) {
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations(version) VALUES (1)`); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
 	var version int
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&version); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		return err
 	}
-	for i, migration := range migrations[1:] {
+	for i, migration := range migrations {
 		migrationVersion := i + 2
 		if migrationVersion <= version {
 			continue
@@ -190,126 +170,131 @@ func (s *store) migrate(ctx context.Context) error {
 	return nil
 }
 
-func (s *store) save(ctx context.Context, m model) error {
+// Save writes a server snapshot and, if nonzero, removes deletedID in the same transaction.
+// Transcripts are append-only except for the last, still-streaming block.
+func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if m.deletedID != 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM chats WHERE id = ?`, m.deletedID); err != nil {
-			return err
-		}
-		// Worktrees outlive their chats. Never reuse their session numbers.
-		if _, err := tx.ExecContext(ctx, `INSERT INTO app_state(key, value) VALUES ('last_chat_id', ?)
-			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, m.nextChatID); err != nil {
+	if deletedID != 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM chats WHERE id = ?`, deletedID); err != nil {
 			return err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM favorites`); err != nil {
 		return err
 	}
-	for _, project := range m.projects {
+	for _, project := range state.Projects {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(name, path) VALUES (?, ?)
-			ON CONFLICT(name) DO UPDATE SET path = excluded.path`, project.name, project.path); err != nil {
+			ON CONFLICT(name) DO UPDATE SET path = excluded.path`, project.Name, project.Path); err != nil {
 			return err
 		}
 	}
-	for _, c := range m.chats {
+	now := time.Now().UTC()
+	for i := range state.Chats {
+		c := &state.Chats[i]
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chats(
-            id, title, agent, model, worktree, status, draft, cursor, scroll, project, project_path,
-            pinned, unread, run_id, session_id, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent=excluded.agent, model=excluded.model,
-            worktree=excluded.worktree, status=excluded.status, draft=excluded.draft, cursor=excluded.cursor,
-            scroll=excluded.scroll, pinned=excluded.pinned, unread=excluded.unread, run_id=excluded.run_id,
-            session_id=excluded.session_id, updated_at=excluded.updated_at`,
-			c.id, c.title, c.agent, c.model, c.worktree, c.status, c.draft, c.cursor, c.scroll, c.project, c.projectPath,
-			c.pinned, c.unread, c.runID, c.sessionID, time.Now().UTC()); err != nil {
-			return fmt.Errorf("save chat %q: %w", c.title, err)
+			id, title, agent, model, worktree, status, draft, cursor, scroll, project, project_path,
+			pinned, unread, run_id, session_id, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent=excluded.agent, model=excluded.model,
+			worktree=excluded.worktree, status=excluded.status, draft=excluded.draft, cursor=excluded.cursor,
+			scroll=excluded.scroll, pinned=excluded.pinned, unread=excluded.unread, run_id=excluded.run_id,
+			session_id=excluded.session_id, updated_at=excluded.updated_at`,
+			c.ID, c.Title, c.Agent, c.Model, c.Worktree, c.Status, c.Draft, c.Cursor, c.Scroll, c.Project, c.ProjectPath,
+			c.Pinned, c.Unread, c.RunID, c.SessionID, now); err != nil {
+			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
-		// History is append-only except for the last, still-streaming block.
-		start := c.saved
-		if start > 0 && c.messages[start-1] != c.savedLast {
+		saved := s.saved[c.ID]
+		start := saved.count
+		if start > 0 && c.Messages[start-1] != saved.last {
 			start--
 		}
-		for pos := start; pos < len(c.messages); pos++ {
-			msg := c.messages[pos]
+		for pos := start; pos < len(c.Messages); pos++ {
+			msg := c.Messages[pos]
 			if _, err := tx.ExecContext(ctx, `INSERT INTO messages(chat_id,position,role,text) VALUES (?,?,?,?)
-                ON CONFLICT(chat_id,position) DO UPDATE SET role=excluded.role, text=excluded.text`,
-				c.id, pos, msg.role, msg.text); err != nil {
-				return fmt.Errorf("save messages for %q: %w", c.title, err)
+				ON CONFLICT(chat_id,position) DO UPDATE SET role=excluded.role, text=excluded.text`,
+				c.ID, pos, msg.Role, msg.Text); err != nil {
+				return fmt.Errorf("save messages for %q: %w", c.Title, err)
 			}
 		}
 	}
-	for _, favorite := range m.favorites {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO favorites(agent, model) VALUES (?, ?)`, favorite.agent, favorite.model); err != nil {
+	for _, favorite := range state.Favorites {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO favorites(agent, model) VALUES (?, ?)`, favorite.Agent, favorite.Model); err != nil {
 			return err
 		}
 	}
-	if len(m.chats) > 0 {
+	if state.SelectedID != 0 {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO app_state(key, value) VALUES ('selected_chat', ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value`, m.chat().id); err != nil {
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, state.SelectedID); err != nil {
 			return err
 		}
-	} else if m.deletedID != 0 {
+	} else if deletedID != 0 {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM app_state WHERE key = 'selected_chat'`); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO app_state(key, value) VALUES ('sidebar_width', ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, m.sidebarWidth); err != nil {
+	// Worktrees outlive their chats. Never reuse their session numbers.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO app_state(key, value) VALUES ('sidebar_width', ?), ('last_chat_id', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, state.SidebarWidth, max(state.LastChatID, deletedID)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	for i := range m.chats {
-		m.chats[i].markSaved()
-	}
+	s.markSaved(state.Chats)
 	return nil
 }
 
-func (c *chat) markSaved() {
-	c.saved = len(c.messages)
-	if c.saved > 0 {
-		c.savedLast = c.messages[c.saved-1]
+func (s *Store) markSaved(chats []session.Chat) {
+	clear(s.saved)
+	for i := range chats {
+		c := &chats[i]
+		if n := len(c.Messages); n > 0 {
+			s.saved[c.ID] = checkpoint{count: n, last: c.Messages[n-1]}
+		}
 	}
 }
 
-func (s *store) load(ctx context.Context, m *model) error {
+// Load restores saved sessions without adding the server's current project.
+func (s *Store) Load(ctx context.Context) (session.State, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return err
+		return session.State{}, err
 	}
 	defer tx.Rollback()
+	state := session.State{SidebarWidth: 34}
+	if err := load(ctx, tx, &state); err != nil {
+		return session.State{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return session.State{}, err
+	}
+	s.markSaved(state.Chats)
+	return state, nil
+}
+
+func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	projects, err := tx.QueryContext(ctx, `SELECT name, path FROM projects ORDER BY name`)
 	if err != nil {
 		return err
 	}
-	current := m.projects[0]
+	defer projects.Close()
 	for projects.Next() {
-		var project project
-		if err := projects.Scan(&project.name, &project.path); err != nil {
-			projects.Close()
+		var project session.Project
+		if err := projects.Scan(&project.Name, &project.Path); err != nil {
 			return err
 		}
-		if !filepath.IsAbs(project.path) {
-			continue
+		if filepath.IsAbs(project.Path) {
+			state.Projects = append(state.Projects, project)
 		}
-		if project.path == current.path {
-			m.projects[0] = project
-			continue
-		}
-		if project.name == current.name {
-			m.projects[0].name = current.path
-		}
-		m.projects = append(m.projects, project)
 	}
-	if err := projects.Close(); err != nil {
+	if err := projects.Err(); err != nil {
 		return err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM app_state WHERE key = 'last_chat_id'), 0)`).Scan(&m.nextChatID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM app_state WHERE key = 'last_chat_id'), 0)`).Scan(&state.LastChatID); err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
@@ -319,63 +304,60 @@ func (s *store) load(ctx context.Context, m *model) error {
 		return err
 	}
 	defer rows.Close()
-	m.chats = m.chats[:0]
 	for rows.Next() {
-		var chat chat
-		var id int
-		if err := rows.Scan(&id, &chat.title, &chat.agent, &chat.model, &chat.worktree,
-			&chat.status, &chat.draft, &chat.cursor, &chat.scroll,
-			&chat.project, &chat.projectPath, &chat.pinned, &chat.unread, &chat.runID, &chat.sessionID); err != nil {
+		var chat session.Chat
+		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
+			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
+			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID); err != nil {
 			return err
 		}
-		m.nextChatID = max(id, m.nextChatID)
+		state.LastChatID = max(chat.ID, state.LastChatID)
 		// Keep unsupported legacy sessions in SQLite, out of the picker.
-		if chat.agent < 0 || chat.agent >= agentCount || !filepath.IsAbs(chat.projectPath) {
+		if chat.Agent < 0 || chat.Agent >= session.AgentCount || !filepath.IsAbs(chat.ProjectPath) {
 			continue
 		}
-		chat.id = id
-		if chat.status == "working" {
-			chat.status = "ready"
+		if chat.Status == "working" {
+			chat.Status = "ready"
 		}
-		if chat.agent == claude {
-			chat.model = legacyClaudeLabel(chat.model)
+		if chat.Agent == session.Claude {
+			chat.Model = harness.LegacyClaudeLabel(chat.Model)
 		}
-		m.chats = append(m.chats, chat)
+		state.Chats = append(state.Chats, chat)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for i := range m.chats {
-		id := m.chats[i].id
-		messages, err := tx.QueryContext(ctx, `SELECT role, text FROM messages WHERE chat_id = ? ORDER BY position`, id)
+	for i := range state.Chats {
+		c := &state.Chats[i]
+		messages, err := tx.QueryContext(ctx, `SELECT role, text FROM messages WHERE chat_id = ? ORDER BY position`, c.ID)
 		if err != nil {
 			return err
 		}
 		for messages.Next() {
-			var message message
-			if err := messages.Scan(&message.role, &message.text); err != nil {
+			var message session.Message
+			if err := messages.Scan(&message.Role, &message.Text); err != nil {
 				messages.Close()
 				return err
 			}
-			m.chats[i].messages = append(m.chats[i].messages, message)
+			c.Messages = append(c.Messages, message)
 		}
-		if err := messages.Close(); err != nil {
+		if err := messages.Err(); err != nil {
 			return err
 		}
-		m.chats[i].markSaved()
 	}
 	// Older versions created a default Claude chat on every empty launch.
 	// Ignore only that unused placeholder. Keep drafts, pins and real sessions.
-	m.chats = slices.DeleteFunc(m.chats, func(c chat) bool {
-		return c.id == 1 && c.agent == claude && c.title == "New session 1" && c.model == defaultModel &&
-			c.worktree == "Current directory" && !c.pinned && c.draft == "" && c.sessionID == "" && len(c.messages) == 0
+	state.Chats = slices.DeleteFunc(state.Chats, func(c session.Chat) bool {
+		return c.ID == 1 && c.Agent == session.Claude && c.Title == "New session 1" && c.Model == session.DefaultModel &&
+			c.Worktree == "Current directory" && !c.Pinned && c.Draft == "" && c.SessionID == "" && len(c.Messages) == 0
 	})
-	for i := range m.chats {
-		c := &m.chats[i]
-		if c.title == "" || strings.HasPrefix(c.title, "New session ") {
-			c.title = "New chat"
-			if len(c.messages) > 0 {
-				c.title = promptTitle(c.messages[0].text)
+	for i := range state.Chats {
+		c := &state.Chats[i]
+		state.LastRunID = max(state.LastRunID, c.RunID)
+		if c.Title == "" || strings.HasPrefix(c.Title, "New session ") {
+			c.Title = "New chat"
+			if len(c.Messages) > 0 {
+				c.Title = session.PromptTitle(c.Messages[0].Text)
 			}
 		}
 	}
@@ -383,38 +365,36 @@ func (s *store) load(ctx context.Context, m *model) error {
 	if err != nil {
 		return err
 	}
-	m.favorites = m.favorites[:0]
+	defer favorites.Close()
 	for favorites.Next() {
-		var favorite favorite
-		if err := favorites.Scan(&favorite.agent, &favorite.model); err != nil {
-			favorites.Close()
+		var favorite session.Favorite
+		if err := favorites.Scan(&favorite.Agent, &favorite.Model); err != nil {
 			return err
 		}
-		if favorite.agent < 0 || favorite.agent >= agentCount {
+		if favorite.Agent < 0 || favorite.Agent >= session.AgentCount {
 			continue
 		}
-		if favorite.agent == claude {
-			favorite.model = legacyClaudeLabel(favorite.model)
+		if favorite.Agent == session.Claude {
+			favorite.Model = harness.LegacyClaudeLabel(favorite.Model)
 		}
-		if !slices.Contains(m.models[favorite.agent], favorite.model) {
-			m.models[favorite.agent] = append(m.models[favorite.agent], favorite.model)
-		}
-		if !slices.Contains(m.favorites, favorite) {
-			m.favorites = append(m.favorites, favorite)
+		if !slices.Contains(state.Favorites, favorite) {
+			state.Favorites = append(state.Favorites, favorite)
 		}
 	}
-	if err := favorites.Close(); err != nil {
+	if err := favorites.Err(); err != nil {
 		return err
 	}
-	if len(m.chats) > 0 {
+	if len(state.Chats) > 0 {
 		var selected int
 		err := tx.QueryRowContext(ctx, `SELECT value FROM app_state WHERE key = 'selected_chat'`).Scan(&selected)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		for i, c := range m.chats {
-			if c.id == selected {
-				m.selected = i
+		state.SelectedID = state.Chats[0].ID
+		for i := range state.Chats {
+			if state.Chats[i].ID == selected {
+				state.SelectedID = selected
+				break
 			}
 		}
 	}
@@ -424,10 +404,7 @@ func (s *store) load(ctx context.Context, m *model) error {
 		return err
 	}
 	if width > 0 {
-		m.sidebarWidth = width
+		state.SidebarWidth = width
 	}
-	for _, chat := range m.chats {
-		m.nextRunID = max(m.nextRunID, chat.runID)
-	}
-	return tx.Commit()
+	return nil
 }

@@ -1,0 +1,329 @@
+package store
+
+import (
+	"database/sql"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"pit/internal/session"
+)
+
+func openTestStore(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "pit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func loadState(t *testing.T, s *Store) session.State {
+	t.Helper()
+	state, err := s.Load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func oneChat() session.State {
+	return session.State{
+		Projects: []session.Project{{Name: "pit", Path: "/repo"}},
+		Chats: []session.Chat{{
+			ID: 1, Title: "New chat", Agent: session.Claude, Model: session.DefaultModel,
+			Worktree: "Current directory", Status: "ready", Project: "pit", ProjectPath: "/repo",
+		}},
+		SelectedID: 1, LastChatID: 1, SidebarWidth: 34,
+	}
+}
+
+func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "pit.db")
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := oneChat()
+	state.Projects = append(state.Projects, session.Project{Name: "website", Path: "/website"})
+	state.Chats[0].Title = "Persist this session"
+	state.Chats[0].Pinned = true
+	state.Chats[0].Unread = true
+	state.Chats[0].Status = "done"
+	state.Chats[0].SessionID = "claude-session-123"
+	state.Chats[0].Draft = "unfinished résumé"
+	state.Chats[0].Cursor = len(state.Chats[0].Draft)
+	state.Chats[0].Messages = []session.Message{{Role: "user", Text: "Save me"}}
+	state.Favorites = []session.Favorite{{Agent: session.Pi, Model: "provider/model"}}
+	state.SidebarWidth = 42
+	if err := s.Save(ctx, &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	got := loadState(t, reopened)
+	if len(got.Chats) != 1 || got.SelectedID != 1 || got.SidebarWidth != 42 {
+		t.Fatalf("wrong restored state: %+v", got)
+	}
+	chat := got.Chats[0]
+	if chat.Title != "Persist this session" || !chat.Pinned || !chat.Unread || chat.Status != "done" || chat.SessionID != "claude-session-123" {
+		t.Errorf("wrong chat state: %+v", chat)
+	}
+	if chat.Draft != "unfinished résumé" || chat.Cursor != len(chat.Draft) {
+		t.Errorf("wrong draft: %q at %d", chat.Draft, chat.Cursor)
+	}
+	if !slices.Equal(chat.Messages, state.Chats[0].Messages) {
+		t.Errorf("messages were not restored: %+v", chat.Messages)
+	}
+	if !slices.Equal(got.Favorites, state.Favorites) {
+		t.Errorf("favorites were not restored: %+v", got.Favorites)
+	}
+	if !slices.Equal(got.Projects, state.Projects) {
+		t.Errorf("projects were not restored: %+v", got.Projects)
+	}
+}
+
+func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
+	s := openTestStore(t)
+	if err := s.migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 4 {
+		t.Fatalf("schema version = %d, want 4", version)
+	}
+	for _, table := range []string{"projects", "chats", "messages", "favorites", "app_state"} {
+		var name string
+		if err := s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
+			t.Errorf("missing %s: %v", table, err)
+		}
+	}
+}
+
+func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pit.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+		INSERT INTO schema_migrations(version) VALUES (2);
+		CREATE TABLE projects (name TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE);
+		CREATE TABLE chats (id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent INTEGER NOT NULL,
+			model TEXT NOT NULL, branch TEXT NOT NULL, worktree TEXT NOT NULL, status TEXT NOT NULL,
+			age TEXT NOT NULL, changes TEXT NOT NULL, draft TEXT NOT NULL DEFAULT '', cursor INTEGER NOT NULL DEFAULT 0,
+			scroll INTEGER NOT NULL DEFAULT 0, project TEXT NOT NULL REFERENCES projects(name), project_path TEXT NOT NULL,
+			pinned INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0, run_id INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+		CREATE TABLE messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+			position INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(chat_id, position));
+		CREATE TABLE favorites (agent INTEGER NOT NULL, model TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY(agent, model));
+		CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+        INSERT INTO projects VALUES ('pit','/repo'),('website','~/git/website');
+        INSERT INTO favorites(agent,model) VALUES (1,'GPT-5.2 Codex');
+        INSERT INTO chats(id,title,agent,model,branch,worktree,status,age,changes,project,project_path,draft)
+        VALUES (1,'Trace the auth regression',1,'GPT-5.2 Codex','fix','.trees/session-refresh','working','2m','','pit','',''),
+               (3,'Tidy the session renderer',2,'Claude Sonnet 4.6','main','Current directory','ready','1h','','pit','','draft'),
+               (4,'Normalize CLI events',3,'Kimi','main','Current directory','ready','3h','','pit','','');
+        INSERT INTO messages(chat_id,position,role,text) VALUES
+            (1,0,'user','Seed prompt'),(1,5,'agent','Seed reply'),
+            (1,6,'user','Keep this prompt'),
+            (1,7,'agent','This is a static preview. Connect an asynchronous agent backend to receive a response.'),
+            (3,0,'user','Seed prompt'),(4,0,'user','Seed prompt');
+        INSERT INTO app_state VALUES ('selected_chat','3');
+    `)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var version int
+	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 4 {
+		t.Fatalf("schema version = %d, want 4", version)
+	}
+	state := loadState(t, s)
+	if len(state.Chats) != 2 || len(state.Projects) != 1 || len(state.Favorites) != 0 || state.SelectedID != 3 ||
+		state.Chats[1].ID != 3 || state.Chats[1].Draft != "draft" || len(state.Chats[1].Messages) != 0 {
+		t.Fatalf("seed removal damaged real state: %+v", state)
+	}
+	c := &state.Chats[0]
+	if c.Title != "Keep this prompt" || len(c.Messages) != 1 || c.ProjectPath != "/repo" || c.SessionID != "" || c.Model != session.DefaultModel {
+		t.Fatalf("migration: %+v", c)
+	}
+	c.Messages = append(c.Messages, session.Message{Role: "agent", Text: "First"})
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	c.Messages[1].Text += " reply"
+	c.Messages = append(c.Messages, session.Message{Role: "tool", Text: "Read"})
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	restored := loadState(t, s)
+	if got := restored.Chats[0].Messages; len(got) != 3 || got[0].Text != "Keep this prompt" || got[1].Text != "First reply" || got[2].Role != "tool" {
+		t.Fatalf("saved history: %+v", got)
+	}
+}
+
+func TestSQLiteSavesCommandsAndCompletion(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	state.Chats = append(state.Chats, state.Chats[0])
+	chat := &state.Chats[1]
+	chat.ID = 7
+	state.SelectedID, state.LastChatID = 7, 7
+	chat.Draft = "persist this prompt"
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	chat.Messages = []session.Message{{Role: "user", Text: chat.Draft}}
+	chat.Draft = ""
+	chat.Status = "working"
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	state.SelectedID = 1
+	chat.Status, chat.Unread = "done", true
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	got := loadState(t, s)
+	if len(got.Chats) != 2 || got.SelectedID != 1 || got.LastChatID != 7 {
+		t.Fatalf("wrong selection after completion: %+v", got)
+	}
+	completed := got.Chats[1]
+	if completed.Draft != "" || completed.Status != "done" || !completed.Unread || !slices.Equal(completed.Messages, chat.Messages) {
+		t.Fatalf("saved run state = %+v", completed)
+	}
+}
+
+func TestRestoreMarksInterruptedClaudeRunReady(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	state.Chats[0].Status = "working"
+	state.Chats[0].RunID = 23
+	state.Chats[0].SessionID = "resume-after-close"
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	restored := loadState(t, s)
+	if restored.LastRunID != 23 || restored.Chats[0].Status != "ready" || restored.Chats[0].SessionID != "resume-after-close" {
+		t.Fatalf("restored Claude state = %+v", restored)
+	}
+}
+
+func TestSQLiteSaveFailureIsReported(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(t.Context(), &state, 0); err == nil {
+		t.Fatal("closed database did not surface a save error")
+	}
+}
+
+func TestFailedSaveDoesNotSkipTranscriptOnRetry(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	c := &state.Chats[0]
+	c.Messages = []session.Message{{Role: "user", Text: "help"}, {Role: "agent", Text: "First"}}
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	c.Messages[1].Text += " reply"
+	c.Messages = append(c.Messages, session.Message{Role: "tool", Text: "Read"})
+	// Fail after writing the changed tail and the new block.
+	fav := session.Favorite{Agent: session.Claude, Model: "Sonnet"}
+	state.Favorites = []session.Favorite{fav, fav}
+	if err := s.Save(t.Context(), &state, 0); err == nil {
+		t.Fatal("duplicate favorites unexpectedly saved")
+	}
+	state.Favorites = state.Favorites[:1]
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadState(t, s).Chats[0].Messages; !slices.Equal(got, c.Messages) {
+		t.Fatalf("lost transcript after retry: %+v", got)
+	}
+}
+
+func TestDeleteLastChatRetainsProjectAndHighWaterMark(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	state.Chats[0].Messages = []session.Message{{Role: "user", Text: "remove me"}}
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	state.Chats, state.SelectedID = nil, 0
+	if err := s.Save(t.Context(), &state, 1); err != nil {
+		t.Fatal(err)
+	}
+	got := loadState(t, s)
+	if len(got.Chats) != 0 || got.LastChatID != 1 || !slices.Equal(got.Projects, state.Projects) {
+		t.Fatalf("wrong state after deletion: %+v", got)
+	}
+	var messages, selected int
+	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM messages),
+		(SELECT count(*) FROM app_state WHERE key='selected_chat')`).Scan(&messages, &selected); err != nil {
+		t.Fatal(err)
+	}
+	if messages != 0 || selected != 0 {
+		t.Fatalf("found %d messages and %d selections after deletion", messages, selected)
+	}
+}
+
+func TestWelcomeIgnoresOnlyUnusedLegacyPlaceholder(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	state.Chats[0].Title = "New session 1"
+	for _, draft := range []string{"", "keep my work"} {
+		state.Chats[0].Draft = draft
+		if err := s.Save(t.Context(), &state, 0); err != nil {
+			t.Fatal(err)
+		}
+		restored := loadState(t, s)
+		if draft == "" {
+			if len(restored.Chats) != 0 || restored.SelectedID != 0 || restored.LastChatID != 1 {
+				t.Fatalf("legacy placeholder mishandled: %+v", restored)
+			}
+		} else if len(restored.Chats) != 1 || restored.Chats[0].Draft != draft || restored.Chats[0].Title != "New chat" {
+			t.Fatal("legacy draft lost")
+		}
+	}
+}
+
+func TestDatabaseEnforcesMessageForeignKeys(t *testing.T) {
+	s := openTestStore(t)
+	_, err := s.db.Exec(`INSERT INTO messages(chat_id, position, role, text) VALUES (999, 0, 'user', 'orphan')`)
+	if err == nil {
+		t.Fatal("orphaned message was accepted")
+	}
+}

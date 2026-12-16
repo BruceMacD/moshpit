@@ -1,6 +1,8 @@
-package main
+package harness
 
 import (
+	"pit/internal/session"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,36 +18,43 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-type harnessEvent struct {
-	reply     chan bool
-	kind      string
-	text      string
-	sessionID string
+type Event struct {
+	Kind, Text, SessionID string
 }
 
-type harnessRequest struct {
-	approve                             func(string) bool
-	runID                               int
-	agent                               int
-	prompt, model, directory, sessionID string
+type Request struct {
+	Approve                             func(string) bool
+	Agent                               int
+	Prompt, Model, Directory, SessionID string
 }
 
-type harness interface {
-	run(context.Context, harnessRequest, func(harnessEvent)) error
+type Runner interface {
+	Run(context.Context, Request, func(Event)) error
 }
 
-type localHarness struct{}
+type Local struct{}
 
-func (localHarness) run(ctx context.Context, req harnessRequest, emit func(harnessEvent)) error {
-	if req.model == defaultModel {
-		req.model = ""
+func Models(ctx context.Context, agent int, dir string) ([]string, error) {
+	switch agent {
+	case session.Codex:
+		return codexModels(ctx, dir)
+	case session.Pi:
+		return piModels(ctx, dir)
+	default:
+		return nil, errors.New("model discovery not supported for this harness")
 	}
-	switch req.agent {
-	case claude:
+}
+
+func (Local) Run(ctx context.Context, req Request, emit func(Event)) error {
+	if req.Model == session.DefaultModel {
+		req.Model = ""
+	}
+	switch req.Agent {
+	case session.Claude:
 		return runClaude(ctx, req, emit)
-	case codex:
+	case session.Codex:
 		return runCodex(ctx, req, emit)
-	case pi:
+	case session.Pi:
 		return runPi(ctx, req, emit)
 	default:
 		return errors.New("unsupported harness")
@@ -111,7 +120,7 @@ func (l *limitedLog) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func toolCall(name string, input json.RawMessage) harnessEvent {
+func toolCall(name string, input json.RawMessage) Event {
 	var args struct {
 		Description, Command, Path, Pattern, URL string
 		FilePath                                 string `json:"file_path"`
@@ -119,13 +128,13 @@ func toolCall(name string, input json.RawMessage) harnessEvent {
 	_ = json.Unmarshal(input, &args)
 	for _, value := range []string{args.Description, args.FilePath, args.Path, args.Command, args.Pattern, args.URL} {
 		if value != "" {
-			return harnessEvent{kind: "tool", text: name + " " + value}
+			return Event{Kind: "tool", Text: name + " " + value}
 		}
 	}
-	return harnessEvent{kind: "tool", text: name}
+	return Event{Kind: "tool", Text: name}
 }
 
-func toolResult(text string, failed bool) harnessEvent {
+func toolResult(text string, failed bool) Event {
 	text = strings.TrimSpace(strings.ReplaceAll(ansi.Strip(text), "\t", "    "))
 	if len(text) > 8192 {
 		text = strings.ToValidUTF8(text[:8192], "") + "\n…"
@@ -133,30 +142,30 @@ func toolResult(text string, failed bool) harnessEvent {
 	if failed {
 		text = "Failed: " + text
 	}
-	return harnessEvent{kind: "result", text: text}
+	return Event{Kind: "result", Text: text}
 }
 
 // Some versions send only completed blocks, others stream deltas first.
 // Only append a final block's missing suffix.
 type partials map[string]*strings.Builder
 
-func (p partials) delta(key, kind, text string, emit func(harnessEvent)) {
+func (p partials) delta(key, kind, text string, emit func(Event)) {
 	if text != "" {
 		if p[key] == nil {
 			p[key] = &strings.Builder{}
 		}
 		p[key].WriteString(text)
-		emit(harnessEvent{kind: kind, text: text})
+		emit(Event{Kind: kind, Text: text})
 	}
 }
 
-func (p partials) complete(key, kind, text string, emit func(harnessEvent)) {
+func (p partials) complete(key, kind, text string, emit func(Event)) {
 	var prefix string
 	if p[key] != nil {
 		prefix = p[key].String()
 	}
 	if suffix, ok := strings.CutPrefix(text, prefix); ok && suffix != "" {
-		emit(harnessEvent{kind: kind, text: suffix})
+		emit(Event{Kind: kind, Text: suffix})
 	}
 	delete(p, key)
 }

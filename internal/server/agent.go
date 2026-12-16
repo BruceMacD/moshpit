@@ -1,0 +1,165 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"pit/internal/harness"
+	"pit/internal/session"
+)
+
+type run struct {
+	cancel context.CancelFunc
+	reply  chan bool
+}
+
+func (s *server) prompt(c *session.Chat, cmd session.Command) error {
+	text := strings.TrimSpace(cmd.Text)
+	if text == "" {
+		return errors.New("empty prompt")
+	}
+	if c.Status == "working" {
+		return errors.New("this agent is already working")
+	}
+	if cmd.RunID != c.RunID || cmd.Agent != c.Agent || cmd.Model != c.Model {
+		return errors.New("chat changed; review it before sending")
+	}
+	prev := *c
+	if len(c.Messages) == 0 {
+		c.Title = session.PromptTitle(text)
+	}
+	s.state.LastRunID++
+	c.RunID, c.Status, c.Unread = s.state.LastRunID, "working", false
+	c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
+	prompt := session.Message{Role: "user", Text: text}
+	c.Append(prompt)
+	if err := s.save(0); err != nil {
+		*c = prev
+		return err
+	}
+	id, runID := c.ID, c.RunID
+	ctx, cancel := context.WithCancel(s.ctx)
+	r := &run{cancel: cancel, reply: make(chan bool, 1)}
+	s.runs[runID] = r
+	req := harness.Request{Agent: c.Agent, Prompt: text, Model: c.Model, Directory: c.ProjectPath, SessionID: c.SessionID}
+	if filepath.IsAbs(c.Worktree) {
+		req.Directory = c.Worktree
+	}
+	s.changed(c, "", prompt)
+	s.workers.Go(func() {
+		defer cancel()
+		events := make(chan harness.Event, 128)
+		var result error
+		s.workers.Go(func() {
+			defer close(events)
+			emit := func(event harness.Event) {
+				select {
+				case events <- event:
+				case <-ctx.Done():
+				}
+			}
+			req.Approve = func(detail string) bool {
+				emit(harness.Event{Kind: "approval", Text: detail})
+				select {
+				case yes := <-r.reply:
+					return yes
+				case <-ctx.Done():
+					return false
+				}
+			}
+			result = s.runner.Run(ctx, req, emit)
+			if ctx.Err() != nil {
+				result = ctx.Err()
+			}
+		})
+		for first := range events {
+			batch := collect(first, events)
+			if !s.post(func() {
+				if s.runs[runID] == r {
+					s.apply(s.chat(id), batch)
+				}
+			}) {
+				return
+			}
+		}
+		s.post(func() {
+			if s.runs[runID] != r {
+				return
+			}
+			delete(s.runs, runID)
+			s.finish(s.chat(id), result)
+		})
+	})
+	return nil
+}
+
+// Limit redraws and IPC to frame-sized batches, even under token bursts.
+func collect(first harness.Event, events <-chan harness.Event) []harness.Event {
+	batch := []harness.Event{first}
+	timer := time.NewTimer(12 * time.Millisecond)
+	defer timer.Stop()
+	for len(batch) < 128 {
+		select {
+		case e, ok := <-events:
+			if !ok {
+				return batch
+			}
+			batch = append(batch, e)
+		case <-timer.C:
+			return batch
+		}
+	}
+	return batch
+}
+
+func (s *server) apply(c *session.Chat, events []harness.Event) {
+	var delta session.Chat
+	persist := false
+	for _, e := range events {
+		switch e.Kind {
+		case "session":
+			if c.SessionID != e.SessionID {
+				c.SessionID = e.SessionID
+				persist = true
+			}
+		case "approval":
+			s.nextApproval++
+			c.Approval = &session.Approval{ID: s.nextApproval, Text: e.Text}
+			c.Unread = true
+		case "text", "thinking", "tool", "result":
+			role := e.Kind
+			if role == "text" {
+				role = "agent"
+			}
+			delta.Append(session.Message{Role: role, Text: e.Text})
+		}
+	}
+	c.Append(delta.Messages...)
+	if persist {
+		s.flush()
+	} else {
+		s.scheduleSave()
+	}
+	s.changed(c, "", delta.Messages...)
+}
+
+func (s *server) finish(c *session.Chat, err error) {
+	name := session.Agents[c.Agent].Name
+	c.Status, c.Approval, c.Unread = "done", nil, true
+	notice := "✓ " + name + " finished"
+	var delta []session.Message
+	if err != nil {
+		text := name + " error: " + err.Error()
+		c.Status, notice = "error", name+" failed · see transcript"
+		if errors.Is(err, context.Canceled) {
+			c.Status, notice, text = "cancelled", name+" run cancelled", "Run cancelled."
+		}
+		delta = []session.Message{{Role: "notice", Text: text}}
+		c.Append(delta...)
+	}
+	s.changed(c, notice, delta...)
+	s.flush()
+}

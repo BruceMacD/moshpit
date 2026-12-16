@@ -1,6 +1,6 @@
 # Pit
 
-A terminal workspace for Claude Code, Codex, and Pi, written in Go with Bubble Tea.
+A terminal workspace for Claude Code, Codex, and Pi. The Bubble Tea client connects to a local server that owns your chats and runs agents in the background.
 
 ## Run
 
@@ -12,7 +12,15 @@ Install and sign in to the CLIs you want to use. Pit finds `claude`, `codex`, an
 
 When there are no saved chats, the welcome screen shows which agents Pit found on `PATH`. Select one with the arrow keys and press `Enter`, or click its row. Press `n` to choose a project, model, or worktree first. The first prompt names the chat. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 
-To work in a different directory, build with `go build -o pit .` and run the binary from that directory. The new-session form lists the current project first, followed by previously opened projects.
+To work in a different directory, build with `go build -o pit ./cmd/pit` and run the binary from that directory. The new-session form lists the current project first, followed by previously opened projects.
+
+## Background server
+
+`pit` connects to the server for your data directory, starting one if needed. Run `pit serve` to host it in the foreground instead. Clients connect through a private Unix socket accessible only to your OS user. The server uses the environment and CLI paths it started with.
+
+- Quit the UI or close the terminal to detach. Run `pit` again to see live output or answer pending approvals. Multiple terminals can follow the same chats.
+- Enter `/quit-all` in a composer to cancel active runs, stop the server and close every attached UI. Use this before upgrading or changing the server environment.
+- If the server crashes, relaunch Pit to restore the last checkpoint. Interrupted runs return to ready, not running. A new prompt uses the saved native resume ID if available; Pit does not replay a prompt or reattach to a surviving child process.
 
 | Harness | Transport | Resume state |
 | --- | --- | --- |
@@ -26,7 +34,7 @@ The CLI's own permissions apply. When Claude asks to use a tool, Codex requests 
 
 ## Local history
 
-Pit saves messages, tool activity, native resume state, drafts, favorites, pins, unread status, and layout in SQLite. It saves prompts and session identifiers immediately, checkpoints streamed text, and flushes on completion and exit. Closing Pit stops active runs. Open a chat again to continue its native session.
+The server saves messages, tool activity, native resume state, drafts, favorites, pins, unread status, and layout in SQLite. It saves prompts before starting an agent, records native session identifiers as they arrive, checkpoints streamed text, and flushes on completion and shutdown.
 
 The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy OMP chats and chats for placeholder projects stay out of the sidebar.
 
@@ -60,7 +68,8 @@ Terminals narrower than 70 columns show the chat list or the conversation at ful
 | `e` | Expand tool activity |
 | `g` | Show the newest message |
 | `?` | Show the keyboard controls |
-| `q` | Quit |
+| `q` | Detach this UI |
+| `/quit-all`, then `Enter` | Stop all runs, the server and every attached UI |
 
 Deleting a chat stops its active run and removes the transcript, draft, and resume link from Pit. Project files, Git worktrees, and the agent CLI’s own history stay in place. Deleting the last chat brings back the welcome screen.
 
@@ -72,4 +81,4 @@ By default the agent runs in the project directory. To isolate changes, press `S
 
 ## Verify
 
-`go test -race ./...` runs the local tests. `PIT_LIVE=1 go test -run TestLiveHarness -count=1 -v` also sends two short prompts per CLI in temporary directories. It requires all three authenticated CLIs and uses your provider accounts.
+`go test -race ./...` runs the local tests. `PIT_LIVE=1 go test ./internal/harness -run TestLiveHarness -count=1 -v` also sends two short prompts per CLI in temporary directories. It requires all three authenticated CLIs and uses your provider accounts.

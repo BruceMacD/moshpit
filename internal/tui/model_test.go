@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"strings"
@@ -6,34 +6,64 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"pit/internal/session"
 )
 
 func testModel() model {
-	m := newModel("/repo")
-	m.harness = fakeHarness{}
-	m.projects = append(m.projects, project{"website", "/git/website"})
-	m.models[codex] = append(m.models[codex], "gpt-test")
-	m.models[pi] = append(m.models[pi], "test/model")
-	m.favorites = []favorite{{codex, "gpt-test"}}
+	m := welcome("/repo")
+	m.welcomeTicking = false
+	m.projects = append(m.projects, session.Project{Name: "website", Path: "/git/website"})
+	m.models[session.Codex] = append(m.models[session.Codex], "gpt-test")
+	m.models[session.Pi] = append(m.models[session.Pi], "test/model")
+	m.favorites = []session.Favorite{{Agent: session.Codex, Model: "gpt-test"}}
 	m.chats = []chat{
-		{id: 1, agent: codex, model: "gpt-test", title: "Trace the auth regression", status: "working", pinned: true, runID: 1,
-			messages: []message{
-				{"user", "Investigate the login timeout."},
-				{"thinking", "Check the millisecond timestamps and compare expiry with the refresh window."},
-				{"tool", "Read auth.go"},
-				{"result", "time.Now().Unix()"},
-				{"agent", "The refresh handler uses seconds for a millisecond timestamp. The wrong unit triggers an early logout."},
-				{"tool", "Run go test ./..."},
-				{"agent", "Fixed the unit mismatch. All five session tests pass."},
+		{ID: 1, Agent: session.Codex, Model: "gpt-test", Title: "Trace the auth regression", Status: "working", Pinned: true, RunID: 1,
+			Messages: []session.Message{
+				{Role: "user", Text: "Investigate the login timeout."},
+				{Role: "thinking", Text: "Check the millisecond timestamps and compare expiry with the refresh window."},
+				{Role: "tool", Text: "Read auth.go"},
+				{Role: "result", Text: "time.Now().Unix()"},
+				{Role: "agent", Text: "The refresh handler uses seconds for a millisecond timestamp. The wrong unit triggers an early logout."},
+				{Role: "tool", Text: "Run go test ./..."},
+				{Role: "agent", Text: "Fixed the unit mismatch. All five session tests pass."},
 			}},
-		{id: 2, agent: claude, model: "Sonnet", title: "Fix the rate-limit window", status: "done", unread: true, messages: []message{{"user", "Check the millisecond boundary."}}},
-		{id: 3, agent: pi, model: "test/model", title: "Tidy the session renderer", status: "ready"},
-		{id: 4, agent: pi, model: "test/model", title: "Normalize CLI events", status: "ready"},
+		{ID: 2, Agent: session.Claude, Model: "Sonnet", Title: "Fix the rate-limit window", Status: "done", Unread: true, Messages: []session.Message{{Role: "user", Text: "Check the millisecond boundary."}}},
+		{ID: 3, Agent: session.Pi, Model: "test/model", Title: "Tidy the session renderer", Status: "ready"},
+		{ID: 4, Agent: session.Pi, Model: "test/model", Title: "Normalize CLI events", Status: "ready"},
 	}
-	m.nextChatID = 4
-	m.nextRunID = 1
 	m.width, m.height = 120, 38
 	return m
+}
+
+func sent(m model, kind string, id int) bool {
+	for _, req := range m.outbox {
+		if req.Kind == kind && req.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// The client must wait for the server-assigned ID before opening the composer.
+func acceptCreation(t *testing.T, m *model, agent int, name, path string) {
+	t.Helper()
+	for _, req := range m.outbox {
+		if req.Kind != session.Create {
+			continue
+		}
+		if req.Agent != agent || req.Model != name || req.Path != path || req.Worktree {
+			t.Fatalf("unexpected creation request: %+v", req)
+		}
+		m.apply(session.Event{Kind: session.Created, Self: true, Chat: &session.Chat{ID: 99, Title: "New chat", Status: "ready", Agent: agent, Model: name, ProjectPath: path, Project: m.projects[m.form.project].Name, Worktree: "Current directory", Scroll: session.Latest}})
+		return
+	}
+	t.Fatal("no create request")
+}
+
+func change(m *model, index int, status string, messages ...session.Message) {
+	c := session.Chat(m.chats[index])
+	c.Status, c.Messages, c.Unread = status, messages, status == "done"
+	m.apply(session.Event{Kind: session.Changed, Chat: &c})
 }
 
 func press(m *model, key string) tea.Cmd {
@@ -83,7 +113,7 @@ func TestSidebarNewChatShortcut(t *testing.T) {
 
 func TestEnterOpensChatComposer(t *testing.T) {
 	m := testModel()
-	m.chat().status = "ready"
+	m.chat().Status = "ready"
 	press(&m, "enter")
 	if m.focus != focusComposer {
 		t.Fatalf("Enter focus = %v, want composer", m.focus)
@@ -103,8 +133,8 @@ func TestEnterOpensChatComposer(t *testing.T) {
 	for _, r := range "hello" {
 		press(&m, string(r))
 	}
-	if m.chat().draft != "hello" {
-		t.Fatalf("draft after opening chat = %q", m.chat().draft)
+	if m.chat().Draft != "hello" {
+		t.Fatalf("draft after opening chat = %q", m.chat().Draft)
 	}
 	press(&m, "esc")
 	if m.focus != focusSidebar {
@@ -128,22 +158,27 @@ func TestSlashCommandCreatesSession(t *testing.T) {
 		press(&m, "tab")
 	}
 	press(&m, "enter")
-	if m.form.open || len(m.chats) != 5 || m.chat().title != "New chat" {
+	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	if m.form.open || len(m.chats) != 5 || m.chat().Title != "New chat" {
 		t.Fatalf("session form did not create a chat: %+v", m.chat())
 	}
 }
 
 func TestPinnedChatsAppearFirst(t *testing.T) {
 	m := testModel()
-	m.chats[0].pinned = false
+	m.chats[0].Pinned = false
 	press(&m, "p")
+	if !sent(m, session.Pin, 1) || !m.outbox[0].Enabled {
+		t.Fatal("missing pin request")
+	}
+	m.chats[0].Pinned = true
 	visible := m.visibleChats()
-	if !m.chats[visible[0]].pinned || m.chat() != &m.chats[0] || m.sidebarRows()[0].chatIndex != 0 {
+	if !m.chats[visible[0]].Pinned || m.chat() != &m.chats[0] || m.sidebarRows()[0].chatIndex != 0 {
 		t.Fatalf("pinned chat is not first: %v", visible)
 	}
 	press(&m, "p")
-	if m.chat().pinned {
-		t.Fatal("second p did not unpin chat")
+	if m.outbox[len(m.outbox)-1].Enabled {
+		t.Fatal("second p did not request unpin")
 	}
 }
 
@@ -170,8 +205,8 @@ func TestSearchFiltersAndSelectsChats(t *testing.T) {
 	}
 	press(&m, "down")
 	press(&m, "enter")
-	if m.searchQuery != "" || m.focus != focusComposer || m.chat().title != "Fix the rate-limit window" {
-		t.Fatalf("search did not open match: %q", m.chat().title)
+	if m.searchQuery != "" || m.focus != focusComposer || m.chat().Title != "Fix the rate-limit window" {
+		t.Fatalf("search did not open match: %q", m.chat().Title)
 	}
 	press(&m, "tab")
 	press(&m, "/")
@@ -188,27 +223,31 @@ func TestSearchFiltersAndSelectsChats(t *testing.T) {
 
 func TestFavoritePairingCanBeAddedAndApplied(t *testing.T) {
 	m := testModel()
-	m.chat().status = "ready"
-	m.chat().messages = nil
-	m.chat().agent, m.chat().model = pi, "test/model"
+	m.chat().Status = "ready"
+	m.chat().Messages = nil
+	m.chat().Agent, m.chat().Model = session.Pi, "test/model"
 	m.focus = focusComposer
 	m.chat().insert("/fav")
 	press(&m, "enter")
-	if !m.isFavorite(pi, "test/model") {
+	if !sent(m, session.Star, 0) {
+		t.Fatal("missing favorite request")
+	}
+	m.apply(session.Event{Kind: session.Starred, Favorites: []session.Favorite{{Agent: session.Pi, Model: "test/model"}}})
+	if !m.isFavorite(session.Pi, "test/model") {
 		t.Fatal("/fav did not star current harness/model")
 	}
-	m.chat().agent, m.chat().model = 0, "Haiku 4.5"
+	m.chat().Agent, m.chat().Model = 0, "Haiku 4.5"
 	m.focus = focusChat
 	press(&m, "f")
 	if !m.showFavorites {
 		t.Fatal("f did not open favorites")
 	}
-	for m.favorites[m.favoriteIndex].agent != pi {
+	for m.favorites[m.favoriteIndex].Agent != session.Pi {
 		press(&m, "down")
 	}
 	press(&m, "enter")
-	if m.showFavorites || m.chat().agent != pi || m.chat().model != "test/model" {
-		t.Fatalf("favorite was not applied: %+v", m.chat())
+	if m.showFavorites || !sent(m, session.Choose, m.chat().ID) {
+		t.Fatalf("favorite was not requested: %+v", m.outbox)
 	}
 }
 
@@ -225,23 +264,22 @@ func TestFavoriteCanBeAppliedInNewSessionForm(t *testing.T) {
 func TestRunNotifiesWhenAnotherChatFinishes(t *testing.T) {
 	m := testModel()
 	m.selected = 1
-	m.chats[1].status, m.chats[1].unread = "ready", false
+	m.chats[1].Status, m.chats[1].Unread = "ready", false
 	m.focus = focusComposer
 	m.chat().insert("Investigate the cache")
-	command := press(&m, "enter")
-	if command == nil || m.chat().status != "working" {
-		t.Fatal("prompt did not start a working agent")
+	press(&m, "enter")
+	if !sent(m, session.Prompt, 2) {
+		t.Fatal("missing prompt")
 	}
 	m.selected = 2
-	updated, next := m.Update(agentFinishedMsg{runID: m.chats[1].runID})
-	m = updated.(model)
-	if next != nil || m.chats[1].status != "done" || !m.chats[1].unread {
+	change(&m, 1, "done")
+	if m.chats[1].Status != "done" || !m.chats[1].Unread {
 		t.Fatalf("completion did not notify: %+v", m.chats[1])
 	}
 	m.focus = focusChat
 	m.handleKey(keyPress("n"))
 	press(&m, "enter")
-	if m.selected != 1 || m.chats[1].unread || m.showNotifications {
+	if m.selected != 1 || m.chats[1].Unread || m.showNotifications {
 		t.Fatal("opening update did not mark it read")
 	}
 }
@@ -250,9 +288,9 @@ func TestWorkingRunCannotBeSubmittedTwice(t *testing.T) {
 	m := testModel()
 	m.focus = focusComposer
 	m.chat().insert("prompt")
-	m.chat().draft = "another prompt"
-	command := m.send()
-	if command != nil || m.chat().draft != "another prompt" || m.notice != "This agent is already working" {
+	m.chat().Draft = "another prompt"
+	m.send()
+	if sent(m, session.Prompt, 1) || m.chat().Draft != "another prompt" || m.notice != "This agent is already working" {
 		t.Fatal("working agent accepted a concurrent prompt")
 	}
 }
@@ -263,17 +301,18 @@ func TestNewFormCreatesPiSessionWithoutWorktree(t *testing.T) {
 	for _, key := range []string{"right", "tab", "right", "right", "tab", "right", "tab", "tab", "enter"} {
 		press(&m, key)
 	}
+	acceptCreation(t, &m, session.Pi, "test/model", "/git/website")
 	if len(m.chats) != 5 {
 		t.Fatalf("got %d chats, want 5", len(m.chats))
 	}
 	got := m.chat()
-	if got.title != "New chat" || got.project != "website" || got.projectPath != "/git/website" {
+	if got.Title != "New chat" || got.Project != "website" || got.ProjectPath != "/git/website" {
 		t.Errorf("wrong project session: %+v", got)
 	}
-	if got.agent != 2 || got.model != "test/model" {
+	if got.Agent != 2 || got.Model != "test/model" {
 		t.Errorf("wrong harness or model: %+v", got)
 	}
-	if got.worktree != "Current directory" || m.form.open {
+	if got.Worktree != "Current directory" || m.form.open {
 		t.Errorf("wrong workspace state: %+v, form open %v", got, m.form.open)
 	}
 }
@@ -285,7 +324,8 @@ func TestDirectCreateStartsClaudeComposer(t *testing.T) {
 		press(&m, "tab")
 	}
 	press(&m, "enter")
-	if m.form.open || m.focus != focusComposer || len(m.chats) != 5 || m.chat().agent != 0 {
+	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	if m.form.open || m.focus != focusComposer || len(m.chats) != 5 || m.chat().Agent != 0 {
 		t.Fatalf("form state = %+v, focus = %v, chat = %+v", m.form, m.focus, m.chat())
 	}
 	view := m.View()
@@ -295,8 +335,8 @@ func TestDirectCreateStartsClaudeComposer(t *testing.T) {
 	for _, r := range "hello" {
 		press(&m, string(r))
 	}
-	if m.chat().draft != "hello" {
-		t.Fatalf("new Claude chat draft = %q", m.chat().draft)
+	if m.chat().Draft != "hello" {
+		t.Fatalf("new Claude chat draft = %q", m.chat().Draft)
 	}
 }
 
@@ -306,7 +346,8 @@ func TestDirectCreateUsesSelectedHarness(t *testing.T) {
 	press(&m, "tab")
 	press(&m, "left")
 	press(&m, "ctrl+enter")
-	if got := m.chat(); got.title != "New chat" || got.agent != pi || got.worktree != "Current directory" {
+	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/repo")
+	if got := m.chat(); got.Title != "New chat" || got.Agent != session.Pi || got.Worktree != "Current directory" {
 		t.Fatalf("wrong directly created session: %+v", got)
 	}
 }
@@ -336,11 +377,11 @@ func TestSidebarBoundsAndResize(t *testing.T) {
 func TestComposerHasSingleStatusDividerAndClearInput(t *testing.T) {
 	m := testModel()
 	m.chats = m.chats[:1]
-	m.chats[0].messages = nil
-	m.chats[0].status = "ready"
-	m.chats[0].agent = 0
-	m.chats[0].model = "Sonnet 4.6"
-	m.chats[0].worktree = ".trees/session-7"
+	m.chats[0].Messages = nil
+	m.chats[0].Status = "ready"
+	m.chats[0].Agent = 0
+	m.chats[0].Model = "Sonnet 4.6"
+	m.chats[0].Worktree = ".trees/session-7"
 
 	m.focus = focusComposer
 	plain := ansi.Strip(m.View().Content)
@@ -359,8 +400,8 @@ func TestComposerHasSingleStatusDividerAndClearInput(t *testing.T) {
 func TestComposerFollowsUserMessage(t *testing.T) {
 	m := testModel()
 	m.selected = 1
-	m.chat().messages = []message{{role: "user", text: "Investigate the cache"}}
-	m.chat().status = "working"
+	m.chat().Messages = []session.Message{{Role: "user", Text: "Investigate the cache"}}
+	m.chat().Status = "working"
 	m.focus = focusComposer
 	cursor := m.View().Cursor
 	if cursor == nil || cursor.Y != m.composerInputY() {
@@ -376,18 +417,22 @@ func TestComposerFollowsUserMessage(t *testing.T) {
 
 func TestComposerAddsStreamedExchange(t *testing.T) {
 	m := testModel()
-	m.chats[0].status = "ready"
+	m.chats[0].Status = "ready"
 	m.focus = focusComposer
 	m.chat().insert("Investigate the cache")
 	press(&m, "enter")
-	messages := m.chat().messages
-	if got := messages[len(messages)-1]; got.role != "user" || got.text != "Investigate the cache" {
+	if !sent(m, session.Prompt, 1) {
+		t.Fatal("missing prompt")
+	}
+	change(&m, 0, "working", session.Message{Role: "user", Text: "Investigate the cache"})
+	messages := m.chat().Messages
+	if got := messages[len(messages)-1]; got.Role != "user" || got.Text != "Investigate the cache" {
 		t.Errorf("wrong prompt: %+v", got)
 	}
-	updated, _ := m.Update(agentEventMsg{runID: m.chat().runID, events: []harnessEvent{{kind: "text", text: "Hello"}, {kind: "text", text: " world"}}})
-	m = updated.(model)
-	messages = m.chat().messages
-	if got := messages[len(messages)-1]; got.role != "agent" || got.text != "Hello world" {
+	change(&m, 0, "working", session.Message{Role: "agent", Text: "Hello"})
+	change(&m, 0, "working", session.Message{Role: "agent", Text: " world"})
+	messages = m.chat().Messages
+	if got := messages[len(messages)-1]; got.Role != "agent" || got.Text != "Hello world" {
 		t.Errorf("wrong streamed response: %+v", got)
 	}
 }
@@ -397,8 +442,8 @@ func TestComposerAcceptsPastedSlashCommand(t *testing.T) {
 	m.focus = focusComposer
 	updated, _ := m.Update(tea.PasteMsg{Content: "/new"})
 	m = updated.(model)
-	if m.chat().draft != "/new" {
-		t.Fatalf("pasted draft = %q", m.chat().draft)
+	if m.chat().Draft != "/new" {
+		t.Fatalf("pasted draft = %q", m.chat().Draft)
 	}
 	press(&m, "enter")
 	if !m.form.open {
@@ -410,21 +455,21 @@ func TestComposerEditsUnicodeAtCursor(t *testing.T) {
 	m := testModel()
 	m.focus = focusComposer
 	m.chat().insert("hé🙂")
-	m.chat().cursor = 0
+	m.chat().Cursor = 0
 	press(&m, "right")
 	press(&m, "right")
 	press(&m, "!")
-	if m.chat().draft != "hé!🙂" {
-		t.Errorf("inserted draft = %q", m.chat().draft)
+	if m.chat().Draft != "hé!🙂" {
+		t.Errorf("inserted draft = %q", m.chat().Draft)
 	}
 	press(&m, "backspace")
 	press(&m, "backspace")
-	if m.chat().draft != "h🙂" || m.chat().cursor != 1 {
-		t.Errorf("backspace left %q at byte %d", m.chat().draft, m.chat().cursor)
+	if m.chat().Draft != "h🙂" || m.chat().Cursor != 1 {
+		t.Errorf("backspace left %q at byte %d", m.chat().Draft, m.chat().Cursor)
 	}
 	press(&m, "delete")
-	if m.chat().draft != "h" {
-		t.Errorf("delete left %q", m.chat().draft)
+	if m.chat().Draft != "h" {
+		t.Errorf("delete left %q", m.chat().Draft)
 	}
 }
 
@@ -432,10 +477,10 @@ func TestSlashNewOpensFormWithoutSending(t *testing.T) {
 	m := testModel()
 	m.focus = focusComposer
 	m.chat().insert("/new")
-	before := len(m.chat().messages)
+	before := len(m.chat().Messages)
 	press(&m, "enter")
-	if !m.form.open || m.chat().draft != "" || len(m.chat().messages) != before {
-		t.Errorf("form open %v, draft %q, messages %d", m.form.open, m.chat().draft, len(m.chat().messages))
+	if !m.form.open || m.chat().Draft != "" || len(m.chat().Messages) != before {
+		t.Errorf("form open %v, draft %q, messages %d", m.form.open, m.chat().Draft, len(m.chat().Messages))
 	}
 }
 
@@ -443,8 +488,8 @@ func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 	m := testModel()
 	updated, _ := m.Update(tea.MouseClickMsg{X: 5, Y: 12, Button: tea.MouseLeft})
 	m = updated.(model)
-	if m.selected != 1 || m.focus != focusSidebar || m.chats[1].unread {
-		t.Errorf("selection = %d, focus = %v, unread = %v", m.selected, m.focus, m.chats[1].unread)
+	if m.selected != 1 || m.focus != focusSidebar || m.chats[1].Unread {
+		t.Errorf("selection = %d, focus = %v, unread = %v", m.selected, m.focus, m.chats[1].Unread)
 	}
 	updated, _ = m.Update(tea.MouseClickMsg{X: 33, Y: 10, Button: tea.MouseLeft})
 	m = updated.(model)
@@ -462,8 +507,8 @@ func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 
 func TestViewShowsActivityFeatures(t *testing.T) {
 	m := testModel()
-	m.chats[0].status = "done"
-	m.chats[0].unread = true
+	m.chats[0].Status = "done"
+	m.chats[0].Unread = true
 	m.notice = "✓ Trace the auth regression finished"
 	plain := ansi.Strip(m.View().Content)
 	for _, want := range []string{"✺⌖Trace the auth regression", "✳ Fix the rate-limit window", "π Tidy the session renderer", "π Normalize CLI events", "finished"} {
@@ -525,7 +570,7 @@ func plainRows(m model) []string {
 
 func TestNarrowLayoutShowsOnePane(t *testing.T) {
 	m := resized(testModel(), 44, 24)
-	m.chat().status = "ready"
+	m.chat().Status = "ready"
 	m.sidebarWidth = 34
 	rows := strings.Join(plainRows(m), "\n")
 	if strings.Contains(rows, "│") || !strings.Contains(rows, "Trace the auth regression") || strings.Contains(rows, "Message…") {
@@ -572,7 +617,7 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 		check("sidebar")
 		press(&m, "enter")
 		check("composer")
-		press(&m, "esc")
+		press(&m, "tab")
 		press(&m, "?")
 		check("help")
 		press(&m, "esc")
@@ -598,10 +643,10 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 
 func TestComposerFollowsExpandedToolActivity(t *testing.T) {
 	m := testModel()
-	m.chat().status = "ready"
+	m.chat().Status = "ready"
 	m.focus = focusChat
 	m.expanded = true
-	m.chat().scroll = 10_000
+	m.chat().Scroll = 10_000
 	rows := plainRows(m)
 	composer := m.composerScreenY()
 	last := -1
@@ -613,7 +658,7 @@ func TestComposerFollowsExpandedToolActivity(t *testing.T) {
 	if last < 0 || composer <= last || !strings.Contains(rows[composer], "Codex") {
 		t.Fatalf("composer at row %d overlaps transcript ending at row %d", composer, last)
 	}
-	m.chat().messages = nil
+	m.chat().Messages = nil
 	rows = plainRows(m)
 	if !strings.Contains(strings.Join(rows, "\n"), "Write a prompt below") {
 		t.Fatal("composer covers the empty-chat hint")
@@ -622,20 +667,20 @@ func TestComposerFollowsExpandedToolActivity(t *testing.T) {
 
 func TestComposerStaysVisibleOnShortTerminal(t *testing.T) {
 	m := resized(testModel(), 80, 24)
-	m.chat().status = "ready"
+	m.chat().Status = "ready"
 	press(&m, "enter")
 	if y := m.composerInputY(); y > m.height-2 || !strings.Contains(plainRows(m)[y], "Message…") {
 		t.Fatalf("composer input row %d is not visible", y)
 	}
 	m.focus = focusChat
 	press(&m, "k")
-	if m.chat().scroll != m.maxScroll()-1 {
-		t.Fatalf("scrolling up moved to %d, want %d", m.chat().scroll, m.maxScroll()-1)
+	if m.chat().Scroll != m.maxScroll()-1 {
+		t.Fatalf("scrolling up moved to %d, want %d", m.chat().Scroll, m.maxScroll()-1)
 	}
 	updated, _ := m.Update(tea.MouseWheelMsg{X: 50, Y: 10, Button: tea.MouseWheelUp})
 	m = updated.(model)
-	if m.chat().scroll != m.maxScroll()-3 {
-		t.Fatalf("wheel scroll = %d, want %d", m.chat().scroll, m.maxScroll()-3)
+	if m.chat().Scroll != m.maxScroll()-3 {
+		t.Fatalf("wheel scroll = %d, want %d", m.chat().Scroll, m.maxScroll()-3)
 	}
 }
 
@@ -679,21 +724,26 @@ func TestWrapKeepsWords(t *testing.T) {
 
 func TestEscInSessionListConfirmsQuit(t *testing.T) {
 	m := testModel()
-	if quit, _ := m.handleKey(keyPress("esc")); quit || !m.showQuit {
+	if quit := m.handleKey(keyPress("esc")); quit || !m.showQuit {
 		t.Fatalf("Esc in the list: quit %v, confirm shown %v", quit, m.showQuit)
 	}
 	if !strings.Contains(ansi.Strip(m.View().Content), "Quit now?") {
 		t.Fatal("quit confirmation is not visible")
 	}
-	if quit, _ := m.handleKey(keyPress("esc")); quit || m.showQuit {
+	if quit := m.handleKey(keyPress("esc")); quit || m.showQuit {
 		t.Fatalf("Esc in the confirmation: quit %v, confirm shown %v", quit, m.showQuit)
 	}
 	m.handleKey(keyPress("esc"))
-	if quit, _ := m.handleKey(keyPress("enter")); !quit {
+	if quit := m.handleKey(keyPress("enter")); !quit {
 		t.Fatal("Enter did not confirm quitting")
 	}
 	m = testModel()
 	m.focus = focusComposer
+	m.handleKey(keyPress("esc"))
+	if !sent(m, session.Cancel, m.chat().ID) || m.focus != focusComposer {
+		t.Fatal("Esc should cancel a running agent without leaving the composer")
+	}
+	change(&m, 0, "cancelled")
 	m.handleKey(keyPress("esc"))
 	if m.showQuit || m.focus != focusSidebar {
 		t.Fatalf("Esc in the composer: confirm shown %v, focus %v", m.showQuit, m.focus)
@@ -706,8 +756,8 @@ func TestSendingKeepsComposerFocus(t *testing.T) {
 	m.focus = focusComposer
 	m.chat().insert("Explain the renderer")
 	press(&m, "enter")
-	if m.focus != focusComposer || m.chat().status != "working" {
-		t.Fatalf("after sending: focus %v, status %q", m.focus, m.chat().status)
+	if m.focus != focusComposer || !sent(m, session.Prompt, 3) {
+		t.Fatalf("after sending: focus %v, status %q", m.focus, m.chat().Status)
 	}
 	if cursor := m.View().Cursor; cursor == nil || cursor.Y != m.composerInputY() {
 		t.Fatalf("composer cursor after sending = %+v", cursor)
@@ -725,19 +775,19 @@ func TestShiftBackspaceDeletesWord(t *testing.T) {
 		updated, _ := m.Update(key)
 		m = updated.(model)
 	}
-	if m.chat().draft != "fix the " || m.chat().cursor != len("fix the ") {
-		t.Fatalf("after deleting two words: %q at %d", m.chat().draft, m.chat().cursor)
+	if m.chat().Draft != "fix the " || m.chat().Cursor != len("fix the ") {
+		t.Fatalf("after deleting two words: %q at %d", m.chat().Draft, m.chat().Cursor)
 	}
-	m.chat().cursor = len("fix")
+	m.chat().Cursor = len("fix")
 	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModShift})
 	m = updated.(model)
-	if m.chat().draft != " the " || m.chat().cursor != 0 {
-		t.Fatalf("deleting a word mid-draft left %q at %d", m.chat().draft, m.chat().cursor)
+	if m.chat().Draft != " the " || m.chat().Cursor != 0 {
+		t.Fatalf("deleting a word mid-draft left %q at %d", m.chat().Draft, m.chat().Cursor)
 	}
 	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModShift})
 	m = updated.(model)
-	if m.chat().draft != " the " {
-		t.Fatalf("deleting at the start changed the draft to %q", m.chat().draft)
+	if m.chat().Draft != " the " {
+		t.Fatalf("deleting at the start changed the draft to %q", m.chat().Draft)
 	}
 }
 
@@ -750,7 +800,7 @@ func TestClickingConversationFocusesInput(t *testing.T) {
 	}
 	m = resized(testModel(), 80, 20)
 	m.selected = 1
-	m.chat().scroll = 0
+	m.chat().Scroll = 0
 	click(&m, 50, 6)
 	if m.focus != focusComposer || m.View().Cursor == nil {
 		t.Fatalf("clicking a message: focus %v, cursor %v", m.focus, m.View().Cursor)

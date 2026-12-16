@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"fmt"
@@ -12,6 +12,7 @@ import (
 	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
+	"pit/internal/session"
 )
 
 type styles struct {
@@ -25,7 +26,7 @@ type styles struct {
 	// input and inputMuted draw the focused composer on a lighter background.
 	input      lipgloss.Style
 	inputMuted lipgloss.Style
-	agents     [agentCount]lipgloss.Style
+	agents     [session.AgentCount]lipgloss.Style
 	mosh       [moshColors]lipgloss.Style
 }
 
@@ -40,7 +41,7 @@ func newStyles() styles {
 		notice:     lipgloss.NewStyle().Foreground(lipgloss.Color("223")),
 		input:      lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Background(lipgloss.Color("237")),
 		inputMuted: lipgloss.NewStyle().Foreground(lipgloss.Color("246")).Background(lipgloss.Color("237")),
-		agents: [agentCount]lipgloss.Style{
+		agents: [session.AgentCount]lipgloss.Style{
 			lipgloss.NewStyle().Foreground(lipgloss.Color("215")),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("116")),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("111")),
@@ -353,30 +354,30 @@ func (m model) sidebar(c *canvas) {
 			selectionRole = "selected"
 		}
 		pin := " "
-		if chat.pinned {
+		if chat.Pinned {
 			pin = "⌖"
 		}
-		mark := agents[chat.agent].mark
+		mark := session.Agents[chat.Agent].Mark
 		markWidth := runewidth.StringWidth(mark)
 		titleWidth := right - 4 - markWidth
-		if chat.unread {
+		if chat.Unread {
 			titleWidth = right - 7 - markWidth
 		}
-		c.put(row.y, 1, " "+mark+pin+fit(chat.title, titleWidth, true), selectionRole, right-1, 0)
-		c.put(row.y, 2, mark, "agent", markWidth, chat.agent)
+		c.put(row.y, 1, " "+mark+pin+fit(chat.Title, titleWidth, true), selectionRole, right-1, 0)
+		c.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
 		c.put(row.y, 2+markWidth, pin, "muted", 1, 0)
 		statusRole := "muted"
-		status := chat.status
-		if chat.approval != nil {
+		status := chat.Status
+		if chat.Approval != nil {
 			statusRole = "notice"
 			status = "approval"
-		} else if chat.status == "working" {
+		} else if chat.Status == "working" {
 			statusRole = "agent"
 			status = spinnerFrames[m.spinner] + " running"
 		}
-		c.put(row.y+1, 4, agents[chat.agent].name, "muted", min(9, right-4), chat.agent)
-		c.put(row.y+1, 13, "· "+status, statusRole, right-14, chat.agent)
-		if chat.unread {
+		c.put(row.y+1, 4, session.Agents[chat.Agent].Name, "muted", min(9, right-4), chat.Agent)
+		c.put(row.y+1, 13, "· "+status, statusRole, right-14, chat.Agent)
+		if chat.Unread {
 			c.put(row.y, right-3, "●", "accent", 1, 0)
 		}
 	}
@@ -409,14 +410,14 @@ type transcriptLine struct {
 // times per keypress and frame, and rewrapping a long chat each time is slow.
 type lineCache struct {
 	key       lineCacheKey
-	messages  []message
+	messages  []session.Message
 	lines     []transcriptLine
 	blocks    map[codeBlock][]transcriptLine
 	lastStart int
 }
 
 type lineCacheKey struct {
-	approval               *harnessEvent
+	approval               *session.Approval
 	selected, agent, inner int
 	expanded               bool
 }
@@ -425,7 +426,7 @@ type lineCacheKey struct {
 func (m model) transcriptLines() []transcriptLine {
 	chat := m.chats[m.selected]
 	_, inner := m.conversationLayout()
-	key := lineCacheKey{approval: chat.approval, selected: m.selected, agent: chat.agent, inner: inner, expanded: m.expanded}
+	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, inner: inner, expanded: m.expanded}
 	cache := m.lines
 	if cache == nil {
 		cache = &lineCache{}
@@ -433,13 +434,13 @@ func (m model) transcriptLines() []transcriptLine {
 	var lines []transcriptLine
 	start := 0
 	if cache.key == key {
-		if slices.Equal(cache.messages, chat.messages) {
+		if slices.Equal(cache.messages, chat.Messages) {
 			return cache.lines
 		}
 		// A stream appends blocks or extends the last one. Reuse the
 		// completed prefix, including all wrapped and highlighted lines.
 		n := len(cache.messages)
-		if n > 0 && len(chat.messages) >= n && slices.Equal(cache.messages[:n-1], chat.messages[:n-1]) {
+		if n > 0 && len(chat.Messages) >= n && slices.Equal(cache.messages[:n-1], chat.Messages[:n-1]) {
 			start = n - 1
 			lines = cache.lines[:cache.lastStart]
 		}
@@ -451,57 +452,57 @@ func (m model) transcriptLines() []transcriptLine {
 			lines = append(lines, transcriptLine{text: row, role: role})
 		}
 	}
-	if len(chat.messages) == 0 {
-		hint := "Write a prompt below to start " + agents[chat.agent].name + " in " + chat.project + "."
+	if len(chat.Messages) == 0 {
+		hint := "Write a prompt below to start " + session.Agents[chat.Agent].Name + " in " + chat.Project + "."
 		add("text", "")
 		add("muted", wrap(hint, inner)...)
 		add("text", "")
 	}
-	for _, message := range chat.messages[start:] {
+	for _, message := range chat.Messages[start:] {
 		cache.lastStart = len(lines)
-		switch message.role {
+		switch message.Role {
 		case "user":
 			// User messages sit on the same lighter background as the focused input.
 			// Pad them like the input box: a shaded row above and below, two columns in.
 			add("input", "")
-			lines = append(lines, m.messageLines(message.text, "input", inner, blocks)...)
+			lines = append(lines, m.messageLines(message.Text, "input", inner, blocks)...)
 			add("input", "")
 		case "thinking":
 			if inner >= 48 {
-				add("subtle", hanging("Thinking  ·  ", "     ", message.text, inner)...)
+				add("subtle", hanging("Thinking  ·  ", "     ", message.Text, inner)...)
 			} else {
 				add("subtle", "Thinking")
-				add("subtle", hanging("     ", "     ", message.text, inner)...)
+				add("subtle", hanging("     ", "     ", message.Text, inner)...)
 			}
 		case "tool":
 			if m.expanded {
-				add("muted", hanging("› ", "  ", message.text, inner)...)
+				add("muted", hanging("› ", "  ", message.Text, inner)...)
 			} else {
-				summary := strings.Join(strings.Fields(message.text), " ")
+				summary := strings.Join(strings.Fields(message.Text), " ")
 				if tool, path, ok := strings.Cut(summary, " "); ok && filepath.IsAbs(path) && runewidth.StringWidth(summary)+2 > inner {
 					summary = tool + " …/" + filepath.Base(path)
 				}
 				add("muted", fit("› "+summary, inner, true))
 			}
 		case "result":
-			if !m.expanded && !strings.HasPrefix(message.text, "Failed:") {
+			if !m.expanded && !strings.HasPrefix(message.Text, "Failed:") {
 				continue
 			}
-			add("subtle", hanging("  ", "  ", message.text, inner)...)
+			add("subtle", hanging("  ", "  ", message.Text, inner)...)
 		case "notice":
-			add("notice", wrap(message.text, inner)...)
+			add("notice", wrap(message.Text, inner)...)
 		default:
-			lines = append(lines, m.messageLines(message.text, "text", inner, blocks)...)
+			lines = append(lines, m.messageLines(message.Text, "text", inner, blocks)...)
 		}
 		add("text", "")
 	}
-	if chat.approval != nil {
+	if chat.Approval != nil {
 		add("notice", "Allow this action?")
-		add("text", wrap(chat.approval.text, inner)...)
+		add("text", wrap(chat.Approval.Text, inner)...)
 		add("text", "")
 	}
 	cache.key, cache.lines, cache.blocks = key, lines, blocks
-	cache.messages = append(cache.messages[:start], chat.messages[start:]...)
+	cache.messages = append(cache.messages[:start], chat.Messages[start:]...)
 	return lines
 }
 
@@ -509,15 +510,15 @@ func (m model) transcript(c *canvas) {
 	chat := m.chats[m.selected]
 	x := m.conversationX()
 	margin, inner := m.conversationLayout()
-	title := chat.title
+	title := chat.Title
 	if m.narrow() {
 		title = "‹ " + title
 	}
 	c.put(1, x+margin, fit(title, inner, true), "title", inner, 0)
-	mark := agents[chat.agent].mark
-	c.put(2, x+margin, mark, "agent", inner, chat.agent)
-	modelLabel := agents[chat.agent].name + "  /  " + chat.model
-	if m.isFavorite(chat.agent, chat.model) {
+	mark := session.Agents[chat.Agent].Mark
+	c.put(2, x+margin, mark, "agent", inner, chat.Agent)
+	modelLabel := session.Agents[chat.Agent].Name + "  /  " + chat.Model
+	if m.isFavorite(chat.Agent, chat.Model) {
 		modelLabel += "  ★"
 	}
 	markWidth := runewidth.StringWidth(mark) + 1
@@ -551,20 +552,20 @@ func (m model) composer(c *canvas) {
 		return
 	}
 	status := "●"
-	if chat.approval != nil {
+	if chat.Approval != nil {
 		status = "?"
-	} else if chat.status == "working" {
+	} else if chat.Status == "working" {
 		status = spinnerFrames[m.spinner]
-	} else if chat.status == "error" {
+	} else if chat.Status == "error" {
 		status = "×"
 	}
-	modelLabel := agents[chat.agent].mark + " " + agents[chat.agent].name + " · " + chat.model
-	if m.isFavorite(chat.agent, chat.model) {
+	modelLabel := session.Agents[chat.Agent].Mark + " " + session.Agents[chat.Agent].Name + " · " + chat.Model
+	if m.isFavorite(chat.Agent, chat.Model) {
 		modelLabel = "★ " + modelLabel
 	}
-	workspace := chat.project
-	if chat.worktree != "Current directory" {
-		workspace = chat.worktree
+	workspace := chat.Project
+	if chat.Worktree != "Current directory" {
+		workspace = chat.Worktree
 		if filepath.IsAbs(workspace) {
 			workspace = filepath.Base(workspace)
 		}
@@ -578,30 +579,30 @@ func (m model) composer(c *canvas) {
 	}
 	remaining := max(0, inner-leftWidth-runewidth.StringWidth(right))
 	c.put(y, x+margin, left, "muted", inner, 0)
-	c.put(y, x+margin, status, "agent", 1, chat.agent)
+	c.put(y, x+margin, status, "agent", 1, chat.Agent)
 	c.put(y, x+margin+leftWidth, strings.Repeat("─", remaining), "muted", remaining, 0)
 	c.put(y, x+margin+leftWidth+remaining, right, "muted", inner-leftWidth-remaining, 0)
 	inputY := m.composerInputY()
 	if inputY > m.transcriptBottom() {
 		return
 	}
-	placeholder := chat.draft
+	placeholder := chat.Draft
 	role := "text"
 	if placeholder == "" {
 		placeholder = "Message…   /new chat   /fav pairing"
-		if chat.approval != nil {
+		if chat.Approval != nil {
 			placeholder = "Waiting for approval…"
 		}
-		if chat.approval == nil && chat.status == "working" {
+		if chat.Approval == nil && chat.Status == "working" {
 			placeholder = "Message…"
 		}
 		role = "muted"
 	}
 	available := max(1, inner-2)
-	start := byteOffsetForCell(chat.draft, max(0, runewidth.StringWidth(chat.draft[:chat.cursor])-available+1))
+	start := byteOffsetForCell(chat.Draft, max(0, runewidth.StringWidth(chat.Draft[:chat.Cursor])-available+1))
 	visible := placeholder
-	if chat.draft != "" {
-		visible = chat.draft[start:]
+	if chat.Draft != "" {
+		visible = chat.Draft[start:]
 	}
 	inputX := m.composerInputX()
 	if m.focus == focusComposer {
@@ -612,8 +613,8 @@ func (m model) composer(c *canvas) {
 			c.put(row, x+margin, "", role, inner, 0)
 		}
 	}
-	c.put(inputY, inputX, fit(visible, available, chat.draft == ""), role, available, 0)
-	c.inputX = inputX + runewidth.StringWidth(chat.draft[start:chat.cursor])
+	c.put(inputY, inputX, fit(visible, available, chat.Draft == ""), role, available, 0)
+	c.inputX = inputX + runewidth.StringWidth(chat.Draft[start:chat.Cursor])
 	c.inputY = inputY
 	c.hasInput = true
 }
@@ -643,7 +644,7 @@ func (m model) maxScroll() int {
 }
 
 func (m model) scrollOffset() int {
-	return max(0, min(m.chats[m.selected].scroll, m.maxScroll()))
+	return max(0, min(m.chats[m.selected].Scroll, m.maxScroll()))
 }
 
 func (m model) statusBar(c *canvas) {
@@ -655,7 +656,7 @@ func (m model) statusBar(c *canvas) {
 			updates += "s"
 		}
 	}
-	title := " PIT  /  " + m.chats[m.selected].title
+	title := " PIT  /  " + m.chats[m.selected].Title
 	label := ""
 	hint := "/ Search   p Pin   d Delete   u Updates   ? Help"
 	switch m.focus {
@@ -663,7 +664,7 @@ func (m model) statusBar(c *canvas) {
 		hint = "Enter Write   Tab Chats   ? Help"
 	case focusComposer:
 		hint = "Enter Send   Esc Done"
-		if m.chat().status == "working" {
+		if m.chat().Status == "working" {
 			hint = "Esc Cancel   Tab Chats"
 		}
 	case focusSearch:
@@ -697,7 +698,7 @@ func (m model) statusBar(c *canvas) {
 	} else if m.notice != "" {
 		hint = m.notice
 	}
-	if m.chat().approval != nil && (m.focus == focusComposer || m.focus == focusChat) && !m.form.open {
+	if m.chat().Approval != nil && (m.focus == focusComposer || m.focus == focusChat) && !m.form.open {
 		hint = "Ctrl+Y Allow once   Ctrl+N Deny"
 		if m.width < 37 {
 			hint = "^Y Allow once  ^N Deny"
@@ -760,13 +761,13 @@ func (m model) formView(c *canvas) {
 	}
 	project := m.projects[m.form.project]
 	put(rows[0]-1, 0, "Project", "title", 0)
-	projectLabel := project.name
+	projectLabel := project.Name
 	if len(m.projects) > 1 {
 		projectLabel += "  ‹ ›"
 	}
 	put(rows[0], 0, " "+projectLabel, formRole(m.form.field, 0), 0)
 	if pathRow >= 0 {
-		put(pathRow, 1, project.path, "muted", 0)
+		put(pathRow, 1, project.Path, "muted", 0)
 	}
 	put(rows[1]-1, 0, "Harness", "title", 0)
 	gap := m.formHarnessGap(r)
@@ -775,17 +776,17 @@ func (m model) formView(c *canvas) {
 		if m.form.field == 1 {
 			role = "focus"
 		}
-		put(rows[1], 0, " "+agents[m.form.agent].name+"  ‹ ›", role, m.form.agent)
+		put(rows[1], 0, " "+session.Agents[m.form.agent].Name+"  ‹ ›", role, m.form.agent)
 	}
 	xx := x + 4
-	for i, agent := range agents {
+	for i, agent := range session.Agents {
 		if gap == 0 {
 			break
 		}
-		label := "○ " + agent.name
+		label := "○ " + agent.Name
 		role := "agent"
 		if i == m.form.agent {
-			label = "● " + agent.name
+			label = "● " + agent.Name
 			if m.form.field == 1 {
 				role = "focus"
 			}
@@ -825,11 +826,11 @@ func (m model) formView(c *canvas) {
 // they do not fit on one row and only the selected harness is shown.
 func (m model) formHarnessGap(r rect) int {
 	labels := 0
-	for _, agent := range agents {
-		labels += runewidth.StringWidth("● " + agent.name)
+	for _, agent := range session.Agents {
+		labels += runewidth.StringWidth("● " + agent.Name)
 	}
 	for _, gap := range []int{4, 2, 1} {
-		if labels+gap*(len(agents)-1) <= r.width-7 {
+		if labels+gap*(len(session.Agents)-1) <= r.width-7 {
 			return gap
 		}
 	}
@@ -869,7 +870,7 @@ func (m model) favoritesView(c *canvas) {
 		if i == m.favoriteIndex {
 			role = "focus"
 		}
-		label := " " + agents[favorite.agent].mark + "  " + agents[favorite.agent].name + "  /  " + favorite.model
+		label := " " + session.Agents[favorite.Agent].Mark + "  " + session.Agents[favorite.Agent].Name + "  /  " + favorite.Model
 		c.put(y+2+i, x+2, fit(label, width-4, true), role, width-4, 0)
 	}
 	hint := "Enter Apply   d Remove   Esc Close"
@@ -906,16 +907,16 @@ func (m model) notificationsView(c *canvas) {
 		}
 		chat := m.chats[chatIndex]
 		prefix := " ✓ Done  "
-		if chat.approval != nil {
+		if chat.Approval != nil {
 			prefix = " ? Approval  "
 		}
-		if chat.status == "error" {
+		if chat.Status == "error" {
 			prefix = " × Failed  "
 		}
-		if chat.status == "cancelled" {
+		if chat.Status == "cancelled" {
 			prefix = " Cancelled  "
 		}
-		label := prefix + agents[chat.agent].name + "  /  " + chat.title
+		label := prefix + session.Agents[chat.Agent].Name + "  /  " + chat.Title
 		c.put(y+2+i, x+2, fit(label, width-4, true), role, width-4, 0)
 	}
 	hint := "Enter Open   j/k Navigate   Esc Close"
@@ -936,7 +937,7 @@ func (m model) deleteView(c *canvas) {
 	m.dialogBackground(c, r)
 	chat := m.chat()
 	question := " Delete chat? "
-	if chat.status == "working" {
+	if chat.Status == "working" {
 		question = " Stop run and delete chat? "
 		if r.width < len(question)+4 {
 			question = " Stop and delete? "
@@ -944,10 +945,10 @@ func (m model) deleteView(c *canvas) {
 	}
 	inner := r.width - 6
 	middle := r.y + r.height/2
-	c.put(middle-1, r.x+3, fit(chat.title, inner, true), "title", inner, chat.agent)
+	c.put(middle-1, r.x+3, fit(chat.Title, inner, true), "title", inner, chat.Agent)
 	if r.height >= 6 {
-		info := agents[chat.agent].name + "  /  " + chat.project
-		c.put(middle, r.x+3, fit(info, inner, true), "muted", inner, chat.agent)
+		info := session.Agents[chat.Agent].Name + "  /  " + chat.Project
+		c.put(middle, r.x+3, fit(info, inner, true), "muted", inner, chat.Agent)
 		middle++
 	}
 	detail := "Removes the local transcript and draft."
@@ -1030,6 +1031,7 @@ var helpEntries = []helpEntry{
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
+	{"/quit-all", "Stop all agents, the server and every UI"},
 	{"Esc", "Back to the session list or close a dialog"}, {"q / Esc (list)", "Quit"},
 }
 
@@ -1086,7 +1088,7 @@ func (m model) helpView(c *canvas) {
 
 func (m model) isFavorite(agentIndex int, modelName string) bool {
 	for _, favorite := range m.favorites {
-		if favorite.agent == agentIndex && favorite.model == modelName {
+		if favorite.Agent == agentIndex && favorite.Model == modelName {
 			return true
 		}
 	}
