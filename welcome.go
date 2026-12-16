@@ -50,10 +50,17 @@ func (m *model) handleWelcomeKey(key string) bool {
 
 // The welcome replaces both panes until the user chooses a chat.
 func (m model) welcomeLayout() (r rect, first, step int) {
-	r = m.centered(50, 13)
-	first, step = r.y+5, 2
+	r = m.centered(56, 16)
+	if r.height < 16 {
+		r = m.centered(56, 13)
+	}
+	first = r.y + 4
+	if r.height >= 13 {
+		first += len(wrap("Manage your agents in one place across projects.", r.width))
+	}
+	step = 2
 	if r.height < 13 {
-		r = m.centered(50, 10)
+		r = m.centered(56, 10)
 		first, step = r.y+4, 1
 	}
 	if r.height < 9 {
@@ -88,15 +95,15 @@ func (m model) welcomeView(c *canvas) {
 	put := func(y int, text, role string) {
 		c.put(y, r.x, fit(text, r.width, true), role, r.width, 0)
 	}
-	put(r.y, "◇  Welcome to Pit", "title")
+	put(r.y, "◇  Pit", "title")
 	c.put(r.y, r.x, "◇", "accent", 1, 0)
-	if r.height >= 9 {
-		intro := "Run coding agents side by side in " + m.projects[0].name + "."
-		if runewidth.StringWidth(intro) > r.width {
-			intro = "Project  " + m.projects[0].name
+	if r.height >= 13 {
+		for i, text := range wrap("Manage your agents in one place across projects.", r.width) {
+			put(r.y+1+i, text, "muted")
 		}
-		put(r.y+1, intro, "muted")
-		put(r.y+3, "Local agents  "+strings.Repeat("─", max(0, r.width-14)), "muted")
+	}
+	if r.height >= 9 {
+		put(first-2, "Agents  "+strings.Repeat("─", max(0, r.width-8)), "muted")
 	}
 	for i, a := range agents {
 		y := first + i*step
@@ -151,7 +158,7 @@ func welcomeActions(width int) []welcomeAction {
 	if width < 18 {
 		return []welcomeAction{{0, "↵ Start", "enter"}}
 	}
-	left, center, right := "↑↓ Choose", "Enter Start chat", "n Options"
+	left, center, right := "↑↓ Select", "Enter Start", "n Options"
 	if width < 39 {
 		left, center = "↑↓ Pick", "↵ Start"
 	}

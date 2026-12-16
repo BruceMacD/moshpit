@@ -941,7 +941,7 @@ func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 			m.openSelectedChat()
 		}
 	case m.form.open:
-		r, rows, _, _, _ := m.formLayout()
+		r, rows, _ := m.formLayout()
 		if !r.contains(mouse.X, mouse.Y) {
 			m.form.open = false
 			return true

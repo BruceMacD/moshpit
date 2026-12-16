@@ -93,7 +93,7 @@ func TestDeleteChatPersistsAcrossRestart(t *testing.T) {
 			t.Fatalf("found %d messages and %d selections after deletion", messages, selected)
 		}
 	}
-	if !strings.Contains(strings.Join(plainRows(resized(m.model, 80, 24)), "\n"), "Welcome to Pit") {
+	if !strings.Contains(strings.Join(plainRows(resized(m.model, 80, 24)), "\n"), "◇  Pit") {
 		t.Fatal("deleting the last chat should show welcome")
 	}
 	m = load()

@@ -459,9 +459,9 @@ func (m model) transcriptLines() []transcriptLine {
 			add("input", "")
 		case "thinking":
 			if inner >= 48 {
-				add("subtle", hanging("Thought process  ·  ", "     ", message.text, inner)...)
+				add("subtle", hanging("Thinking  ·  ", "     ", message.text, inner)...)
 			} else {
-				add("subtle", "Thought process")
+				add("subtle", "Thinking")
 				add("subtle", hanging("     ", "     ", message.text, inner)...)
 			}
 		case "tool":
@@ -579,12 +579,12 @@ func (m model) composer(c *canvas) {
 	placeholder := chat.draft
 	role := "text"
 	if placeholder == "" {
-		placeholder = "Ask anything…   /new chat   /fav pairing"
+		placeholder = "Message…   /new chat   /fav pairing"
 		if chat.approval != nil {
 			placeholder = "Waiting for approval…"
 		}
 		if chat.approval == nil && chat.status == "working" {
-			placeholder = "Draft a follow-up…"
+			placeholder = "Message…"
 		}
 		role = "muted"
 	}
@@ -719,25 +719,24 @@ func (m model) centered(width, height int) rect {
 	return rect{max(0, (m.width-width)/2), max(0, (m.height-height)/2), width, height}
 }
 
-// formRows returns the dialog-relative row of each form element: project,
-// harness, model, workspace, create, plus the intro and footnote rows (-1 when hidden).
-func (m model) formLayout() (r rect, rows [5]int, intro, footnote, pathRow int) {
+// formLayout returns the dialog-relative rows of the form fields and project path.
+func (m model) formLayout() (r rect, rows [5]int, pathRow int) {
 	full := 22
 	r = m.centered(64, full)
 	if r.height >= full {
-		return r, [5]int{5, 9, 12, 15, 17}, 2, 19, 6
+		return r, [5]int{5, 9, 12, 15, 17}, 6
 	}
-	// Compact layout: drop the intro, footnote, path, and spacing as needed.
+	// Compact layout: drop the project path and reduce spacing as needed.
 	r = m.centered(64, 15)
 	if r.height >= 15 {
-		return r, [5]int{3, 6, 9, 12, 13}, -1, -1, 4
+		return r, [5]int{3, 6, 9, 12, 13}, 4
 	}
 	r = m.centered(64, 12)
-	return r, [5]int{2, 4, 6, 8, 9}, -1, -1, -1
+	return r, [5]int{2, 4, 6, 8, 9}, -1
 }
 
 func (m model) formView(c *canvas) {
-	r, rows, intro, footnote, pathRow := m.formLayout()
+	r, rows, pathRow := m.formLayout()
 	if r.width < 8 || r.height < 4 {
 		return
 	}
@@ -749,9 +748,6 @@ func (m model) formView(c *canvas) {
 			return
 		}
 		c.put(y+row, x+3+indent, fit(text, inner-indent, true), role, inner-indent, agentIndex)
-	}
-	if intro >= 0 {
-		put(intro, 0, "Choose a project, harness, and workspace.", "muted", 0)
 	}
 	project := m.projects[m.form.project]
 	put(rows[0]-1, 0, "Project", "title", 0)
@@ -812,9 +808,6 @@ func (m model) formView(c *canvas) {
 		create = " Creating worktree…"
 	}
 	put(rows[4], 0, create, formRole(m.form.field, 4), 0)
-	if footnote >= 0 {
-		put(footnote, 0, "Leave unchecked to run in the project directory.", "muted", 0)
-	}
 	m.dialogFrame(c, r, " New session ")
 	m.dialogFooter(c, r, " Tab Next   ← → Change   f Favorites   Esc ", " Tab Next  ← → Change  Esc ", " Tab  ← →  Esc ")
 }
@@ -1074,7 +1067,7 @@ func (m model) helpView(c *canvas) {
 		line := lines[scroll+i]
 		c.put(r.y+1+i, r.x+2, fit(line.text, r.width-4, true), line.role, r.width-4, 0)
 	}
-	footer := "Press Esc to close."
+	footer := "Esc Close"
 	if m.helpMaxScroll() > 0 {
 		footer = "j/k Scroll   Esc Close"
 	}

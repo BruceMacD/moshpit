@@ -65,10 +65,13 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			}
 		}
 		screen := strings.Join(rows, "\n")
-		for _, want := range []string{"Welcome to Pit", "Claude", "Not found", "Codex", "Pi", "Installed"} {
+		for _, want := range []string{"Pit", "Claude", "Not found", "Codex", "Pi", "Installed"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("missing %q at %v\n%s", want, size, screen)
 			}
+		}
+		if size[1] >= 18 && (!strings.Contains(screen, "Manage your agents") || !strings.Contains(screen, "projects.")) {
+			t.Fatalf("missing product description at %v\n%s", size, screen)
 		}
 		if strings.Contains(screen, "New session") || m.View().Cursor != nil {
 			t.Fatal("unexpected placeholder session")

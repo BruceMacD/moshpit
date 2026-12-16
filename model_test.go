@@ -97,8 +97,8 @@ func TestEnterOpensChatComposer(t *testing.T) {
 	}
 	c := newCanvas(m.width, m.height)
 	m.composer(c)
-	if !c.hasInput || c.rows[c.inputY][c.inputX].text != "A" {
-		t.Fatalf("cursor cell = (%d, %d), want A in Ask; cell = %+v", c.inputX, c.inputY, c.rows[c.inputY][c.inputX])
+	if !c.hasInput || c.rows[c.inputY][c.inputX].text != "M" {
+		t.Fatalf("cursor cell = (%d, %d), want M in Message; cell = %+v", c.inputX, c.inputY, c.rows[c.inputY][c.inputX])
 	}
 	for _, r := range "hello" {
 		press(&m, string(r))
@@ -344,13 +344,13 @@ func TestComposerHasSingleStatusDividerAndClearInput(t *testing.T) {
 
 	m.focus = focusComposer
 	plain := ansi.Strip(m.View().Content)
-	for _, want := range []string{"Claude", ".trees/", "Ask anything"} {
+	for _, want := range []string{"Claude", ".trees/", "Message…"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("composer view does not contain %q", want)
 		}
 	}
 	for _, row := range strings.Split(plain, "\n") {
-		if strings.Contains(row, "Ask anything") && strings.Contains(row, ".trees/") {
+		if strings.Contains(row, "Message…") && strings.Contains(row, ".trees/") {
 			t.Fatalf("worktree overlaps input: %q", row)
 		}
 	}
@@ -368,7 +368,7 @@ func TestComposerFollowsUserMessage(t *testing.T) {
 	}
 	plain := ansi.Strip(m.View().Content)
 	prompt := strings.Index(plain, " Investigate the cache")
-	input := strings.Index(plain, "Draft a follow-up")
+	input := strings.Index(plain, "Message…")
 	if prompt < 0 || input < 0 || input <= prompt {
 		t.Fatal("composer does not follow the user message")
 	}
@@ -502,7 +502,7 @@ func TestViewPreservesWideCharactersAndBoundaries(t *testing.T) {
 		t.Error("view did not configure the terminal interface")
 	}
 	plain := ansi.Strip(view.Content)
-	for _, want := range []string{"◇ pit", "1 running", "Trace the auth regression", "Codex", "Claude", "Pi", "Thought process", "Draft a follow-up"} {
+	for _, want := range []string{"◇ pit", "1 running", "Trace the auth regression", "Codex", "Claude", "Pi", "Thinking", "Message…"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("view does not contain %q", want)
 		}
@@ -528,12 +528,12 @@ func TestNarrowLayoutShowsOnePane(t *testing.T) {
 	m.chat().status = "ready"
 	m.sidebarWidth = 34
 	rows := strings.Join(plainRows(m), "\n")
-	if strings.Contains(rows, "│") || !strings.Contains(rows, "Trace the auth regression") || strings.Contains(rows, "Ask anything") {
+	if strings.Contains(rows, "│") || !strings.Contains(rows, "Trace the auth regression") || strings.Contains(rows, "Message…") {
 		t.Fatalf("narrow sidebar is not shown alone:\n%s", rows)
 	}
 	press(&m, "enter")
 	rows = strings.Join(plainRows(m), "\n")
-	if strings.Contains(rows, "Search chats") || !strings.Contains(rows, "‹ Trace the auth regression") || !strings.Contains(rows, "Ask anything") {
+	if strings.Contains(rows, "Search chats") || !strings.Contains(rows, "‹ Trace the auth regression") || !strings.Contains(rows, "Message…") {
 		t.Fatalf("narrow conversation is not shown alone:\n%s", rows)
 	}
 	cursor := m.View().Cursor
@@ -578,7 +578,7 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 		press(&m, "esc")
 		press(&m, "n")
 		check("form")
-		r, _, _, _, _ := m.formLayout()
+		r, _, _ := m.formLayout()
 		rows := plainRows(m)
 		for y := r.y; y < r.y+r.height; y++ {
 			row := []rune(rows[y])
@@ -624,7 +624,7 @@ func TestComposerStaysVisibleOnShortTerminal(t *testing.T) {
 	m := resized(testModel(), 80, 24)
 	m.chat().status = "ready"
 	press(&m, "enter")
-	if y := m.composerInputY(); y > m.height-2 || !strings.Contains(plainRows(m)[y], "Ask anything") {
+	if y := m.composerInputY(); y > m.height-2 || !strings.Contains(plainRows(m)[y], "Message…") {
 		t.Fatalf("composer input row %d is not visible", y)
 	}
 	m.focus = focusChat
@@ -670,8 +670,8 @@ func TestDialogsCloseOnOutsideClickAndApplyItems(t *testing.T) {
 }
 
 func TestWrapKeepsWords(t *testing.T) {
-	rows := hanging("Thought process  ·  ", "     ", "I’ll trace the refresh path and compare token expiry with session expiry.", 40)
-	want := []string{"Thought process  ·  I’ll trace the", "     refresh path and compare token", "     expiry with session expiry."}
+	rows := hanging("Thinking  ·  ", "     ", "I’ll trace the refresh path and compare token expiry with session expiry.", 40)
+	want := []string{"Thinking  ·  I’ll trace the refresh path", "     and compare token expiry with", "     session expiry."}
 	if strings.Join(rows, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("hanging wrap = %q", rows)
 	}
