@@ -34,6 +34,8 @@ The CLI's own permissions apply. When Claude asks to use a tool, Codex requests 
 
 ## Local history
 
+Pit opens **New session** when there are no saved chats to show. A blank chat is private to the terminal that opened it. Leave it empty and it disappears when you return to the list, start another session, or disconnect. Sending a prompt, keeping a nonblank draft, or pinning the chat saves it in history. Pit never removes a Git worktree when you leave a blank chat.
+
 The server saves messages, tool activity, native resume state, drafts, favorites, pins, unread status, and layout in SQLite. It saves prompts before starting an agent, records native session identifiers as they arrive, checkpoints streamed text, and flushes on completion and shutdown.
 
 The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy OMP chats and chats for placeholder projects stay out of the sidebar.

@@ -196,6 +196,7 @@ func TestSQLiteSavesCommandsAndCompletion(t *testing.T) {
 	s := openTestStore(t)
 	state := oneChat()
 	state.Chats = append(state.Chats, state.Chats[0])
+	state.Chats[0].Messages = []session.Message{{Role: "user", Text: "other chat"}}
 	chat := &state.Chats[1]
 	chat.ID = 7
 	state.SelectedID, state.LastChatID = 7, 7
@@ -317,6 +318,32 @@ func TestWelcomeIgnoresOnlyUnusedLegacyPlaceholder(t *testing.T) {
 		} else if len(restored.Chats) != 1 || restored.Chats[0].Draft != draft || restored.Chats[0].Title != "New chat" {
 			t.Fatal("legacy draft lost")
 		}
+	}
+}
+
+func TestRestoreSkipsOldEmptyChatsAcrossProjectsAndAgents(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	for i := 2; i <= 6; i++ {
+		c := state.Chats[0]
+		c.ID, c.Agent = i, i%session.AgentCount
+		state.Chats = append(state.Chats, c)
+	}
+	state.Chats[1].Draft = "keep this"
+	state.Chats[2].Pinned = true
+	state.Chats[3].SessionID = "resume"
+	state.Chats[4].Messages = []session.Message{{Role: "user", Text: "New chat"}}
+	state.Chats[5].Worktree = "/tmp/worktree"
+	state.Projects = append(state.Projects, session.Project{Name: "other", Path: "/other"})
+	state.Chats[5].Project, state.Chats[5].ProjectPath = "other", "/other"
+	state.Chats[5].Draft = " \t "
+	state.SelectedID = 6
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	got := loadState(t, s)
+	if len(got.Chats) != 4 || got.SelectedID != 2 || got.LastChatID != 6 || got.Chats[3].ID != 5 {
+		t.Fatalf("wrong restored history: %+v", got)
 	}
 }
 

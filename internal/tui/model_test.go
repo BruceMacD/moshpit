@@ -32,8 +32,8 @@ func testModel() model {
 				{Role: "agent", Text: "Fixed the unit mismatch. All five session tests pass."},
 			}},
 		{ID: 2, Agent: session.Claude, Model: "Sonnet", Title: "Fix the rate-limit window", Status: "done", Unread: true, Messages: []session.Message{{Role: "user", Text: "Check the millisecond boundary."}}},
-		{ID: 3, Agent: session.Pi, Model: "test/model", Title: "Tidy the session renderer", Status: "ready"},
-		{ID: 4, Agent: session.Pi, Model: "test/model", Title: "Normalize CLI events", Status: "ready"},
+		{ID: 3, Agent: session.Pi, Model: "test/model", Title: "Tidy the session renderer", Status: "ready", SessionID: "renderer"},
+		{ID: 4, Agent: session.Pi, Model: "test/model", Title: "Normalize CLI events", Status: "ready", SessionID: "events"},
 	}
 	m.width, m.height = 120, 38
 	return m

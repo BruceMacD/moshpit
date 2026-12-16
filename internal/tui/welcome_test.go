@@ -13,6 +13,42 @@ func welcome(path string) model {
 	return newModel(path, session.Event{State: &session.State{Projects: []session.Project{{Name: "score", Path: path}}, SidebarWidth: 34}, Installed: [session.AgentCount]bool{session.Codex: true, session.Pi: true}})
 }
 
+func TestStartupUsesNonemptyHistory(t *testing.T) {
+	state := session.State{
+		Projects: []session.Project{{Name: "score", Path: "/work/score"}},
+		Chats: []session.Chat{
+			{ID: 1, Title: "New chat", Status: "ready"},
+			{ID: 2, Title: "New chat", Draft: "  ", Agent: session.Pi},
+		},
+		SelectedID: 2, SidebarWidth: 34,
+	}
+	open := func() model {
+		return resized(newModel("/work/score", session.Event{State: &state, Installed: [session.AgentCount]bool{session.Codex: true}}), 80, 24)
+	}
+	m := open()
+	screen := strings.Join(plainRows(m), "\n")
+	if !strings.Contains(screen, "New session") || strings.Contains(screen, "Esc Back") || m.Init() == nil || len(m.chats) != 0 {
+		t.Fatalf("blank history should open the welcome screen:\n%s", screen)
+	}
+	m.apply(session.Event{Kind: session.Deleted, ID: 1})
+	m.apply(session.Event{Kind: session.Changed, Chat: &session.Chat{ID: 2, Title: "First prompt", Status: "working", Messages: []session.Message{{Role: "user", Text: "First prompt"}}}})
+	press(&m, "esc")
+	if m.form.open || len(m.chats) != 1 || m.chat().ID != 2 || len(m.chat().Messages) != 1 {
+		t.Fatal("first prompt from another terminal did not become available")
+	}
+
+	state.Chats = append(state.Chats, session.Chat{ID: 3, Draft: "unsent"}, session.Chat{ID: 4, Messages: []session.Message{{Role: "user", Text: "saved"}}})
+	m = open()
+	if m.form.open || m.chat().ID != 3 {
+		t.Fatal("an empty selection should fall back to the first saved chat")
+	}
+	state.SelectedID = 4
+	m = open()
+	if m.form.open || m.chat().ID != 4 {
+		t.Fatal("filtering earlier blanks changed the saved selection")
+	}
+}
+
 func TestWelcomeDoesNotCreateSessions(t *testing.T) {
 	m := welcome("/work/score")
 	for _, msg := range []tea.Msg{

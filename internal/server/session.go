@@ -35,6 +35,13 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 	case session.ListDirs, session.AddProject:
 		s.projectRequest(p, cmd)
 		return nil
+	case session.Discard:
+		// A prompt or draft may have arrived before the client saw its
+		// acknowledgement. Never turn a navigation event into a deletion.
+		if p.pending != nil && p.pending.ID == cmd.ID {
+			s.discard(p)
+		}
+		return nil
 	case session.QuitAll:
 		s.stop()
 		return nil
@@ -71,13 +78,16 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		s.broadcast(session.Event{Kind: session.Starred, Favorites: s.state.Favorites})
 		return nil
 	}
-	c := s.chat(cmd.ID)
+	c := p.pending
+	if c == nil || c.ID != cmd.ID {
+		c = s.chat(cmd.ID)
+	}
 	if c == nil {
 		return errors.New("chat no longer exists")
 	}
 	switch cmd.Kind {
 	case session.Prompt:
-		return s.prompt(c, cmd)
+		return s.prompt(p, c, cmd)
 	case session.Cancel, session.Decide:
 		r := s.runs[c.RunID]
 		if r == nil || cmd.RunID != c.RunID {
@@ -102,24 +112,41 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		if c.RunID != cmd.RunID {
 			return errors.New("chat changed; confirm deletion again")
 		}
+		if c == p.pending {
+			s.discard(p)
+			return nil
+		}
 		return s.delete(c)
 	case session.Pin:
+		prev := c.Pinned
 		c.Pinned = cmd.Enabled
-		s.changed(c, "")
+		if err := s.syncHistory(p, c); err != nil {
+			c.Pinned = prev
+			return err
+		}
+		s.updateSettings(p, c)
 	case session.Choose:
 		if c.Status == "working" || (c.Agent != cmd.Agent && (len(c.Messages) > 0 || c.SessionID != "")) {
 			return errors.New("cannot change the agent for this conversation")
 		}
 		c.Agent, c.Model = cmd.Agent, cmd.Model
-		s.changed(c, "")
+		s.updateSettings(p, c)
 	case session.Preferences:
 		if d := cmd.Draft; d != nil {
 			if d.Cursor < 0 || d.Cursor > len(d.Text) || !utf8.ValidString(d.Text[:d.Cursor]) {
 				return errors.New("invalid draft cursor")
 			}
-			c.Draft, c.Cursor = d.Text, d.Cursor
+			prev, cursor := c.Draft, c.Cursor
+			c.Draft, c.Cursor, c.Scroll = d.Text, d.Cursor, cmd.Scroll
+			if err := s.syncHistory(p, c); err != nil {
+				c.Draft, c.Cursor = prev, cursor
+				return err
+			}
 		}
-		s.state.SelectedID, c.Scroll = c.ID, cmd.Scroll
+		if p.pending == nil || p.pending.ID != c.ID {
+			s.state.SelectedID = c.ID
+		}
+		c.Scroll = cmd.Scroll
 		if cmd.SidebarWidth > 0 {
 			s.state.SidebarWidth = cmd.SidebarWidth
 		}
@@ -143,28 +170,67 @@ func (s *server) project(path string) (session.Project, bool) {
 	return session.Project{}, false
 }
 
+func (s *server) discard(p *peer) {
+	s.send(p, session.Event{Kind: session.Deleted, ID: p.pending.ID, Self: true})
+	p.pending = nil
+}
+
+func (s *server) updateSettings(p *peer, c *session.Chat) {
+	if p.pending != nil && p.pending.ID == c.ID {
+		s.send(p, session.Event{Kind: session.Changed, Chat: c})
+	} else {
+		s.changed(c, "")
+	}
+}
+
+func (s *server) notifyOthers(p *peer, event session.Event) {
+	for client := range s.clients {
+		if client.attached && client != p {
+			s.send(client, event)
+		}
+	}
+}
+
+// Only nonempty chats belong in shared history. Clearing the last draft
+// returns the composer to its editor without leaving a saved placeholder.
+func (s *server) syncHistory(p *peer, c *session.Chat) error {
+	if c == p.pending {
+		if !c.Empty() {
+			s.state.Chats = append(s.state.Chats, *c)
+			s.state.SelectedID = c.ID
+			p.pending = nil
+			s.notifyOthers(p, session.Event{Kind: session.Created, Chat: c})
+		}
+	} else if c.Empty() {
+		if err := s.remove(c.ID); err != nil {
+			return err
+		}
+		if p.pending != nil {
+			s.discard(p)
+		}
+		blank := *c
+		p.pending = &blank
+		s.notifyOthers(p, session.Event{Kind: session.Deleted, ID: c.ID})
+	}
+	return nil
+}
+
 func (s *server) create(p *peer, project session.Project, cmd session.Command) error {
 	s.state.LastChatID++
 	id := s.state.LastChatID
-	commit := func(worktree string) error {
-		c := session.Chat{ID: id, Agent: cmd.Agent, Model: cmd.Model, Title: "New chat", Status: "ready", Worktree: worktree, Project: project.Name, ProjectPath: project.Path, Scroll: session.Latest}
-		prev := s.state.SelectedID
-		s.state.Chats = append(s.state.Chats, c)
-		s.state.SelectedID = id
-		if err := s.save(0); err != nil {
-			s.state.Chats = s.state.Chats[:len(s.state.Chats)-1]
-			s.state.SelectedID = prev
-			return err
+	commit := func(worktree string) {
+		if !s.clients[p] {
+			return
 		}
-		for client := range s.clients {
-			if client.attached {
-				s.send(client, session.Event{Kind: session.Created, Chat: &c, Self: client == p})
-			}
+		if p.pending != nil {
+			s.discard(p)
 		}
-		return nil
+		p.pending = &session.Chat{ID: id, Agent: cmd.Agent, Model: cmd.Model, Title: "New chat", Status: "ready", Worktree: worktree, Project: project.Name, ProjectPath: project.Path, Scroll: session.Latest}
+		s.send(p, session.Event{Kind: session.Created, Chat: p.pending, Self: true})
 	}
 	if !cmd.Worktree {
-		return commit("Current directory")
+		commit("Current directory")
+		return nil
 	}
 	// Reserve the ID before starting Git; a worktree can outlive the chat.
 	if err := s.save(0); err != nil {
@@ -180,16 +246,15 @@ func (s *server) create(p *peer, project session.Project, cmd session.Command) e
 		s.post(func() {
 			if err != nil {
 				s.fail(p, cmd, fmt.Errorf("Worktree: %w: %s", err, strings.TrimSpace(string(output))))
-			} else if err := commit(path); err != nil {
-				s.fail(p, cmd, err)
+			} else {
+				commit(path)
 			}
 		})
 	})
 	return nil
 }
 
-func (s *server) delete(c *session.Chat) error {
-	id, runID := c.ID, c.RunID
+func (s *server) remove(id int) error {
 	chats, selected := s.state.Chats, s.state.SelectedID
 	i := slices.IndexFunc(chats, func(chat session.Chat) bool { return chat.ID == id })
 	s.state.Chats = slices.Delete(slices.Clone(chats), i, i+1)
@@ -201,6 +266,14 @@ func (s *server) delete(c *session.Chat) error {
 	}
 	if err := s.save(id); err != nil {
 		s.state.Chats, s.state.SelectedID = chats, selected
+		return err
+	}
+	return nil
+}
+
+func (s *server) delete(c *session.Chat) error {
+	id, runID := c.ID, c.RunID
+	if err := s.remove(id); err != nil {
 		return err
 	}
 	if r := s.runs[runID]; r != nil {
