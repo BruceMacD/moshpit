@@ -82,7 +82,7 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func newModel(project string, initial session.Event) model {
 	state := initial.State
 	m := model{projects: state.Projects, favorites: state.Favorites, installed: initial.Installed,
-		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, welcomeTicking: len(state.Chats) == 0,
+		sidebarWidth: state.SidebarWidth, lines: &lineCache{},
 		models: [session.AgentCount][]string{
 			session.Claude: {session.DefaultModel, "Sonnet", "Opus", "Haiku"},
 			session.Codex:  {session.DefaultModel}, session.Pi: {session.DefaultModel},
@@ -94,15 +94,22 @@ func newModel(project string, initial session.Event) model {
 			break
 		}
 	}
-	if len(state.Chats) == 0 {
-		m.openForm()
-	}
-	m.chats = make([]chat, len(state.Chats))
-	for i, c := range state.Chats {
-		m.chats[i] = chat(c)
-		if c.ID == state.SelectedID {
-			m.selected = i
+	// A running server may still have blank composers in its snapshot.
+	// Restore selection against the same history the sidebar can show.
+	m.chats = make([]chat, 0, len(state.Chats))
+	for i := range state.Chats {
+		c := &state.Chats[i]
+		if c.Empty() {
+			continue
 		}
+		if c.ID == state.SelectedID {
+			m.selected = len(m.chats)
+		}
+		m.chats = append(m.chats, chat(*c))
+	}
+	if len(m.chats) == 0 {
+		m.openForm()
+		m.welcomeTicking = true
 	}
 	m.ticking = m.runningCount() > 0
 	m.includeFavorites()
@@ -177,6 +184,12 @@ func (m *model) apply(e session.Event) {
 			}
 		}
 	case session.Created:
+		if !e.Self && e.Chat.Empty() {
+			return
+		}
+		if e.Self && len(m.chats) > 0 {
+			m.returnChatID = m.chat().ID
+		}
 		m.chats = append(m.chats, chat(*e.Chat))
 		if e.Self {
 			m.selected = len(m.chats) - 1
@@ -185,13 +198,31 @@ func (m *model) apply(e session.Event) {
 			m.openSelectedChat()
 		}
 	case session.Deleted:
-		m.removeChat(m.index(e.ID))
+		i := m.index(e.ID)
+		if i < 0 {
+			return
+		}
+		discarded := e.Self && i == m.selected
+		m.removeChat(i)
+		if discarded {
+			m.notice = ""
+			if previous := m.index(m.returnChatID); previous >= 0 {
+				m.selected = previous
+			}
+		}
 	case session.Starred:
 		m.favorites = e.Favorites
 		m.favoriteIndex = min(m.favoriteIndex, max(0, len(m.favorites)-1))
 		m.includeFavorites()
 	case session.Changed:
 		i := m.index(e.Chat.ID)
+		if i < 0 {
+			// The first update to a skipped blank chat contains its whole transcript.
+			if !e.Chat.Empty() {
+				m.chats = append(m.chats, chat(*e.Chat))
+			}
+			return
+		}
 		old := m.chats[i]
 		c := e.Chat
 		delta := c.Messages

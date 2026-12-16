@@ -345,11 +345,10 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 			return err
 		}
 	}
-	// Older versions created a default Claude chat on every empty launch.
-	// Ignore only that unused placeholder. Keep drafts, pins and real sessions.
+	// Older servers saved blank composers. Preserve their ID high-water
+	// mark above, since their Git worktrees may still exist.
 	state.Chats = slices.DeleteFunc(state.Chats, func(c session.Chat) bool {
-		return c.ID == 1 && c.Agent == session.Claude && c.Title == "New session 1" && c.Model == session.DefaultModel &&
-			c.Worktree == "Current directory" && !c.Pinned && c.Draft == "" && c.SessionID == "" && len(c.Messages) == 0
+		return c.Empty()
 	})
 	for i := range state.Chats {
 		c := &state.Chats[i]

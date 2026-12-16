@@ -322,6 +322,69 @@ func TestDeleteActiveChatOnlyCancelsAfterCommit(t *testing.T) {
 	}
 }
 
+func TestEmptyChatsArePrivateUntilUsed(t *testing.T) {
+	dir := t.TempDir()
+	s := start(t, dir, testRunner(func(context.Context, harness.Request, func(harness.Event)) error { return nil }))
+	owner := s.attach(t, dir)
+	observer := s.attach(t, dir)
+	blank := owner.create(session.Pi)
+	owner.send(session.Command{Kind: session.Preferences, ID: blank.ID, Draft: &session.Draft{Text: "  "}})
+	owner.send(session.Command{Kind: session.Choose, ID: blank.ID, Agent: session.Pi, Model: "my-model"})
+	blank = owner.expect(session.Changed).Chat
+	if len(s.attach(t, dir).state.Chats) != 0 {
+		t.Fatal("other terminals restored a blank session")
+	}
+	owner.send(prompt(blank, "first prompt"))
+	owner.send(session.Command{Kind: session.Discard, ID: blank.ID})
+	if got := observer.expect(session.Created).Chat; got.Title != "first prompt" || got.Model != "my-model" || len(got.Messages) != 1 {
+		t.Fatalf("observer saw an empty or incomplete session: %+v", got)
+	}
+	owner.expect(session.Changed)
+	if got := owner.expect(session.Changed).Chat; got.Status != "done" {
+		t.Fatal("discard cancelled an accepted prompt")
+	}
+	owner.create(session.Claude)
+	owner.Close()
+	reconnected := s.attach(t, dir)
+	if got := reconnected.state.Chats; len(got) != 1 || got[0].ID != blank.ID || len(got[0].Messages) != 1 {
+		t.Fatalf("unexpected history on reconnect: %+v", got)
+	}
+}
+
+func TestClearingOnlyDraftWithdrawsChat(t *testing.T) {
+	dir := t.TempDir()
+	s := start(t, dir, harness.Local{})
+	c := s.attach(t, dir)
+	other := s.attach(t, dir)
+	blank := c.create(session.Codex)
+	draft := func(text string) {
+		c.send(session.Command{Kind: session.Preferences, ID: blank.ID, Draft: &session.Draft{Text: text, Cursor: len(text)}})
+	}
+	draft("unsent")
+	if got := other.expect(session.Created).Chat; got.Draft != "unsent" {
+		t.Fatal("draft not shared")
+	}
+	c.send(session.Command{Kind: session.QuitAll})
+	s.wait(t)
+	s = start(t, dir, harness.Local{})
+	c = s.attach(t, dir)
+	if len(c.state.Chats) != 1 || c.state.Chats[0].Draft != "unsent" {
+		t.Fatal("draft not restored")
+	}
+	other = s.attach(t, dir)
+	draft("")
+	other.expect(session.Deleted)
+	c.send(session.Command{Kind: session.Discard, ID: blank.ID})
+	c.expect(session.Deleted)
+	c.send(session.Command{Kind: session.QuitAll})
+	s.wait(t)
+	s = start(t, dir, harness.Local{})
+	c = s.attach(t, dir)
+	if len(c.state.Chats) != 0 || c.state.SelectedID != 0 || c.create(session.Pi).ID <= blank.ID {
+		t.Fatalf("blank session or stale selection restored: %+v", c.state)
+	}
+}
+
 func TestWorktree(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "project")
 	if err := os.Mkdir(dir, 0700); err != nil {

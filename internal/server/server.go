@@ -44,6 +44,7 @@ type peer struct {
 	out      chan []byte
 	attached bool
 	cwd      string
+	pending  *session.Chat // blank composer, private to this connection
 }
 
 func Serve(ctx context.Context, listener net.Listener, db Storage, runner harness.Runner) error {

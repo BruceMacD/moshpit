@@ -341,7 +341,7 @@ func (m model) sidebar(c *canvas) {
 	}
 	c.put(3, 2, "/ "+fit(search, right-6, true), role, right-3, 0)
 	rows := m.sidebarRows()
-	if len(rows) == 0 {
+	if len(rows) == 0 && m.searchQuery != "" {
 		c.put(6, 2, "No matching chats", "muted", right-3, 0)
 	}
 	for _, row := range rows {

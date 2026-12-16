@@ -6,6 +6,42 @@ import (
 	"testing"
 )
 
+func TestLeaveEmptyComposer(t *testing.T) {
+	m := testModel()
+	m.selected = 1
+	press(&m, "n")
+	press(&m, "ctrl+enter")
+	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	if len(m.visibleChats()) != 4 || m.View().Cursor == nil {
+		t.Fatal("blank composer should be editable but absent from history")
+	}
+	press(&m, "x")
+	if len(m.visibleChats()) != 5 {
+		t.Fatal("draft missing from history")
+	}
+	press(&m, "backspace")
+	press(&m, "esc")
+	if !sent(m, session.Discard, 99) || sent(m, session.Delete, 99) {
+		t.Fatal("navigation should discard only a private blank composer")
+	}
+	m.apply(session.Event{Kind: session.Deleted, ID: 99, Self: true})
+	if m.chat().ID != 2 || m.focus != focusSidebar || m.notice != "" {
+		t.Fatal("did not return to previous chat")
+	}
+
+	m = resized(welcome("/repo"), 80, 24)
+	press(&m, "ctrl+enter")
+	acceptCreation(t, &m, session.Codex, session.DefaultModel, "/repo")
+	press(&m, "tab")
+	if !sent(m, session.Discard, 99) {
+		t.Fatal("Tab left an empty chat in history")
+	}
+	m.apply(session.Event{Kind: session.Deleted, ID: 99, Self: true})
+	if !m.form.open || len(m.chats) != 0 {
+		t.Fatal("expected welcome after leaving the only blank chat")
+	}
+}
+
 func TestDeleteChatConfirmation(t *testing.T) {
 	m := testModel()
 	m.focus = focusComposer

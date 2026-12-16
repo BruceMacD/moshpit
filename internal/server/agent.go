@@ -16,7 +16,7 @@ type run struct {
 	reply  chan bool
 }
 
-func (s *server) prompt(c *session.Chat, cmd session.Command) error {
+func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
 	text := strings.TrimSpace(cmd.Text)
 	if text == "" {
 		return errors.New("empty prompt")
@@ -36,9 +36,27 @@ func (s *server) prompt(c *session.Chat, cmd session.Command) error {
 	c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
 	prompt := session.Message{Role: "user", Text: text}
 	c.Append(prompt)
+	selected := s.state.SelectedID
+	if c == p.pending {
+		s.state.Chats = append(s.state.Chats, *c)
+		s.state.SelectedID = c.ID
+	}
 	if err := s.save(0); err != nil {
+		if c == p.pending {
+			s.state.Chats = s.state.Chats[:len(s.state.Chats)-1]
+			s.state.SelectedID = selected
+		}
 		*c = prev
 		return err
+	}
+	if c == p.pending {
+		// The first prompt can arrive without a preceding draft. Its
+		// one-message transcript is also the entire delta for its author.
+		p.pending = nil
+		s.notifyOthers(p, session.Event{Kind: session.Created, Chat: c})
+		s.send(p, session.Event{Kind: session.Changed, Chat: c})
+	} else {
+		s.changed(c, "", prompt)
 	}
 	id, runID := c.ID, c.RunID
 	ctx, cancel := context.WithCancel(s.ctx)
@@ -48,7 +66,6 @@ func (s *server) prompt(c *session.Chat, cmd session.Command) error {
 	if filepath.IsAbs(c.Worktree) {
 		req.Directory = c.Worktree
 	}
-	s.changed(c, "", prompt)
 	s.workers.Go(func() {
 		defer cancel()
 		events := make(chan harness.Event, 128)

@@ -63,6 +63,12 @@ type Chat struct {
 	Approval    *Approval
 }
 
+// Empty reports whether closing the composer would lose no saved work.
+func (c *Chat) Empty() bool {
+	return len(c.Messages) == 0 && c.SessionID == "" && !c.Pinned &&
+		c.Status != "working" && strings.TrimSpace(c.Draft) == ""
+}
+
 type State struct {
 	Chats        []Chat
 	Projects     []Project

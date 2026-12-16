@@ -11,6 +11,7 @@ const (
 	Cancel      = "cancel"
 	Decide      = "decide"
 	Delete      = "delete"
+	Discard     = "discard"
 	Pin         = "pin"
 	Star        = "star"
 	Choose      = "choose"

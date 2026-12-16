@@ -43,6 +43,7 @@ type model struct {
 	projects          []session.Project
 	favorites         []session.Favorite
 	selected          int
+	returnChatID      int
 	focus             focus
 	width             int
 	height            int
@@ -99,6 +100,7 @@ func (m model) Init() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	before := m.preferences()
+	wasEditing := m.focus == focusComposer || m.focus == focusChat
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -151,6 +153,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	m.syncPreferences(before)
+	leftComposer := m.focus == focusSidebar || m.focus == focusSearch || len(m.chats) == 0 || m.chat().ID != before.id
+	if wasEditing && before.id != 0 && leftComposer {
+		if i := m.index(before.id); i >= 0 && m.chats[i].empty() {
+			m.queue(session.Command{Kind: session.Discard, ID: before.id})
+		}
+	}
 	if !m.ticking && m.runningCount() > 0 {
 		m.ticking = true
 		cmd = tea.Batch(cmd, spinnerTick())
@@ -580,11 +588,14 @@ func (m *model) scrollBy(rows int) {
 	m.chat().Scroll = next
 }
 
+func (c *chat) empty() bool { return (*session.Chat)(c).Empty() }
+
 func (m *model) visibleChats() []int {
 	query := strings.ToLower(strings.TrimSpace(m.searchQuery))
 	indices := make([]int, 0, len(m.chats))
-	for i, chat := range m.chats {
-		if query != "" && !chat.matches(query) {
+	for i := range m.chats {
+		chat := &m.chats[i]
+		if chat.empty() || (query != "" && !chat.matches(query)) {
 			continue
 		}
 		indices = append(indices, i)
