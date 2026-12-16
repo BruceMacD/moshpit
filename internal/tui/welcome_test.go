@@ -114,6 +114,34 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 	}
 }
 
+func TestArrowsSelectInstalledHarnessRows(t *testing.T) {
+	m := testModel()
+	m.installed[session.Codex] = false
+	press(&m, "n")
+	press(&m, "down")
+	press(&m, "down")
+	if m.form.field != agentField || m.form.agent != session.Pi {
+		t.Fatal("Down should select Pi past unavailable Codex")
+	}
+	press(&m, "up")
+	if m.form.field != agentField || m.form.agent != session.Claude {
+		t.Fatal("Up should select Claude past unavailable Codex")
+	}
+	press(&m, "up")
+	if m.form.field != projectField {
+		t.Fatal("Up from the first harness should return to Project")
+	}
+	press(&m, "tab")
+	press(&m, "tab")
+	if m.form.field != modelField || m.form.agent != session.Claude {
+		t.Fatal("Tab should leave the harness selection unchanged")
+	}
+	press(&m, "up")
+	press(&m, "down")
+	press(&m, "enter")
+	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/repo")
+}
+
 func TestWelcomeMosh(t *testing.T) {
 	m := resized(welcome("/project"), 80, 32)
 	first := strings.Join(plainRows(m), "\n")
