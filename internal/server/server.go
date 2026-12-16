@@ -43,6 +43,7 @@ type peer struct {
 	net.Conn
 	out      chan []byte
 	attached bool
+	cwd      string
 }
 
 func Serve(ctx context.Context, listener net.Listener, db Storage, runner harness.Runner) error {

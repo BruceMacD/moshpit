@@ -30,10 +30,10 @@ func TestEmptyWorkspaceAndModelChoices(t *testing.T) {
 		t.Fatal("unexpected initial state")
 	}
 
-	m.openForm()
-	m.form.agent = session.Pi
+	press(&m, "down")
+	press(&m, "right")
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"a/b", "a/b", "c/d"}})
-	m.form.field = 2
+	press(&m, "tab")
 	press(&m, "right")
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"c/d", "e/f"}})
 	press(&m, "ctrl+enter")

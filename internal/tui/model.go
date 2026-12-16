@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/mattn/go-runewidth"
 	"pit/internal/session"
 )
 
@@ -33,12 +32,14 @@ type sessionForm struct {
 	model    int
 	worktree bool
 	creating bool
+	picking  bool
+	choice   int
+	dir      *directoryInput
 }
 
 type model struct {
 	chats             []chat
 	installed         [session.AgentCount]bool
-	welcomeAgent      int
 	projects          []session.Project
 	favorites         []session.Favorite
 	selected          int
@@ -97,14 +98,17 @@ func (m model) Init() tea.Cmd {
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
-	wasOpen := m.form.open
 	before := m.preferences()
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.resizeSidebar(m.sidebarWidth)
 	case tea.PasteMsg:
-		if len(m.chats) > 0 && m.focus == focusComposer && !m.dialogOpen() {
+		if d := m.form.dir; d != nil {
+			if !d.saving {
+				m.insertPath(strings.TrimRight(msg.Content, "\r\n"))
+			}
+		} else if len(m.chats) > 0 && m.focus == focusComposer && !m.dialogOpen() {
 			m.chat().insert(msg.Content)
 			m.chat().Scroll = session.Latest
 		}
@@ -119,11 +123,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = spinnerTick()
 		}
 	case welcomeFrameMsg:
-		if m.welcomeTicking && len(m.chats) == 0 {
+		if m.form.open && m.showMosh() {
 			m.welcomeFrame++
 			cmd = welcomeTick()
 		} else {
 			m.welcomeTicking = false
+		}
+	case *directoryRead:
+		if d := m.form.dir; d != nil && d.loading == msg {
+			m.receiveDirectories(session.Event{Path: msg.parent, Notice: "Directory timed out. Tab to retry"})
 		}
 	case session.Event:
 		if msg.Kind == session.Stopped {
@@ -142,20 +150,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.handleMouseWheel(msg.Mouse())
 	}
 
-	if !wasOpen && m.form.open {
-		for _, i := range []int{session.Codex, session.Pi} {
-			if !m.catalogRequested[i] {
-				m.catalogRequested[i] = true
-				m.queue(session.Command{Kind: session.Discover, Agent: i, Path: m.projects[0].Path})
-			}
-		}
-	}
 	m.syncPreferences(before)
 	if !m.ticking && m.runningCount() > 0 {
 		m.ticking = true
 		cmd = tea.Batch(cmd, spinnerTick())
 	}
-	if !m.welcomeTicking && len(m.chats) == 0 {
+	if !m.welcomeTicking && m.form.open && m.showMosh() {
 		m.welcomeTicking = true
 		cmd = tea.Batch(cmd, welcomeTick())
 	}
@@ -165,6 +165,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	if m.form.creating {
 		return key.String() == "ctrl+c"
+	}
+	if m.form.dir != nil {
+		return m.handlePathKey(key)
 	}
 	if m.showDelete {
 		switch key.String() {
@@ -204,14 +207,11 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		}
 		return false
 	}
+	if m.form.open {
+		return m.handleWelcomeKey(key.String())
+	}
 	if m.focus == focusSearch {
 		return m.handleSearchKey(key)
-	}
-	if m.form.open {
-		return m.handleFormKey(key)
-	}
-	if len(m.chats) == 0 {
-		return m.handleWelcomeKey(key.String())
 	}
 	if c := m.chat(); c.Approval != nil && (m.focus == focusComposer || m.focus == focusChat) {
 		if key.String() == "ctrl+y" || key.String() == "ctrl+n" {
@@ -299,38 +299,6 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	case "g":
 		if m.focus == focusChat {
 			m.chat().Scroll = session.Latest
-		}
-	}
-	return false
-}
-
-func (m *model) handleFormKey(key tea.KeyPressMsg) bool {
-	switch key.String() {
-	case "ctrl+c":
-		return true
-	case "ctrl+enter":
-		m.requestChat()
-	case "esc":
-		m.form.open = false
-	case "f":
-		m.openFavorites(true)
-	case "tab", "down":
-		m.form.field = (m.form.field + 1) % 5
-	case "shift+tab", "up":
-		m.form.field = (m.form.field + 4) % 5
-	case "left":
-		m.changeForm(-1)
-	case "right":
-		m.changeForm(1)
-	case "space":
-		if m.form.field == 3 {
-			m.form.worktree = !m.form.worktree
-		}
-	case "enter":
-		if m.form.field == 4 {
-			m.requestChat()
-		} else {
-			m.form.field++
 		}
 	}
 	return false
@@ -468,33 +436,6 @@ func (m *model) handleFavoritesKey(key tea.KeyPressMsg) bool {
 	return false
 }
 
-func (m *model) openForm() {
-	m.form = sessionForm{open: true}
-	if len(m.chats) == 0 && m.welcomeAgent >= 0 {
-		m.form.agent = m.welcomeAgent
-	}
-	m.notice = ""
-}
-
-func (m *model) changeForm(direction int) {
-	switch m.form.field {
-	case 0:
-		m.form.project = wrapIndex(m.form.project+direction, len(m.projects))
-	case 1:
-		m.form.agent = wrapIndex(m.form.agent+direction, len(session.Agents))
-		m.form.model = 0
-	case 2:
-		m.form.model = wrapIndex(m.form.model+direction, len(m.models[m.form.agent]))
-	case 3:
-		m.form.worktree = !m.form.worktree
-	}
-}
-
-func (m *model) requestChat() {
-	m.form.creating = true
-	m.queue(session.Command{Kind: session.Create, Agent: m.form.agent, Model: m.models[m.form.agent][m.form.model], Path: m.projects[m.form.project].Path, Worktree: m.form.worktree})
-}
-
 func (m *model) send() {
 	c := m.chat()
 	if strings.TrimSpace(c.Draft) == "" {
@@ -549,6 +490,10 @@ func (m *model) applyFavorite(f session.Favorite) {
 		m.openForm()
 	}
 	if m.form.open {
+		if !m.installed[f.Agent] {
+			m.notice = session.Agents[f.Agent].Name + " not found on PATH"
+			return
+		}
 		m.form.agent = f.Agent
 		m.form.model = max(0, slices.Index(m.models[f.Agent], f.Model))
 	} else {
@@ -619,7 +564,10 @@ func (m *model) removeChat(index int) {
 	if len(m.chats) == 0 {
 		m.focus, m.searchQuery = focusSidebar, ""
 		m.showNotifications = false
-		m.showFavorites = m.showFavorites && m.form.open
+		if !m.form.open {
+			m.showFavorites = false
+			m.openForm()
+		}
 	}
 	m.lines = &lineCache{}
 }
@@ -740,7 +688,7 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 	if m.handleDialogClick(mouse) {
 		return
 	}
-	if len(m.chats) == 0 {
+	if m.form.open {
 		m.clickWelcome(mouse.X, mouse.Y)
 		return
 	}
@@ -802,6 +750,10 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 // handleDialogClick handles a click while a dialog is open and reports whether one was.
 func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 	switch {
+	case m.form.dir != nil:
+		m.clickPath(mouse.X, mouse.Y)
+	case m.form.picking:
+		m.clickPicker(mouse.X, mouse.Y)
 	case m.showHelp:
 		r, _ := m.helpRect()
 		if !r.contains(mouse.X, mouse.Y) {
@@ -838,40 +790,6 @@ func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 			m.showNotifications = false
 			m.openSelectedChat()
 		}
-	case m.form.open:
-		r, rows, _ := m.formLayout()
-		if !r.contains(mouse.X, mouse.Y) {
-			m.form.open = false
-			return true
-		}
-		row := mouse.Y - r.y
-		for field, fieldRow := range rows {
-			if row != fieldRow {
-				continue
-			}
-			m.form.field = field
-			switch field {
-			case 0, 2:
-				m.changeForm(1)
-			case 1:
-				if m.formHarnessGap(r) == 0 {
-					m.changeForm(1)
-					break
-				}
-				x := r.x + 4
-				for i, agent := range session.Agents {
-					labelWidth := runewidth.StringWidth("○ " + agent.Name)
-					if mouse.X >= x && mouse.X < x+labelWidth {
-						m.form.agent, m.form.model = i, 0
-					}
-					x += labelWidth + m.formHarnessGap(r)
-				}
-			case 3:
-				m.form.worktree = !m.form.worktree
-			case 4:
-				m.requestChat()
-			}
-		}
 	default:
 		return false
 	}
@@ -879,7 +797,7 @@ func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 }
 
 func (m *model) handleMouseWheel(mouse tea.Mouse) {
-	if m.form.open || m.showFavorites || m.showNotifications || m.showQuit || m.showDelete {
+	if m.form.creating || m.showFavorites || m.showNotifications || m.showQuit || m.showDelete {
 		return
 	}
 	direction := 0
@@ -895,8 +813,27 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 		m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll+direction))
 		return
 	}
-	if len(m.chats) == 0 {
-		m.moveWelcome(direction)
+	if d := m.form.dir; d != nil {
+		d.move(direction)
+		return
+	}
+	if m.form.picking {
+		m.moveChoice(direction)
+		return
+	}
+	if m.form.open {
+		layout := m.welcomeLayout()
+		switch {
+		case mouse.Y >= layout.project && mouse.Y < layout.harness:
+			m.form.field = projectField
+		case mouse.Y >= layout.harness && mouse.Y < layout.model:
+			m.form.field = agentField
+		case mouse.Y == layout.model:
+			m.form.field = modelField
+		default:
+			return
+		}
+		m.changeForm(direction)
 		return
 	}
 	if m.showConversation() && mouse.X >= m.conversationX() {
