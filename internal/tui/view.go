@@ -257,10 +257,15 @@ const narrowWidth = 70
 func (m model) narrow() bool { return m.width < narrowWidth }
 
 func (m model) showSidebar() bool {
+	if m.form.open {
+		return !m.narrow() && len(m.chats) > 0
+	}
 	return !m.narrow() || m.focus == focusSidebar || m.focus == focusSearch
 }
 
-func (m model) showConversation() bool { return !m.narrow() || !m.showSidebar() }
+func (m model) showConversation() bool {
+	return !m.form.open && (!m.narrow() || !m.showSidebar())
+}
 
 func (m model) sidebarPaneWidth() int {
 	if m.narrow() {
@@ -270,7 +275,7 @@ func (m model) sidebarPaneWidth() int {
 }
 
 func (m model) conversationX() int {
-	if m.narrow() {
+	if m.narrow() || len(m.chats) == 0 {
 		return 0
 	}
 	return m.sidebarWidth
@@ -285,15 +290,15 @@ func (m model) View() tea.View {
 		return tea.View{AltScreen: true, MouseMode: tea.MouseModeCellMotion}
 	}
 	c := newCanvas(m.width, m.height)
+	if m.showSidebar() {
+		m.sidebar(c.on(sidebarBG))
+	}
 	if m.form.open {
 		m.welcomeView(c)
-		if m.notice != "" {
-			c.put(m.height-1, 1, fit(m.notice, m.width-2, true), "notice", m.width-2, 0)
+		if m.showSidebar() || m.notice != "" {
+			c.on(windowBG).put(m.height-1, 0, " "+fit(m.notice, m.width-2, true), "notice", m.width, 0)
 		}
 	} else {
-		if m.showSidebar() {
-			m.sidebar(c.on(sidebarBG))
-		}
 		if m.showConversation() {
 			m.transcript(c)
 			m.composer(c)
@@ -375,7 +380,7 @@ func (m model) sidebar(c *canvas) {
 		}
 		item := c
 		titleRole := "text"
-		if row.chatIndex == m.selected {
+		if row.chatIndex == m.selected && !m.form.open {
 			item = c.on(selectionBG)
 			titleRole = "title"
 			if m.lowColor {
@@ -411,13 +416,17 @@ func (m model) sidebar(c *canvas) {
 			item.put(row.y, right-3, "●", "accent", 1, 0)
 		}
 	}
-	shortcut := "/new"
-	if m.focus == focusSidebar {
-		shortcut = "n"
+	if m.form.open {
+		m.highlightAction(c, m.height-4, " + New chat", right-2)
+	} else {
+		shortcut := "/new"
+		if m.focus == focusSidebar {
+			shortcut = "n"
+		}
+		shortcutWidth := runewidth.StringWidth(shortcut)
+		c.put(m.height-4, 2, "+ New chat", "accent", right-5-shortcutWidth, 0)
+		c.put(m.height-4, right-1-shortcutWidth, shortcut, "muted", shortcutWidth, 0)
 	}
-	shortcutWidth := runewidth.StringWidth(shortcut)
-	c.put(m.height-4, 2, "+ New chat", "accent", right-5-shortcutWidth, 0)
-	c.put(m.height-4, right-1-shortcutWidth, shortcut, "muted", shortcutWidth, 0)
 	if m.narrow() {
 		return
 	}
@@ -540,24 +549,80 @@ func (m model) transcriptLines() []transcriptLine {
 	return lines
 }
 
-func (m model) transcript(c *canvas) {
+func (m model) highlightAction(c *canvas, y int, label string, width int) {
+	role := "accent"
+	if m.lowColor {
+		role = "selected"
+	}
+	c.on(selectionBG).put(y, 1, label, role, width, 0)
+}
+
+// The entire shaded header is a back target, including the padding.
+func (m model) mobileHeaderHeight() int {
+	if !m.narrow() || len(m.chats) == 0 || m.showSidebar() {
+		return 0
+	}
+	if m.form.open {
+		// Keep eight rows of controls and one row for notices.
+		return max(1, min(transcriptTop, m.height-9))
+	}
+	return transcriptTop
+}
+
+// mobileHeader returns the space beside the button for session details.
+func (m model) mobileHeader(c *canvas, title string) rect {
+	height := m.mobileHeaderHeight()
+	c = c.on(sidebarBG)
+	for y := range height {
+		c.put(y, 0, "", "text", m.width, 0)
+	}
+	back := " ← Chats "
+	if m.form.open && (m.focus == focusComposer || m.focus == focusChat) {
+		back = " ← Back "
+	}
+	y := min(1, max(0, height-2))
+	width := ansi.StringWidth(back)
+	m.highlightAction(c, y, back, width)
+	side := rect{x: width + 2, y: y, width: max(0, m.width-width-4), height: 1}
+	if height == 1 {
+		c.put(y, side.x, fit(title, side.width, true), "title", side.width, 0)
+	} else {
+		c.put(y+1, 2, fit(title, m.width-4, true), "title", max(0, m.width-4), 0)
+	}
+	return side
+}
+
+func (m model) transcriptHeader(c *canvas, x, width int) {
 	chat := m.chats[m.selected]
+	agent := session.Agents[chat.Agent]
+	modelName := chat.Model
+	if m.isFavorite(chat.Agent, chat.Model) {
+		modelName += "  ★"
+	}
+	modelLabel := agent.Name + "  /  " + modelName
+	markWidth := ansi.StringWidth(agent.Mark) + 1
+	y := 2
+	if m.narrow() {
+		side := m.mobileHeader(c, chat.Title)
+		c = c.on(sidebarBG)
+		if markWidth+ansi.StringWidth(modelLabel) > side.width {
+			modelLabel = modelName
+		}
+		width = min(side.width, markWidth+ansi.StringWidth(modelLabel))
+		x, y = side.x+side.width-width, side.y
+	} else {
+		c.put(1, x, fit(chat.Title, width, true), "title", width, 0)
+	}
+	if width > markWidth {
+		c.put(y, x, agent.Mark, "agent", markWidth, chat.Agent)
+		c.put(y, x+markWidth, fit(modelLabel, width-markWidth, true), "muted", width-markWidth, 0)
+	}
+}
+
+func (m model) transcript(c *canvas) {
 	x := m.conversationX()
 	margin, inner := m.conversationLayout()
-	title := chat.Title
-	if m.narrow() {
-		title = "‹ " + title
-	}
-	c.put(1, x+margin, fit(title, inner, true), "title", inner, 0)
-	mark := session.Agents[chat.Agent].Mark
-	c.put(2, x+margin, mark, "agent", inner, chat.Agent)
-	modelLabel := session.Agents[chat.Agent].Name + "  /  " + chat.Model
-	if m.isFavorite(chat.Agent, chat.Model) {
-		modelLabel += "  ★"
-	}
-	markWidth := runewidth.StringWidth(mark) + 1
-	c.put(2, x+margin+markWidth, fit(modelLabel, inner-markWidth, true), "muted", inner-markWidth, 0)
-
+	m.transcriptHeader(c, x+margin, inner)
 	lines := m.transcriptLines()
 	scroll := m.scrollOffset()
 	for i := scroll; i < len(lines); i++ {
@@ -748,12 +813,17 @@ func (r rect) contains(x, y int) bool {
 }
 
 func (m model) centered(width, height int) rect {
+	left := 0
+	if m.form.open {
+		left = m.conversationX()
+	}
+	available := m.width - left
 	margin := 4
-	if m.width < 40 {
+	if available < 40 {
 		margin = 2
 	}
-	width, height = max(0, min(width, m.width-margin)), max(0, min(height, m.height-2))
-	return rect{max(0, (m.width-width)/2), max(0, (m.height-height)/2), width, height}
+	width, height = max(0, min(width, available-margin)), max(0, min(height, m.height-2))
+	return rect{left + max(0, (available-width)/2), max(0, (m.height-height)/2), width, height}
 }
 
 func (m model) favoritesRect() rect {

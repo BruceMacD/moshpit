@@ -260,6 +260,56 @@ func TestWelcomeMouseAndNoAgents(t *testing.T) {
 	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/project")
 }
 
+func TestNewSessionSidebar(t *testing.T) {
+	m := resized(testModel(), 80, 24)
+	press(&m, "n")
+	rows := plainRows(m)
+	if !strings.Contains(rows[m.sidebarRows()[0].y], m.chat().Title) || m.welcomeLayout().x <= m.sidebarWidth {
+		t.Fatalf("new session did not fit beside the chat list:\n%s", strings.Join(rows, "\n"))
+	}
+	click(&m, m.sidebarWidth-1, 2)
+	updated, _ := m.Update(tea.MouseMotionMsg{X: 43, Y: 2, Button: tea.MouseLeft})
+	updated, _ = updated.Update(tea.MouseReleaseMsg{X: 43, Y: 2, Button: tea.MouseLeft})
+	m = updated.(model)
+	if m.sidebarWidth != 44 || m.welcomeLayout().x <= m.sidebarWidth {
+		t.Fatal("resizing the sidebar did not move the form")
+	}
+	l := m.welcomeLayout()
+	click(&m, l.x+2, l.project)
+	if !m.form.picking || m.pickerLayout().x <= m.sidebarWidth {
+		t.Fatal("project picker covered the sidebar")
+	}
+	press(&m, "esc")
+	click(&m, 5, m.sidebarRows()[1].y)
+	if m.form.open || m.selected != 1 || m.focus != focusSidebar || m.chat().Unread {
+		t.Fatal("clicking a chat did not leave the form and open the chat")
+	}
+	press(&m, "n")
+	click(&m, 5, 3)
+	if m.form.open || m.focus != focusSearch || m.View().Cursor == nil {
+		t.Fatal("search was not accessible from the new session sidebar")
+	}
+}
+
+func TestNewSessionMobileBack(t *testing.T) {
+	m := resized(testModel(), 40, 24)
+	press(&m, "n")
+	click(&m, m.width-1, 3)
+	if m.form.open || m.focus != focusSidebar {
+		t.Fatal("tapping the header padding did not return to the chat list")
+	}
+	press(&m, "enter")
+	m.chat().insert("/new")
+	press(&m, "enter")
+	if !strings.Contains(plainRows(m)[1], "← Back") {
+		t.Fatal("missing back button after /new")
+	}
+	click(&m, 1, 1)
+	if m.form.open || m.focus != focusComposer || m.View().Cursor == nil {
+		t.Fatal("back did not return to the composer")
+	}
+}
+
 func TestNewSessionMouseOptions(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {32, 14}, {26, 10}} {
 		m := resized(testModel(), size[0], size[1])

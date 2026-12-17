@@ -40,7 +40,7 @@ The server saves messages, tool activity, native resume state, drafts, favorites
 
 The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy OMP chats and chats for placeholder projects stay out of the sidebar.
 
-Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap the title or press `Tab` to return to the list.
+Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap anywhere in the shaded **← Chats** header or press `Tab` to return to the list.
 
 ## Controls
 
@@ -76,6 +76,8 @@ Terminals narrower than 70 columns show the chat list or the conversation at ful
 Deleting a chat stops its active run and removes the transcript, draft, and resume link from Pit. Project files, Git worktrees, and the agent CLI’s own history stay in place. Deleting the last chat brings back the welcome screen.
 
 ### New session
+
+When you have chats, **New session** opens beside the chat list. On narrow screens, tap the header to return to the list or to the chat where you entered `/new`.
 
 Use `Tab` to move between settings and `←` or `→` to change them. `↑` and `↓` move row by row, selecting each installed harness and skipping unavailable ones. Press `Enter` on **Project** or **Model**, or click the field, to open the list. Move with `↑` or `↓` and press `Enter` to select, or `Esc` to cancel. You can also click a list item, click an installed harness or press `f` for favorite harness/model pairings.
 
