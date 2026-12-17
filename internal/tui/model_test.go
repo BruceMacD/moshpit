@@ -415,7 +415,7 @@ func TestPaneBackgrounds(t *testing.T) {
 		}
 	}
 	gap := m.sidebarWidth - 1
-	for y := 0; y < m.height-1; y++ {
+	for y := 0; y < m.statusY(); y++ {
 		check(gap-1, y, sidebarBG)
 		check(gap, y, windowBG)
 		check(gap+1, y, paneBG)
@@ -432,6 +432,30 @@ func TestPaneBackgrounds(t *testing.T) {
 	check(m.composerInputX(), transcriptTop+1, inputBG)
 	check(m.composerInputX(), m.composerInputY(), inputBG)
 	check(m.width-1, m.height-1, windowBG)
+}
+
+func TestFooterSpacingAndUpdates(t *testing.T) {
+	m := resized(testModel(), 80, 24)
+	press(&m, "enter")
+	rows := plainRows(m)
+	y := m.height - 1
+	if !strings.Contains(rows[y], "1 update") || strings.TrimSpace(rows[y-1]) != "" {
+		t.Fatalf("expected padding above the last-row footer: %q", rows[y-1:])
+	}
+	if strings.TrimSpace(rows[0]) != "" || !strings.Contains(rows[1], "◇ pit") || !strings.Contains(rows[y-2], "+ New chat") {
+		t.Fatal("sidebar padding differs above the title and below New chat")
+	}
+	if m.composerInputY()+composerPadding >= y-1 {
+		t.Fatal("composer touches the footer")
+	}
+	click(&m, 3, y-1)
+	if m.showNotifications {
+		t.Fatal("clicking above the footer opened updates")
+	}
+	click(&m, 3, y)
+	if !m.showNotifications {
+		t.Fatal("clicking the footer did not open updates")
+	}
 }
 
 func TestDividerColorFallback(t *testing.T) {
@@ -906,7 +930,7 @@ func TestClickingConversationFocusesInput(t *testing.T) {
 	if m.focus != focusComposer || m.View().Cursor == nil {
 		t.Fatalf("clicking a message: focus %v, cursor %v", m.focus, m.View().Cursor)
 	}
-	if y := m.composerInputY(); y > m.transcriptBottom() {
+	if y := m.composerInputY(); y > m.paneBottom() {
 		t.Fatalf("focused input row %d is off screen", y)
 	}
 }

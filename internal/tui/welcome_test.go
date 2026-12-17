@@ -313,7 +313,7 @@ func TestNewSessionMobileBack(t *testing.T) {
 func TestNewSessionMouseOptions(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {32, 14}, {26, 10}} {
 		m := resized(testModel(), size[0], size[1])
-		click(&m, 4, m.height-4)
+		click(&m, 4, m.paneBottom())
 		l := m.welcomeLayout()
 		right := l.x + l.width - 1
 		click(&m, l.x+1, l.footer)
@@ -341,7 +341,8 @@ func TestNewSessionMouseOptions(t *testing.T) {
 			t.Fatalf("wrong creation request at %v: %+v", size, req)
 		}
 		m.apply(session.Event{Kind: session.Failure, Failed: &req, Notice: "Worktree failed"})
-		if !strings.Contains(plainRows(m)[m.height-1], "Worktree failed") || !m.form.worktree || m.form.creating {
+		rows := plainRows(m)
+		if !strings.Contains(rows[m.statusY()], "Worktree failed") || !strings.Contains(rows[l.footer], "Start") || !m.form.worktree || m.form.creating {
 			t.Fatal("failed worktree must keep options available for retry")
 		}
 		click(&m, right, l.title)

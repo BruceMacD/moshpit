@@ -666,8 +666,11 @@ func (m model) sidebarRows() []sidebarRow {
 		previousPinned = m.chats[index].Pinned
 		y += 2
 	}
-	// Chats may use rows 5 through height-5; scroll so the selected chat stays visible.
-	last := m.height - 5
+	// Leave space above New chat, scrolling to keep the selection visible.
+	last := m.paneBottom() - 2
+	if last < 6 { // A two-row chat needs rows 5 and 6.
+		last++
+	}
 	offset := max(0, selectedBottom-last)
 	rows := make([]sidebarRow, 0, len(all))
 	for _, row := range all {
@@ -705,7 +708,7 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 	}
 	if !m.narrow() && m.showSidebar() {
 		distance := mouse.X - m.sidebarWidth + 1
-		if distance >= -1 && distance <= 1 && mouse.Y < m.height-1 {
+		if distance >= -1 && distance <= 1 && mouse.Y < m.statusY() {
 			m.draggingSidebar = true
 			return
 		}
@@ -714,7 +717,7 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 		m.clickWelcome(mouse.X, mouse.Y)
 		return
 	}
-	if mouse.Y >= m.height-1 {
+	if mouse.Y == m.statusY() {
 		if !m.form.open && len(m.unreadChats()) > 0 && mouse.X < m.width/2 {
 			m.showNotifications = true
 			m.notificationIndex = 0
@@ -751,7 +754,7 @@ func (m *model) handleSidebarClick(mouse tea.Mouse) {
 		return
 	}
 	m.focus = focusSidebar
-	if mouse.Y == m.height-4 {
+	if mouse.Y == m.paneBottom() {
 		m.openForm()
 	}
 }
@@ -767,7 +770,7 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 	// Any click in the conversation focuses the input. Keep the reading
 	// position unless the input is scrolled out of view.
 	m.focus = focusComposer
-	if y := m.composerInputY(); y < transcriptTop || y > m.transcriptBottom() {
+	if y := m.composerInputY(); y < transcriptTop || y > m.paneBottom() {
 		m.chat().Scroll = session.Latest
 	}
 }
