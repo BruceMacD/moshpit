@@ -703,19 +703,19 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 	if m.handleDialogClick(mouse) {
 		return
 	}
-	if m.form.open {
-		m.clickWelcome(mouse.X, mouse.Y)
-		return
-	}
-	if !m.narrow() {
+	if !m.narrow() && m.showSidebar() {
 		distance := mouse.X - m.sidebarWidth + 1
 		if distance >= -1 && distance <= 1 && mouse.Y < m.height-1 {
 			m.draggingSidebar = true
 			return
 		}
 	}
+	if m.form.open && mouse.X >= m.conversationX() {
+		m.clickWelcome(mouse.X, mouse.Y)
+		return
+	}
 	if mouse.Y >= m.height-1 {
-		if len(m.unreadChats()) > 0 && mouse.X < m.width/2 {
+		if !m.form.open && len(m.unreadChats()) > 0 && mouse.X < m.width/2 {
 			m.showNotifications = true
 			m.notificationIndex = 0
 		}
@@ -725,13 +725,19 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 		m.handleConversationClick(mouse)
 		return
 	}
-	m.focus = focusSidebar
+	m.handleSidebarClick(mouse)
+}
+
+func (m *model) handleSidebarClick(mouse tea.Mouse) {
 	if mouse.Y == 3 {
+		m.form.open, m.notice = false, ""
+		m.focus = focusSidebar
 		m.openSearch()
 		return
 	}
 	for _, row := range m.sidebarRows() {
 		if mouse.Y == row.y || mouse.Y == row.y+1 {
+			m.form.open, m.notice = false, ""
 			m.selected = row.chatIndex
 			m.searchQuery = ""
 			m.openSelectedChat()
@@ -741,6 +747,10 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 			return
 		}
 	}
+	if m.form.open {
+		return
+	}
+	m.focus = focusSidebar
 	if mouse.Y == m.height-4 {
 		m.openForm()
 	}
@@ -750,7 +760,7 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 	if m.focus == focusSearch {
 		m.closeSearch()
 	}
-	if m.narrow() && mouse.Y <= 1 {
+	if mouse.Y < m.mobileHeaderHeight() {
 		m.focus = focusSidebar
 		return
 	}
@@ -836,7 +846,7 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 		m.moveChoice(direction)
 		return
 	}
-	if m.form.open {
+	if m.form.open && mouse.X >= m.conversationX() {
 		layout := m.welcomeLayout()
 		switch {
 		case mouse.Y >= layout.project && mouse.Y < layout.harness:

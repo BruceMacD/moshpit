@@ -161,13 +161,21 @@ func (m model) welcomeLayout() welcomeLayout {
 		art = 8
 	}
 	r := m.centered(welcomeWidth, 20+art)
-	// Nine rows fit the title, four settings (including all three
-	// harnesses), and the actions. Reclaim the top margin if needed.
-	if r.height < 9 {
+	header := m.mobileHeaderHeight()
+	if header > 0 {
+		// The fixed header holds the title. Center the controls below it.
+		r.height = min(20+art, max(8, m.height-header-1))
+		r.y = header + max(0, (m.height-header-r.height)/2)
+	} else if r.height < 9 {
+		// Reclaim the top margin to fit the title and eight rows of controls.
 		r.y, r.height = 0, min(9, m.height)
 	}
 	h := r.height - art
 	l := welcomeLayout{rect: r, title: r.y + art, footer: r.y + r.height - 1, step: 1}
+	if header > 0 {
+		l.title = min(2, header-1)
+		h++ // The title already has its own row in the header.
+	}
 	if h >= 17 {
 		l.step = 2
 	}
@@ -269,13 +277,17 @@ func (m model) welcomeMosh(c *canvas, r rect) {
 }
 
 func (m *model) clickWelcome(x, y int) {
+	if y < m.mobileHeaderHeight() {
+		m.handleWelcomeKey("esc")
+		return
+	}
 	l := m.welcomeLayout()
 	if !l.contains(x, y) {
 		return
 	}
 	m.notice = ""
 	switch {
-	case y == l.title && len(m.chats) > 0 && x >= l.x+l.width-10:
+	case !m.narrow() && y == l.title && len(m.chats) > 0 && x >= l.x+l.width-10:
 		m.handleWelcomeKey("esc")
 	case y >= l.first && y < l.first+session.AgentCount*l.step:
 		m.form.field = agentField
@@ -329,22 +341,22 @@ func (m model) welcomeView(c *canvas) {
 	if m.showMosh() {
 		m.welcomeMosh(c, l.rect)
 	}
-	if len(m.chats) > 0 && l.width < 32 {
-		put(l.title, "New session", "title")
+	if m.mobileHeaderHeight() > 0 {
+		m.mobileHeader(c, "New session")
 	} else {
 		put(l.title, "◇  Pit  /  New session", "title")
 		c.put(l.title, l.x, "◇", "accent", 1, 0)
-	}
-	if len(m.chats) > 0 {
-		c.put(l.title, l.x+l.width-8, "Esc Back", "muted", 8, 0)
-	}
-	const description = "Manage your agents in one place across projects."
-	if l.project-l.title >= 3 {
-		if l.width >= len(description) {
-			put(l.title+1, description, "muted")
-		} else if lines := wrap(description, l.width); len(lines) < l.project-l.title {
-			for i, text := range lines {
-				put(l.title+1+i, text, "muted")
+		if len(m.chats) > 0 {
+			c.put(l.title, l.x+l.width-8, "Esc Back", "muted", 8, 0)
+		}
+		const description = "Manage your agents in one place across projects."
+		if l.project-l.title >= 3 {
+			if l.width >= len(description) {
+				put(l.title+1, description, "muted")
+			} else if lines := wrap(description, l.width); len(lines) < l.project-l.title {
+				for i, text := range lines {
+					put(l.title+1+i, text, "muted")
+				}
 			}
 		}
 	}

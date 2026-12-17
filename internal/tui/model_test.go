@@ -654,9 +654,13 @@ func TestNarrowLayoutShowsOnePane(t *testing.T) {
 		t.Fatalf("narrow sidebar is not shown alone:\n%s", rows)
 	}
 	press(&m, "enter")
-	rows = strings.Join(plainRows(m), "\n")
-	if strings.Contains(rows, "Search chats") || !strings.Contains(rows, "‹ Trace the auth regression") || !strings.Contains(rows, "Message…") {
+	conversation := plainRows(m)
+	rows = strings.Join(conversation, "\n")
+	if strings.Contains(rows, "Search chats") || !strings.Contains(rows, "Message…") {
 		t.Fatalf("narrow conversation is not shown alone:\n%s", rows)
+	}
+	if !strings.Contains(conversation[1], "← Chats") || !strings.Contains(conversation[1], "Codex") || !strings.Contains(conversation[2], m.chat().Title) {
+		t.Fatalf("missing navigation or session details:\n%s", rows)
 	}
 	cursor := m.View().Cursor
 	if cursor == nil || cursor.X != m.composerInputX() || cursor.Y != m.composerInputY() || cursor.Y >= m.height-1 {
@@ -665,7 +669,7 @@ func TestNarrowLayoutShowsOnePane(t *testing.T) {
 	m.focus = focusChat
 	click(&m, 3, 1)
 	if m.focus != focusSidebar {
-		t.Fatalf("clicking the back title gave focus %v", m.focus)
+		t.Fatalf("clicking the back button gave focus %v", m.focus)
 	}
 	click(&m, 5, m.sidebarRows()[1].y)
 	if m.selected != 1 || m.focus != focusComposer {
@@ -676,8 +680,30 @@ func TestNarrowLayoutShowsOnePane(t *testing.T) {
 	}
 }
 
+func TestNarrowSessionHeaderReturnsToChats(t *testing.T) {
+	m := resized(testModel(), 32, 14)
+	m.chat().insert("unfinished")
+	m.chat().Scroll = 1
+	for _, from := range []focus{focusChat, focusComposer} {
+		for y := range transcriptTop {
+			for _, x := range []int{0, m.width / 2, m.width - 1} {
+				m.focus = from
+				click(&m, x, y)
+				if m.focus != focusSidebar || m.chat().Draft != "unfinished" || m.chat().Scroll != 1 {
+					t.Fatalf("tap at (%d, %d) from %v did not return to chats with draft and scroll intact", x, y, from)
+				}
+			}
+		}
+	}
+	m.focus = focusChat
+	click(&m, 2, transcriptTop)
+	if m.focus != focusComposer {
+		t.Fatal("the back target covered the first message row")
+	}
+}
+
 func TestRowsFitEveryTerminalSize(t *testing.T) {
-	for _, size := range [][2]int{{120, 38}, {80, 24}, {60, 30}, {44, 20}, {32, 14}} {
+	for _, size := range [][2]int{{120, 38}, {80, 24}, {60, 30}, {44, 20}, {32, 14}, {24, 10}} {
 		m := resized(testModel(), size[0], size[1])
 		check := func(state string) {
 			t.Helper()
@@ -701,13 +727,17 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 		press(&m, "n")
 		check("welcome")
 		screen := strings.Join(plainRows(m), "\n")
-		for _, want := range []string{"New session", "Esc Back", "Project", "Harness", "Model", "Worktree", "Start"} {
+		back := "Esc Back"
+		if m.narrow() {
+			back = "← Chats"
+		}
+		for _, want := range []string{"New session", back, "Project", "Harness", "Model", "Worktree", "Start"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("%dx%d missing %s on new session screen:\n%s", m.width, m.height, want, screen)
 			}
 		}
-		if strings.Contains(screen, m.chat().Title) || m.View().Cursor != nil {
-			t.Fatalf("new session screen leaked the previous chat:\n%s", screen)
+		if strings.Contains(screen, "Search chats") == m.narrow() || strings.Contains(screen, "Message…") || m.View().Cursor != nil {
+			t.Fatalf("unexpected panes on the new session screen:\n%s", screen)
 		}
 	}
 }
