@@ -162,13 +162,19 @@ func (m model) welcomeLayout() welcomeLayout {
 	}
 	r := m.centered(welcomeWidth, 20+art)
 	header := m.mobileHeaderHeight()
+	available := m.height - header
+	if m.showSidebar() {
+		available-- // The footer spans both panes.
+	}
+	minimum := 9 + art
 	if header > 0 {
-		// The fixed header holds the title. Center the controls below it.
-		r.height = min(20+art, max(8, m.height-header-1))
-		r.y = header + max(0, (m.height-header-r.height)/2)
-	} else if r.height < 9 {
-		// Reclaim the top margin to fit the title and eight rows of controls.
-		r.y, r.height = 0, min(9, m.height)
+		minimum-- // The title is already in the mobile header.
+	}
+	// Put any odd row inside the form, not in one of its margins.
+	padding := max(panePadding, (available-20-art)/2)
+	r.y, r.height = header+padding, available-2*padding
+	if r.height < minimum {
+		r.y, r.height = header, min(available, minimum)
 	}
 	h := r.height - art
 	l := welcomeLayout{rect: r, title: r.y + art, footer: r.y + r.height - 1, step: 1}
@@ -188,8 +194,8 @@ func (m model) welcomeLayout() welcomeLayout {
 		l.model--
 	}
 	l.first = l.model - 1 - (session.AgentCount-1)*l.step
-	if h >= 13 {
-		l.first--
+	if h >= 14 {
+		l.first-- // Leave room for the introduction before spacing out the fields.
 	}
 	l.harness = l.first - 1
 	if h >= 20 {

@@ -295,14 +295,11 @@ func (m model) View() tea.View {
 	}
 	if m.form.open {
 		m.welcomeView(c)
-		if m.showSidebar() || m.notice != "" {
-			c.on(windowBG).put(m.height-1, 0, " "+fit(m.notice, m.width-2, true), "notice", m.width, 0)
-		}
-	} else {
-		if m.showConversation() {
-			m.transcript(c)
-			m.composer(c)
-		}
+	} else if m.showConversation() {
+		m.transcript(c)
+		m.composer(c)
+	}
+	if !m.form.open || m.showSidebar() || m.notice != "" {
 		m.statusBar(c.on(windowBG))
 	}
 	if m.form.dir != nil {
@@ -348,17 +345,17 @@ func (m model) sidebarRight() int {
 
 func (m model) sidebar(c *canvas) {
 	right := m.sidebarRight()
-	for y := 0; y < m.height-1; y++ {
+	for y := 0; y < m.statusY(); y++ {
 		c.put(y, 0, "", "text", right, 0)
 	}
-	c.put(1, 2, "◇ pit", "title", right-3, 0)
+	c.put(panePadding, 2, "◇ pit", "title", right-3, 0)
 	if running := m.runningCount(); running > 0 {
 		label := fmt.Sprintf("%s %d running", spinnerFrames[m.spinner], running)
 		if 15+runewidth.StringWidth(label) > right-1 {
 			label = fmt.Sprintf("%s %d", spinnerFrames[m.spinner], running)
 		}
 		x := max(15, right-1-runewidth.StringWidth(label))
-		c.put(1, x, label, "agent", right-1-x, 1)
+		c.put(panePadding, x, label, "agent", right-1-x, 1)
 	}
 	search := m.searchQuery
 	role := "muted"
@@ -417,15 +414,15 @@ func (m model) sidebar(c *canvas) {
 		}
 	}
 	if m.form.open {
-		m.highlightAction(c, m.height-4, " + New chat", right-2)
+		m.highlightAction(c, m.paneBottom(), " + New chat", right-2)
 	} else {
 		shortcut := "/new"
 		if m.focus == focusSidebar {
 			shortcut = "n"
 		}
 		shortcutWidth := runewidth.StringWidth(shortcut)
-		c.put(m.height-4, 2, "+ New chat", "accent", right-5-shortcutWidth, 0)
-		c.put(m.height-4, right-1-shortcutWidth, shortcut, "muted", shortcutWidth, 0)
+		c.put(m.paneBottom(), 2, "+ New chat", "accent", right-5-shortcutWidth, 0)
+		c.put(m.paneBottom(), right-1-shortcutWidth, shortcut, "muted", shortcutWidth, 0)
 	}
 	if m.narrow() {
 		return
@@ -438,7 +435,7 @@ func (m model) sidebar(c *canvas) {
 	} else if m.lowColor {
 		handle = "│"
 	}
-	for y := 0; y < m.height-1; y++ {
+	for y := 0; y < m.statusY(); y++ {
 		gap.put(y, right, handle, role, 1, 0)
 	}
 }
@@ -580,7 +577,7 @@ func (m model) mobileHeader(c *canvas, title string) rect {
 	if m.form.open && (m.focus == focusComposer || m.focus == focusChat) {
 		back = " ← Back "
 	}
-	y := min(1, max(0, height-2))
+	y := min(panePadding, max(0, height-2))
 	width := ansi.StringWidth(back)
 	m.highlightAction(c, y, back, width)
 	side := rect{x: width + 2, y: y, width: max(0, m.width-width-4), height: 1}
@@ -611,7 +608,7 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 		width = min(side.width, markWidth+ansi.StringWidth(modelLabel))
 		x, y = side.x+side.width-width, side.y
 	} else {
-		c.put(1, x, fit(chat.Title, width, true), "title", width, 0)
+		c.put(panePadding, x, fit(chat.Title, width, true), "title", width, 0)
 	}
 	if width > markWidth {
 		c.put(y, x, agent.Mark, "agent", markWidth, chat.Agent)
@@ -627,7 +624,7 @@ func (m model) transcript(c *canvas) {
 	scroll := m.scrollOffset()
 	for i := scroll; i < len(lines); i++ {
 		y := transcriptTop + i - scroll
-		if y > m.transcriptBottom() {
+		if y > m.paneBottom() {
 			break
 		}
 		line := lines[i]
@@ -638,15 +635,18 @@ func (m model) transcript(c *canvas) {
 // transcriptTop is the first screen row of the scrolling conversation body.
 const transcriptTop = 4
 
-// transcriptBottom is the last screen row of the scrolling conversation body.
-func (m model) transcriptBottom() int { return m.height - 2 }
+// Both panes have the same inset from the top edge and the footer.
+const panePadding = 1
+
+func (m model) statusY() int    { return m.height - 1 }
+func (m model) paneBottom() int { return m.statusY() - 1 - panePadding }
 
 func (m model) composer(c *canvas) {
 	chat := m.chats[m.selected]
 	x := m.conversationX()
 	margin, inner := m.conversationLayout()
 	y := m.composerScreenY()
-	if y < transcriptTop || y > m.transcriptBottom() {
+	if y < transcriptTop || y > m.paneBottom() {
 		return
 	}
 	status := "●"
@@ -675,7 +675,7 @@ func (m model) composer(c *canvas) {
 	rightWidth := runewidth.StringWidth(right)
 	c.put(y, x+margin+inner-rightWidth, right, "muted", rightWidth, 0)
 	inputY := m.composerInputY()
-	if inputY > m.transcriptBottom() {
+	if inputY > m.paneBottom() {
 		return
 	}
 	placeholder := chat.Draft
@@ -690,7 +690,7 @@ func (m model) composer(c *canvas) {
 		}
 		role = "muted"
 	}
-	available := max(1, inner-2)
+	available := max(1, inner-2*composerInset)
 	start := byteOffsetForCell(chat.Draft, max(0, runewidth.StringWidth(chat.Draft[:chat.Cursor])-available+1))
 	visible := placeholder
 	if chat.Draft != "" {
@@ -701,7 +701,7 @@ func (m model) composer(c *canvas) {
 		// Shade the input box, with a padding row above and below the text,
 		// so the focused session's composer stands out.
 		role = map[string]string{"text": "input", "muted": "inputMuted"}[role]
-		for row := inputY - composerPadding; row <= min(inputY+composerPadding, m.transcriptBottom()); row++ {
+		for row := inputY - composerPadding; row <= min(inputY+composerPadding, m.paneBottom()); row++ {
 			c.put(row, x+margin, "", role, inner, 0)
 		}
 	}
@@ -711,9 +711,11 @@ func (m model) composer(c *canvas) {
 	c.hasInput = true
 }
 
+const composerInset = 2
+
 func (m model) composerInputX() int {
 	margin, _ := m.conversationLayout()
-	return m.conversationX() + margin + 2
+	return m.conversationX() + margin + composerInset
 }
 
 // composerY is the composer's row in transcript coordinates, before scrolling.
@@ -731,7 +733,7 @@ const composerHeight = 2 + 2*composerPadding
 func (m model) composerInputY() int { return m.composerScreenY() + 1 + composerPadding }
 
 func (m model) maxScroll() int {
-	viewport := m.transcriptBottom() - transcriptTop + 1
+	viewport := m.paneBottom() - transcriptTop + 1
 	return max(0, len(m.transcriptLines())+composerHeight-viewport)
 }
 
@@ -740,6 +742,16 @@ func (m model) scrollOffset() int {
 }
 
 func (m model) statusBar(c *canvas) {
+	y, inset := m.statusY(), 2
+	if m.width < 40 {
+		inset = 1
+	}
+	width := max(0, m.width-2*inset)
+	c.put(y, 0, "", "text", m.width, 0)
+	if m.form.open {
+		c.put(y, inset, fit(m.notice, width, true), "notice", width, 0)
+		return
+	}
 	unread := len(m.unreadChats())
 	updates := ""
 	if unread > 0 {
@@ -748,7 +760,7 @@ func (m model) statusBar(c *canvas) {
 			updates += "s"
 		}
 	}
-	title := " PIT  /  " + m.chats[m.selected].Title
+	title := "PIT  /  " + m.chats[m.selected].Title
 	label := ""
 	hint := "/ Search   p Pin   d Delete   u Updates   ? Help"
 	switch m.focus {
@@ -764,9 +776,9 @@ func (m model) statusBar(c *canvas) {
 	}
 	if m.narrow() {
 		if unread > 0 {
-			label = fmt.Sprintf(" ● %d", unread)
+			label = fmt.Sprintf("● %d", unread)
 		}
-		available := m.width - runewidth.StringWidth(label) - 3
+		available := width - runewidth.StringWidth(label) - 1
 		hints := []string{hint, "/ Search   d Delete   u Updates   ? Help", "/ Search   d Delete   ? Help", "d Delete   ? Help", "? Help"}
 		switch m.focus {
 		case focusChat:
@@ -790,20 +802,20 @@ func (m model) statusBar(c *canvas) {
 	} else if m.notice != "" {
 		hint = m.notice
 	}
-	if m.chat().Approval != nil && (m.focus == focusComposer || m.focus == focusChat) && !m.form.open {
+	if m.chat().Approval != nil && (m.focus == focusComposer || m.focus == focusChat) {
 		hint = "Ctrl+Y Allow once   Ctrl+N Deny"
 		if m.width < 37 {
 			hint = "^Y Allow once  ^N Deny"
 		}
 	}
-	hintWidth := min(max(0, m.width-2), runewidth.StringWidth(hint))
+	hintWidth := min(width, runewidth.StringWidth(hint))
+	labelWidth := max(0, width-hintWidth-1)
 	if !m.narrow() {
 		// Keep the update count and shorten the title when space runs out.
-		titleWidth := m.width - hintWidth - 5 - runewidth.StringWidth(updates)
-		label = fit(title, titleWidth, true) + updates
+		label = fit(title, labelWidth-runewidth.StringWidth(updates), true) + updates
 	}
-	c.put(m.height-1, 0, fit(label, max(0, m.width-hintWidth-3), true), "title", max(0, m.width-hintWidth-2), 0)
-	c.put(m.height-1, max(0, m.width-hintWidth-2), fit(hint, hintWidth, true), "notice", hintWidth+2, 0)
+	c.put(y, inset, fit(label, labelWidth, true), "title", labelWidth, 0)
+	c.put(y, inset+width-hintWidth, fit(hint, hintWidth, true), "notice", hintWidth, 0)
 }
 
 type rect struct{ x, y, width, height int }
