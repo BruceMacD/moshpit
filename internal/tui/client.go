@@ -54,7 +54,9 @@ func (c *client) receive() tea.Msg {
 	return event
 }
 
-func (c *client) Init() tea.Cmd { return tea.Batch(c.model.Init(), c.receive) }
+func (c *client) Init() tea.Cmd {
+	return tea.Batch(c.model.Init(), c.receive, tea.RequestBackgroundColor)
+}
 
 func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if lost, ok := msg.(disconnected); ok {

@@ -17,7 +17,8 @@ func TestFencedCodeInTranscript(t *testing.T) {
 			m.chat().Messages = []session.Message{{Role: role, Text: source}}
 			c := newCanvas(m.width, m.height, m.theme)
 			m.transcript(c)
-			x, y := m.conversationX(), transcriptTop+2
+			x, _ := m.codeBounds()
+			y := transcriptTop + 2
 			if role == "user" {
 				y++
 			}
@@ -36,6 +37,23 @@ func TestFencedCodeInTranscript(t *testing.T) {
 				t.Fatalf("message changed to %q", got)
 			}
 		})
+	}
+}
+
+func TestFramedCodeWrapsBeforeBorder(t *testing.T) {
+	m := resized(testModel(), 80, 24)
+	m.focus = focusChat
+	width := m.width - m.sidebarWidth - 2
+	line := strings.Repeat("x", width-2) + "界"
+	m.chat().Messages = []session.Message{{Role: "agent", Text: "```text\n" + line + "next\n```"}}
+	rows := plainRows(m)
+	if !strings.HasSuffix(rows[transcriptTop+1], "│"+line+"│") || !strings.Contains(rows[transcriptTop+2], "│next") {
+		t.Fatalf("frame clipped code: %q", rows[transcriptTop+1:transcriptTop+3])
+	}
+	// The same pane width without a sidebar has two more usable columns.
+	m = resized(m, width+2, 24)
+	if got := m.transcriptLines()[1].text; got != line+"ne" {
+		t.Fatalf("stale wrapping after switching to single-pane mode: %q", got)
 	}
 }
 

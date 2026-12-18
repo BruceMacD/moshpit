@@ -22,7 +22,7 @@ To work in a different directory, build with `go build -o pit ./cmd/pit` and run
 
 On first launch, Pit creates `~/.moshpit/colors.json` with a palette based on Rex’s **Merino Dark** theme. Edit the `#RRGGBB` values and reopen the UI to apply them. No server restart is needed. Omitted colors use the defaults.
 
-`metadata` colors the session details above the draft, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
+The sidebar, chat and footer use your terminal background. Sent messages are slightly lighter. If the terminal doesn't report its background, Pit uses `pane` to calculate that tint. `border` colors the thin outlines around the sidebar and chat. `metadata` colors the session details above the draft, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
 
 ## Background server
 
@@ -52,7 +52,7 @@ The server saves messages, tool activity, native resume state, drafts, favorites
 
 The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy OMP chats and chats for placeholder projects stay out of the sidebar.
 
-Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap anywhere in the shaded **← Chats** header or press `Tab` to return to the list.
+Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap anywhere in the **← Chats** header or press `Tab` to return to the list.
 
 Prompts and replies render Markdown, including lists, tables and links. Code blocks show their original fences and language labels, with syntax highlighting for recognized languages. `Ctrl+K` copies only the code from the last block at or above your scroll position, preserving tabs and original line breaks.
 
@@ -73,7 +73,7 @@ The footer briefly shows **Copied code** when the local clipboard tool succeeds.
 | `j`, `k`, or arrows | Select a chat |
 | `Enter` | Open the selected chat and focus the composer |
 | `[` and `]` | Resize the sidebar |
-| Drag the gap between the sidebar and the conversation | Resize the sidebar. A line marks the edge while you drag. |
+| Drag the gap between the outlined panes | Resize the sidebar. A line marks the edge while you drag. |
 | Click a chat | Select and open it, with keyboard focus in the sidebar |
 | Scroll wheel or swipe | Scroll the conversation |
 | Click outside a dialog | Close it |

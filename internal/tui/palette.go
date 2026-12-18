@@ -29,7 +29,8 @@ func (c *ink) UnmarshalText(text []byte) error {
 }
 
 type palette struct {
-	Window, Pane, Sidebar, Input, Selection    ink
+	Window, Sidebar                            ink // Older palettes specified fills for the divider and chat list.
+	Border, Pane, Input, Selection             ink
 	Text, Title, Muted, Subtle                 ink
 	InputText, Placeholder, Metadata, Activity ink
 	Accent, Notice, Heading, Link, InlineCode  ink
