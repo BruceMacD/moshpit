@@ -20,6 +20,7 @@ import (
 
 type Event struct {
 	Kind, Text, SessionID string
+	ToolID, Step          string // Live activity only, not part of the transcript.
 }
 
 type Request struct {
@@ -120,21 +121,27 @@ func (l *limitedLog) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func toolCall(name string, input json.RawMessage) Event {
+func toolCall(id, name string, input json.RawMessage) Event {
 	var args struct {
-		Description, Command, Path, Pattern, URL string
-		FilePath                                 string `json:"file_path"`
+		Description, Command, Path, Pattern, URL, Query string
+		FilePath                                        string `json:"file_path"`
+		Intent                                          string `json:"i"`
 	}
 	_ = json.Unmarshal(input, &args)
-	for _, value := range []string{args.Description, args.FilePath, args.Path, args.Command, args.Pattern, args.URL} {
+	e := Event{Kind: "tool", ToolID: id, Text: name, Step: args.Intent}
+	if e.Step == "" {
+		e.Step = args.Description
+	}
+	for _, value := range []string{args.Description, args.FilePath, args.Path, args.Command, args.Pattern, args.URL, args.Query} {
 		if value != "" {
-			return Event{Kind: "tool", Text: name + " " + value}
+			e.Text += " " + value
+			break
 		}
 	}
-	return Event{Kind: "tool", Text: name}
+	return e
 }
 
-func toolResult(text string, failed bool) Event {
+func toolResult(id, text string, failed bool) Event {
 	text = strings.TrimSpace(strings.ReplaceAll(ansi.Strip(text), "\t", "    "))
 	if len(text) > 8192 {
 		text = strings.ToValidUTF8(text[:8192], "") + "\n…"
@@ -142,7 +149,7 @@ func toolResult(text string, failed bool) Event {
 	if failed {
 		text = "Failed: " + text
 	}
-	return Event{Kind: "result", Text: text}
+	return Event{Kind: "result", ToolID: id, Text: text}
 }
 
 // Some versions send only completed blocks, others stream deltas first.

@@ -12,7 +12,7 @@ Install and sign in to the CLIs you want to use. Pit finds `claude`, `codex`, an
 
 The welcome screen doubles as the **New session** screen. Choose a project, harness, model and optional worktree, then select `Start`. The first prompt names the chat. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 
-While an agent generates a reply, a spinner and elapsed time appear above the input. The top row of the input shows the agent, model and workspace.
+The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run. The top row of the input shows the agent, model and workspace.
 
 To work in a different directory, build with `go build -o pit ./cmd/pit` and run the binary from that directory. The welcome screen lists the current project first, followed by previously opened projects.
 

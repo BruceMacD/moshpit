@@ -54,15 +54,17 @@ func (w wire) claudeStream(emit func(Event)) error {
 			Errors    []string
 			Message   struct {
 				Content []struct {
-					Type, Text, Thinking, Name string
-					Input, Content             json.RawMessage
-					IsError                    bool `json:"is_error"`
+					Type, Text, Thinking, Name, ID string
+					ToolUseID                      string `json:"tool_use_id"`
+					Input, Content                 json.RawMessage
+					IsError                        bool `json:"is_error"`
 				}
 			}
 			Event struct {
 				Type  string
 				Index int
 				Delta struct{ Type, Text, Thinking string }
+				Block struct{ Type string } `json:"content_block"`
 			}
 		}
 		if err := w.Decode(&frame); err != nil {
@@ -94,6 +96,9 @@ func (w wire) claudeStream(emit func(Event)) error {
 			if strings.HasPrefix(frame.Event.Type, "content_block_") {
 				blockIndex = frame.Event.Index
 			}
+			if frame.Event.Type == "content_block_start" && frame.Event.Block.Type == "thinking" {
+				emit(Event{Kind: "thinking"})
+			}
 			if frame.Event.Type != "content_block_delta" {
 				continue
 			}
@@ -122,7 +127,7 @@ func (w wire) claudeStream(emit func(Event)) error {
 				case "thinking":
 					pending.complete(key, "thinking", block.Thinking, emit)
 				case "tool_use":
-					emit(toolCall(block.Name, block.Input))
+					emit(toolCall(block.ID, block.Name, block.Input))
 				case "tool_result":
 					var output string
 					if json.Unmarshal(block.Content, &output) != nil {
@@ -132,7 +137,7 @@ func (w wire) claudeStream(emit func(Event)) error {
 							output += part.Text + "\n"
 						}
 					}
-					emit(toolResult(output, block.IsError))
+					emit(toolResult(block.ToolUseID, output, block.IsError))
 				}
 			}
 		case "result":

@@ -2,6 +2,7 @@
 package session
 
 import (
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -39,6 +40,39 @@ type Message struct {
 	Text string
 }
 
+// Step describes the activity without echoing reasoning, reply text or tool output.
+func (m Message) Step() string {
+	switch m.Role {
+	case "thinking":
+		return "Thinking"
+	case "agent":
+		return "Writing reply"
+	case "tool":
+		name, arg, _ := strings.Cut(m.Text, " ")
+		tool := strings.ToLower(name)
+		action := toolActions[tool]
+		if action == "" || arg == "" {
+			return PromptTitle("Using " + m.Text)
+		}
+		switch tool {
+		case "read", "write", "edit", "multiedit":
+			if filepath.IsAbs(arg) {
+				arg = filepath.Base(arg)
+			}
+		}
+		return PromptTitle(action + " " + arg)
+	}
+	return "Generating"
+}
+
+var toolActions = map[string]string{
+	"read": "Reading", "write": "Writing", "edit": "Editing", "multiedit": "Editing",
+	"bash": "Running", "run": "Running", "ls": "Listing",
+	"grep": "Searching for", "glob": "Searching for", "find": "Searching for",
+	"search": "Searching for", "websearch": "Searching for",
+	"webfetch": "Fetching", "fetch": "Fetching",
+}
+
 type Approval struct {
 	ID   int
 	Text string
@@ -61,6 +95,7 @@ type Chat struct {
 	Unread       bool
 	RunID        int
 	RunStartedAt time.Time `json:",omitzero"` // Live run only; runs do not survive a server restart.
+	RunStep      string    `json:",omitempty"`
 	SessionID    string
 	Approval     *Approval
 }

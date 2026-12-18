@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,30 @@ import (
 type run struct {
 	cancel context.CancelFunc
 	reply  chan bool
+	tools  []activeTool
+}
+
+type activeTool struct{ id, step string }
+
+// Parallel tools may finish out of order, including with no output at all.
+func (r *run) step(e harness.Event, msg session.Message) string {
+	switch e.Kind {
+	case "tool":
+		step := session.PromptTitle(e.Step)
+		if step == "" {
+			step = msg.Step()
+		}
+		if e.ToolID != "" {
+			r.tools = append(r.tools, activeTool{e.ToolID, step})
+		}
+		return step
+	case "result":
+		r.tools = slices.DeleteFunc(r.tools, func(t activeTool) bool { return t.id == e.ToolID })
+		if n := len(r.tools); n > 0 {
+			return r.tools[n-1].step
+		}
+	}
+	return msg.Step()
 }
 
 func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
@@ -136,6 +161,7 @@ func collect(first harness.Event, events <-chan harness.Event) []harness.Event {
 func (s *server) apply(c *session.Chat, events []harness.Event) {
 	var delta session.Chat
 	persist := false
+	r := s.runs[c.RunID]
 	for _, e := range events {
 		switch e.Kind {
 		case "session":
@@ -152,13 +178,15 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 			if role == "text" {
 				role = "agent"
 			}
-			delta.Append(session.Message{Role: role, Text: e.Text})
+			msg := session.Message{Role: role, Text: e.Text}
+			c.RunStep = r.step(e, msg)
+			delta.Append(msg)
 		}
 	}
 	c.Append(delta.Messages...)
 	if persist {
 		s.flush()
-	} else {
+	} else if len(delta.Messages) > 0 || c.Approval != nil {
 		s.scheduleSave()
 	}
 	s.changed(c, "", delta.Messages...)
@@ -168,6 +196,7 @@ func (s *server) finish(c *session.Chat, err error) {
 	name := session.Agents[c.Agent].Name
 	c.Status, c.Approval, c.Unread = "done", nil, true
 	c.RunStartedAt = time.Time{}
+	c.RunStep = ""
 	notice := "✓ " + name + " finished"
 	var delta []session.Message
 	if err != nil {

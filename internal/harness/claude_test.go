@@ -16,6 +16,8 @@ func TestReadClaudeStreamNormalizesEvents(t *testing.T) {
 		`{"type":"stream_event","session_id":"claude-123","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}}`,
 		`{"type":"stream_event","session_id":"claude-123","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Considering"}}}`,
 		`{"type":"assistant","uuid":"tool-event","session_id":"claude-123","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"main.go"}}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"test","name":"Bash","input":{"command":"go test","description":"Checking the build"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"test","content":""}]}}`,
 		`{"type":"result","subtype":"success","is_error":false,"session_id":"claude-123"}`,
 	}, "\n")
 	var events []Event
@@ -30,9 +32,13 @@ func TestReadClaudeStreamNormalizesEvents(t *testing.T) {
 			got = append(got, event.Kind+":"+event.Text)
 		}
 	}
-	want := []string{"text:Hello", "thinking:Considering", "tool:Read main.go"}
+	want := []string{"text:Hello", "thinking:Considering", "tool:Read main.go", "tool:Bash Checking the build", "result:"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("events = %v, want %v", got, want)
+	}
+	call, result := events[len(events)-2], events[len(events)-1]
+	if call.Step != "Checking the build" || call.ToolID != "test" || result.ToolID != call.ToolID {
+		t.Fatalf("lost tool activity: %+v, %+v", call, result)
 	}
 }
 

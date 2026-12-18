@@ -11,9 +11,9 @@ import (
 )
 
 type piFrame struct {
-	Type, ID, Command, Method, Error, ToolName, Title string
-	Success, IsError                                  bool
-	Data                                              struct {
+	Type, ID, Command, Method, Error, ToolName, ToolCallID, Title string
+	Success, IsError                                              bool
+	Data                                                          struct {
 		SessionFile, SessionID, Disposition string
 		IsStreaming, IsCompacting           bool
 		Models                              []struct{ Provider, ID string }
@@ -110,6 +110,8 @@ func (w wire) piTurn(emit func(Event)) error {
 		case "message_update":
 			u := f.AssistantMessageEvent
 			switch u.Type {
+			case "thinking_start":
+				emit(Event{Kind: "thinking"})
 			case "text_delta", "thinking_delta":
 				pending.delta(strconv.Itoa(u.ContentIndex), strings.TrimSuffix(u.Type, "_delta"), u.Delta, emit)
 			}
@@ -137,13 +139,13 @@ func (w wire) piTurn(emit func(Event)) error {
 				}
 			}
 		case "tool_execution_start":
-			emit(toolCall(f.ToolName, f.Args))
+			emit(toolCall(f.ToolCallID, f.ToolName, f.Args))
 		case "tool_execution_end":
 			var output strings.Builder
 			for _, part := range f.Result.Content {
 				output.WriteString(part.Text + "\n")
 			}
-			emit(toolResult(output.String(), f.IsError))
+			emit(toolResult(f.ToolCallID, output.String(), f.IsError))
 		case "agent_settled":
 			if err := w.Encode(object{"id": "settled", "type": "get_state"}); err != nil {
 				return err
