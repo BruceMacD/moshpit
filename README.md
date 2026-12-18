@@ -46,6 +46,8 @@ The CLI's own permissions apply. When Claude asks to use a tool, Codex requests 
 
 The sidebar lists pinned chats first, followed by recent chats from newest to oldest. Pit opens **New session** when there are no saved chats to show.
 
+Text fades at the top or bottom of the conversation when there’s more to scroll to. Long titles fade at the right edge of the sidebar. On terminals with fewer than 256 colors, titles use an ellipsis instead and the conversation stays at full brightness.
+
 A blank chat is private to the terminal that opened it. Leave it empty and it disappears when you return to the list, start another session, or disconnect. Sending a prompt, keeping a nonblank draft, or pinning the chat saves it in history. Pit never removes a Git worktree when you leave a blank chat.
 
 The server saves messages, tool activity, native resume state, drafts, favorites, pins, unread status, and layout in SQLite. It saves prompts before starting an agent, records native session identifiers as they arrive, checkpoints streamed text, and flushes on completion and shutdown.
