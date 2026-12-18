@@ -101,7 +101,7 @@ func TestPiProtocol(t *testing.T) {
 read -r prompt
 echo '{"type":"response","id":"prompt","command":"prompt","success":true}'
 read -r accepted
-echo '{"type":"response","id":"accepted","success":true,"data":{"isStreaming":true}}'
+echo '{"type":"response","id":"accepted","success":true,"data":{"isStreaming":true,"model":{"provider":"custom"}}}'
 cat <<'EVENTS'
 {"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"retrying"}}
 {"type":"agent_end"}
@@ -134,7 +134,7 @@ printf '{"type":"response","id":"settled","success":true,"data":{"sessionFile":"
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"tool:read main.go", "result:package main", "text:Hello", "text: world", "session:" + path}
+	want := []string{"provider:custom", "tool:read main.go", "result:package main", "text:Hello", "text: world", "session:" + path}
 	if !slices.Equal(got, want) {
 		t.Fatalf("events = %q", got)
 	}

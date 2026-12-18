@@ -16,6 +16,7 @@ type piFrame struct {
 	Data                                                          struct {
 		SessionFile, SessionID, Disposition string
 		IsStreaming, IsCompacting           bool
+		Model                               struct{ Provider string }
 		Models                              []struct{ Provider, ID string }
 	}
 	AssistantMessageEvent struct {
@@ -67,11 +68,15 @@ func runPi(ctx context.Context, req Request, emit func(Event)) error {
 	}
 	return runCLI(ctx, req.Directory, "pi", args, func(w wire) error {
 		w.approve = req.Approve
-		if err := w.Encode(object{"id": "prompt", "type": "prompt", "message": req.Prompt}); err != nil {
-			return err
-		}
-		return w.piTurn(emit)
+		return w.piPrompt(req.Prompt, emit)
 	})
+}
+
+func (w wire) piPrompt(prompt string, emit func(Event)) error {
+	if err := w.Encode(object{"id": "prompt", "type": "prompt", "message": prompt}); err != nil {
+		return err
+	}
+	return w.piTurn(emit)
 }
 
 func (w wire) piTurn(emit func(Event)) error {
@@ -93,6 +98,11 @@ func (w wire) piTurn(emit func(Event)) error {
 					return err
 				}
 			case "accepted", "settled":
+				if f.ID == "accepted" {
+					// Default can resolve to a provider loaded by a project extension.
+					// The title process starts elsewhere and must not guess it.
+					emit(Event{Kind: "provider", Text: f.Data.Model.Provider})
+				}
 				// Pi advertises a path before it writes the first assistant
 				// message. A cancelled first turn must not pin a nonexistent file.
 				file := f.Data.SessionFile
@@ -154,25 +164,30 @@ func (w wire) piTurn(emit func(Event)) error {
 	}
 }
 
+func (w wire) piCall(command object) (piFrame, error) {
+	command["id"] = command["type"]
+	if err := w.Encode(command); err != nil {
+		return piFrame{}, err
+	}
+	for {
+		f, err := w.nextPi()
+		if err != nil || f.ID == command["id"] {
+			return f, err
+		}
+	}
+}
+
 func piModels(ctx context.Context, dir string) ([]string, error) {
 	var models []string
 	err := runCLI(ctx, dir, "pi", []string{"--mode", "rpc", "--no-session"}, func(w wire) error {
-		if err := w.Encode(object{"id": "models", "type": "get_available_models"}); err != nil {
+		f, err := w.piCall(object{"type": "get_available_models"})
+		if err != nil {
 			return err
 		}
-		for {
-			f, err := w.nextPi()
-			if err != nil {
-				return err
-			}
-			if f.ID != "models" {
-				continue
-			}
-			for _, entry := range f.Data.Models {
-				models = append(models, entry.Provider+"/"+entry.ID)
-			}
-			return nil
+		for _, entry := range f.Data.Models {
+			models = append(models, entry.Provider+"/"+entry.ID)
 		}
+		return nil
 	})
 	return models, err
 }

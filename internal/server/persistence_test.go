@@ -27,6 +27,8 @@ func (r testRunner) Run(ctx context.Context, req harness.Request, emit func(harn
 	return r(ctx, req, emit)
 }
 
+func (testRunner) Title(context.Context, int, string, string) string { return "" }
+
 type instance struct {
 	addr string
 	path string

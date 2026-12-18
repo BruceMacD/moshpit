@@ -31,6 +31,8 @@ type Request struct {
 
 type Runner interface {
 	Run(context.Context, Request, func(Event)) error
+	// Title returns an empty string if the first prompt cannot be summarized.
+	Title(ctx context.Context, agent int, provider, prompt string) string
 }
 
 type Local struct{}

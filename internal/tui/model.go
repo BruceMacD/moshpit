@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 	"pit/internal/session"
 )
 
@@ -51,6 +52,7 @@ type model struct {
 	sidebarWidth      int
 	submitting        int
 	glow              *chatGlow
+	typingTitles      map[int]titleReveal
 	lowColor          bool
 	theme             *theme
 	form              sessionForm
@@ -114,6 +116,36 @@ func (m *model) glowChat(c *chat) tea.Cmd {
 	return m.glow.tick()
 }
 
+const titleInterval = 25 * time.Millisecond
+
+type titleTick time.Time
+
+type titleReveal struct {
+	title string
+	end   int
+	next  time.Time
+}
+
+func tickTitles() tea.Cmd {
+	return tea.Tick(titleInterval, func(now time.Time) tea.Msg { return titleTick(now) })
+}
+
+// Advance by elapsed time so a slow frame doesn't delay the rest of the title.
+func (r *titleReveal) advance(now time.Time) {
+	for r.end < len(r.title) && !now.Before(r.next) {
+		cluster, _ := ansi.FirstGraphemeCluster(r.title[r.end:], ansi.GraphemeWidth)
+		r.end += len(cluster)
+		r.next = r.next.Add(titleInterval)
+	}
+}
+
+func (m *model) displayTitle(c *chat) string {
+	if r, ok := m.typingTitles[c.ID]; ok && m.focus != focusSearch {
+		return r.title[:r.end]
+	}
+	return c.Title
+}
+
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 type spinnerMsg time.Time
@@ -133,6 +165,21 @@ func (m model) Init() tea.Cmd {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if now, ok := msg.(titleTick); ok {
+		for id, r := range m.typingTitles {
+			r.advance(time.Time(now))
+			if r.end == len(r.title) {
+				delete(m.typingTitles, id)
+			} else {
+				m.typingTitles[id] = r
+			}
+		}
+		if len(m.typingTitles) == 0 {
+			m.typingTitles = nil
+			return m, nil
+		}
+		return m, tickTitles()
+	}
 	var cmd tea.Cmd
 	before := m.preferences()
 	count := len(m.chats)
@@ -193,7 +240,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Kind == session.Stopped {
 			return m, tea.Quit
 		}
+		typing := m.typingTitles != nil
 		m.apply(msg)
+		if !typing && m.typingTitles != nil {
+			cmd = tickTitles()
+		}
 	case copyResult:
 		if f := m.copyFeedback; f == msg.feedback {
 			if msg.err != nil {
@@ -633,6 +684,7 @@ func (m *model) openSelectedChat() {
 }
 
 func (m *model) removeChat(index int) {
+	delete(m.typingTitles, m.chats[index].ID)
 	position := slices.Index(m.visibleChats(), index)
 	m.chats = slices.Delete(m.chats, index, index+1)
 	if index < m.selected {

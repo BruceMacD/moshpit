@@ -18,12 +18,16 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 		args = append(args, "--resume", req.SessionID)
 	}
 	return runCLI(ctx, req.Directory, "claude", args, func(w wire) error {
-		if err := w.Encode(object{"type": "user", "message": object{"role": "user", "content": req.Prompt}}); err != nil {
-			return err
-		}
 		w.approve = req.Approve
-		return w.claudeStream(emit)
+		return w.claudePrompt(req.Prompt, emit)
 	})
+}
+
+func (w wire) claudePrompt(prompt string, emit func(Event)) error {
+	if err := w.Encode(object{"type": "user", "message": object{"role": "user", "content": prompt}}); err != nil {
+		return err
+	}
+	return w.claudeStream(emit)
 }
 
 func claudeModel(model string) string {

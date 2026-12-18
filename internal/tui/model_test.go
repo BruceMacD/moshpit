@@ -233,6 +233,65 @@ func TestNewChatAppearsImmediatelyAndStaysThroughSubmit(t *testing.T) {
 	check("Check the cache")
 }
 
+func TestSummaryTypesAcrossTitleSurfaces(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	const title = "E\u0301crire 日本語"
+	c := session.Chat(*m.chat())
+	c.Title, c.Messages = title, nil
+	updated, cmd := m.Update(session.Event{Kind: session.Changed, Chat: &c})
+	m = updated.(model)
+	if cmd == nil || !m.chat().matches("日本語") {
+		t.Fatal("expected animation with the full title already searchable")
+	}
+	check := func(prefix string) {
+		t.Helper()
+		rows := plainRows(m)
+		if !strings.Contains(rows[m.sidebarRows()[0].y], prefix) || !strings.Contains(rows[panePadding], prefix) ||
+			!strings.Contains(strings.Join(rows, "\n"), "PIT  /  "+prefix) || m.displayTitle(m.chat()) != prefix {
+			t.Fatalf("expected synchronized title %q:\n%s", prefix, strings.Join(rows, "\n"))
+		}
+	}
+	check("E\u0301")
+	next := m.typingTitles[c.ID].next
+	updated, _ = m.Update(titleTick(next.Add(2 * titleInterval)))
+	m = updated.(model)
+	change(&m, m.selected, "done")
+	check("E\u0301cri")
+	m.width = 54
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "E\u0301cri") {
+		t.Fatal("mobile header lost the partial title")
+	}
+	m.width = 120
+	updated, cmd = m.Update(titleTick(next.Add(time.Second)))
+	m = updated.(model)
+	check(title)
+	if cmd != nil {
+		t.Fatal("animation continued after revealing the title")
+	}
+}
+
+func TestConcurrentTitleChangesSkipDrafts(t *testing.T) {
+	m := testModel()
+	for i, title := range []string{"Refresh credentials", "Resolve boundary", "Remote draft"} {
+		c := session.Chat(m.chats[i])
+		c.Title, c.Messages = title, nil
+		updated, _ := m.Update(session.Event{Kind: session.Changed, Chat: &c})
+		m = updated.(model)
+	}
+	if m.displayTitle(&m.chats[2]) != "Remote draft" {
+		t.Fatal("remote draft was animated")
+	}
+	next := m.typingTitles[2].next
+	updated, _ := m.Update(session.Event{Kind: session.Deleted, ID: 1})
+	m = updated.(model)
+	updated, _ = m.Update(titleTick(next))
+	m = updated.(model)
+	if m.displayTitle(&m.chats[0]) != "Re" || len(m.typingTitles) != 1 {
+		t.Fatal("deleting the first chat interrupted another chat's title")
+	}
+}
+
 func TestNewChatGlowFadesInPlace(t *testing.T) {
 	m := testModel()
 	press(&m, "n")

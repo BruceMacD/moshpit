@@ -68,10 +68,14 @@ func (w wire) codexCall(id int, method string, params object, result any) error 
 	}
 }
 
-func withCodex(ctx context.Context, dir string, fn func(wire) error) error {
+func withCodex(ctx context.Context, dir string, isolated bool, fn func(wire) error) error {
 	return runCLI(ctx, dir, "codex", []string{"app-server"}, func(w wire) error {
-		info := object{"name": "pit", "title": "Pit", "version": "0.1.0"}
-		if err := w.codexCall(0, "initialize", object{"clientInfo": info}, &struct{}{}); err != nil {
+		init := object{"clientInfo": object{"name": "pit", "title": "Pit", "version": "0.1.0"}}
+		if isolated {
+			// Only title threads need the experimental empty environment list.
+			init["capabilities"] = object{"experimentalApi": true}
+		}
+		if err := w.codexCall(0, "initialize", init, &struct{}{}); err != nil {
 			return err
 		}
 		if err := w.Encode(object{"method": "initialized", "params": object{}}); err != nil {
@@ -82,7 +86,7 @@ func withCodex(ctx context.Context, dir string, fn func(wire) error) error {
 }
 
 func runCodex(ctx context.Context, req Request, emit func(Event)) error {
-	return withCodex(ctx, req.Directory, func(w wire) error {
+	return withCodex(ctx, req.Directory, false, func(w wire) error {
 		w.approve = req.Approve
 		method := "thread/start"
 		params := object{"cwd": req.Directory}
@@ -94,24 +98,30 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 			params["threadId"] = req.SessionID
 			params["excludeTurns"] = true
 		}
-		var result struct{ Thread struct{ ID string } }
-		if err := w.codexCall(1, method, params, &result); err != nil {
-			return err
-		}
-		thread := result.Thread.ID
-		if thread == "" {
-			return errors.New("missing Codex thread ID")
-		}
-		emit(Event{Kind: "session", SessionID: thread})
-		turn := object{"threadId": thread, "input": []object{{"type": "text", "text": req.Prompt}}}
+		turn := object{}
 		if req.Model != "" {
 			turn["model"] = req.Model
 		}
-		if err := w.Encode(object{"id": 2, "method": "turn/start", "params": turn}); err != nil {
-			return err
-		}
-		return w.codexTurn(thread, emit)
+		return w.codexPrompt(method, params, turn, req.Prompt, emit)
 	})
+}
+
+func (w wire) codexPrompt(method string, params, turn object, prompt string, emit func(Event)) error {
+	var result struct{ Thread struct{ ID string } }
+	if err := w.codexCall(1, method, params, &result); err != nil {
+		return err
+	}
+	thread := result.Thread.ID
+	if thread == "" {
+		return errors.New("missing Codex thread ID")
+	}
+	emit(Event{Kind: "session", SessionID: thread})
+	turn["threadId"] = thread
+	turn["input"] = []object{{"type": "text", "text": prompt}}
+	if err := w.Encode(object{"id": 2, "method": "turn/start", "params": turn}); err != nil {
+		return err
+	}
+	return w.codexTurn(thread, emit)
 }
 
 type codexTurn struct {
@@ -231,29 +241,36 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 
 func codexModels(ctx context.Context, dir string) ([]string, error) {
 	var models []string
-	err := withCodex(ctx, dir, func(w wire) error {
-		params := object{}
-		for id := 1; ; id++ {
-			var page struct {
-				Data []struct {
-					Model  string
-					Hidden bool
-				}
-				NextCursor string
-			}
-			if err := w.codexCall(id, "model/list", params, &page); err != nil {
-				return err
-			}
-			for _, entry := range page.Data {
-				if !entry.Hidden && entry.Model != "" {
-					models = append(models, entry.Model)
-				}
-			}
-			if page.NextCursor == "" {
-				return nil
-			}
-			params["cursor"] = page.NextCursor
-		}
+	err := withCodex(ctx, dir, false, func(w wire) error {
+		var err error
+		models, err = w.codexModels()
+		return err
 	})
 	return models, err
+}
+
+func (w wire) codexModels() ([]string, error) {
+	var models []string
+	params := object{}
+	for id := 1; ; id++ {
+		var page struct {
+			Data []struct {
+				Model  string
+				Hidden bool
+			}
+			NextCursor string
+		}
+		if err := w.codexCall(id, "model/list", params, &page); err != nil {
+			return nil, err
+		}
+		for _, entry := range page.Data {
+			if !entry.Hidden && entry.Model != "" {
+				models = append(models, entry.Model)
+			}
+		}
+		if page.NextCursor == "" {
+			return models, nil
+		}
+		params["cursor"] = page.NextCursor
+	}
 }
