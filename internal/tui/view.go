@@ -29,6 +29,7 @@ type canvas struct {
 	theme    *theme
 	bg       surface
 	glow     uint8
+	fade     uint8
 	inputX   int
 	inputY   int
 	hasInput bool
@@ -68,7 +69,7 @@ func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spa
 	if available <= 0 {
 		return
 	}
-	style := c.theme.id(styleKey{role: role, agent: agentIndex, bg: c.bg, glow: c.glow})
+	style := c.theme.id(styleKey{role: role, agent: agentIndex, bg: c.bg, glow: c.glow, fade: c.fade})
 	column := 0
 	for len(text) > 0 && column < available {
 		cluster, charWidth := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
@@ -90,8 +91,12 @@ func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spa
 		c.rows[y][left+column] = cell{text: " ", style: style}
 	}
 	for _, span := range spans {
+		id := span.style
+		if c.fade != 0 {
+			id = c.theme.faded(id, c.fade)
+		}
 		for col := span.start; col < min(span.end, available); col++ {
-			c.rows[y][left+col].style = span.style
+			c.rows[y][left+col].style = id
 		}
 	}
 }
@@ -299,7 +304,12 @@ func (m model) sidebar(c *canvas) {
 		if chat.Unread {
 			titleWidth = right - 7 - markWidth
 		}
-		item.put(row.y, 0, "  "+mark+pin+fit(m.displayTitle(&chat), titleWidth, true), titleRole, right, 0)
+		title := m.displayTitle(&chat)
+		visible := fit(title, titleWidth, m.lowColor)
+		item.put(row.y, 0, "  "+mark+pin+visible, titleRole, right, 0)
+		if !m.lowColor && visible != "" && len(visible) < len(title) {
+			item.fadeTitle(row.y, 3+markWidth, ansi.StringWidth(visible))
+		}
 		item.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
 		item.put(row.y, 2+markWidth, pin, "muted", 1, 0)
 		statusRole := "muted"
@@ -336,6 +346,25 @@ func (m model) sidebar(c *canvas) {
 		for y := range m.statusY() {
 			c.put(y, right, "│", "accent", 1, 0)
 		}
+	}
+}
+
+// Walk back by whole graphemes so a double-width glyph gets one shade.
+func (c *canvas) fadeTitle(y, start, width int) {
+	row := c.rows[y][start : start+width]
+	for _, fade := range [...]uint8{100, 80, 63, 44, 26, 11} {
+		if len(row) == 0 {
+			break
+		}
+		i := len(row) - 1
+		for i > 0 && row[i].text == "" {
+			i--
+		}
+		style := c.theme.faded(row[i].style, fade)
+		for j := i; j < len(row); j++ {
+			row[j].style = style
+		}
+		row = row[:i]
 	}
 }
 
@@ -461,8 +490,9 @@ func (m model) mobileHeaderHeight() int {
 		return 0
 	}
 	if m.form.open {
-		// Keep eight rows of controls and one row for notices.
-		return max(1, min(transcriptTop, m.height-9))
+		// The form keeps padding below its two header rows when space allows.
+		const formHeader = 2 + 2*panePadding
+		return max(1, min(formHeader, m.height-9)) // Reserve eight controls and a notice.
 	}
 	return transcriptTop
 }
@@ -519,25 +549,38 @@ func (m model) transcript(c *canvas) {
 	codeX, codeWidth := m.codeBounds()
 	lines := m.transcriptLines()
 	scroll := m.scrollOffset()
-	for i := scroll; i < len(lines); i++ {
+	end := min(len(lines), scroll+max(0, m.paneBottom()-transcriptTop+1))
+	// Trailing padding or a hidden composer alone isn't more transcript.
+	more := !m.lowColor && slices.ContainsFunc(lines[end:], func(l transcriptLine) bool { return l.text != "" })
+	edge := [...]uint8{100, 65, 30}
+	// On very short screens, keep at least one transcript row readable.
+	if end-scroll <= 2 {
+		edge[0] = 65
+	}
+	body := *c
+	for i := scroll; i < end; i++ {
 		y := transcriptTop + i - scroll
-		if y > m.paneBottom() {
-			break
+		body.fade = 0
+		if !m.lowColor && scroll > 0 && i-scroll < len(edge) {
+			body.fade = edge[i-scroll]
+		}
+		if more && end-1-i < len(edge) {
+			body.fade = max(body.fade, edge[end-1-i])
 		}
 		line := lines[i]
 		switch {
 		case line.code != nil:
-			c.put(y, codeX, line.text, line.role, codeWidth, 0, line.spans...)
+			body.put(y, codeX, line.text, line.role, codeWidth, 0, line.spans...)
 		case line.role == "user" || line.role == "userMuted":
-			c.band(y, x, x+margin, line.text, line.role, line.spans...)
+			body.band(y, x, x+margin, line.text, line.role, line.spans...)
 		default:
-			c.put(y, x+margin, line.text, line.role, inner, 0, line.spans...)
+			body.put(y, x+margin, line.text, line.role, inner, 0, line.spans...)
 		}
 	}
 }
 
 // transcriptTop is the first screen row of the scrolling conversation body.
-const transcriptTop = 4
+const transcriptTop = 3
 
 // Both panes have the same inset from the top edge and the footer.
 const panePadding = 1

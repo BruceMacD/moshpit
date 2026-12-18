@@ -23,6 +23,7 @@ type styleKey struct {
 	token    chroma.TokenType
 	bg       surface
 	glow     uint8
+	fade     uint8
 	markdown markdownStyle
 }
 
@@ -34,7 +35,10 @@ type theme struct {
 	styles []ansiStyle
 }
 
-type ansiStyle struct{ prefix, suffix string }
+type ansiStyle struct {
+	key            styleKey
+	prefix, suffix string
+}
 
 func newTheme(p palette) *theme {
 	return &theme{colors: p, ids: make(map[styleKey]int)}
@@ -53,6 +57,13 @@ func (t *theme) id(key styleKey) int {
 	return id
 }
 
+// Derive a faded style without modifying the cached transcript spans.
+func (t *theme) faded(id int, percent uint8) int {
+	key := t.styles[id].key
+	key.fade = percent
+	return t.id(key)
+}
+
 // A terminal can reply after the first frame. Preserve the style IDs already
 // stored in wrapped Markdown and syntax-highlighted code.
 func (t *theme) setBackground(bg color.Color) {
@@ -60,7 +71,7 @@ func (t *theme) setBackground(bg color.Color) {
 	p := &t.colors.Pane
 	p.R, p.G, p.B = byte(r>>8), byte(g>>8), byte(b>>8)
 	for key, id := range t.ids {
-		if key.role == "user" || key.role == "userMuted" || key.glow != 0 {
+		if key.role == "user" || key.role == "userMuted" || key.glow != 0 || key.fade != 0 {
 			t.styles[id] = t.render(key)
 		}
 	}
@@ -74,9 +85,23 @@ func (t *theme) render(key styleKey) ansiStyle {
 	if key.token != 0 {
 		style = t.colors.syntaxStyle(style, key.token)
 	}
+	if key.fade != 0 {
+		bg, ok := style.GetBackground().(ink)
+		if !ok {
+			bg = t.colors.Pane
+		}
+		fg := style.GetForeground().(ink)
+		style = style.Foreground(fg.blend(bg, key.fade))
+	}
 	rendered := style.Render("X")
 	marker := strings.IndexByte(rendered, 'X')
-	return ansiStyle{rendered[:marker], rendered[marker+1:]}
+	prefix := rendered[:marker]
+	if key.fade == 100 {
+		// Conceal also works over translucent backgrounds. The color match
+		// above is the fallback for terminals that ignore SGR 8.
+		prefix += "\x1b[8m"
+	}
+	return ansiStyle{key, prefix, rendered[marker+1:]}
 }
 
 func (base ink) blend(target ink, percent uint8) ink {
