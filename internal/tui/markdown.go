@@ -95,13 +95,14 @@ type markdownRenderer struct {
 
 func (m model) messageLines(message, role string, inner int, blocks map[codeBlock][]transcriptLine) []transcriptLine {
 	prefix := ""
-	if role == "input" {
+	if role == "user" {
 		prefix = strings.Repeat(" ", composerInset)
 	}
+	_, codeWidth := m.codeBounds()
 	r := markdownRenderer{
 		theme:  m.theme,
 		source: []byte(cleanContent(strings.ReplaceAll(message, "\r\n", "\n"))),
-		role:   role, width: inner - len(prefix), codeWidth: m.width - m.conversationX(), blocks: blocks,
+		role:   role, width: inner - len(prefix), codeWidth: codeWidth, blocks: blocks,
 	}
 	if m.lines != nil {
 		r.previous = m.lines.blocks
@@ -167,8 +168,8 @@ func (r *markdownRenderer) render(parent ast.Node, prefix string) {
 }
 
 func (r *markdownRenderer) muted() string {
-	if r.role == "input" {
-		return "inputMuted"
+	if r.role == "user" {
+		return "userMuted"
 	}
 	return "muted"
 }

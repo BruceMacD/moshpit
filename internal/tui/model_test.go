@@ -313,8 +313,8 @@ func TestNewChatGlowFadesInPlace(t *testing.T) {
 		bg := func(x, y int) color.RGBA {
 			return color.RGBAModel.Convert(screen.CellAt(x, y).Style.Bg).(color.RGBA)
 		}
-		got := bg(0, first)
-		if got != bg(m.sidebarRight()-1, first+1) || bg(0, first+2) != color.RGBAModel.Convert(m.theme.colors.Sidebar) {
+		got := bg(1, first)
+		if got != bg(m.sidebarRight()-2, first+1) || screen.CellAt(1, first+2).Style.Bg != nil {
 			t.Fatal("glow must cover only the two new chat lines")
 		}
 		return got
@@ -553,41 +553,73 @@ func TestPaneBackgrounds(t *testing.T) {
 	m := testModel()
 	m.focus = focusComposer
 	m.chat().Unread = true
+	// Simulate a terminal that doesn't answer the background query.
+	if err := m.theme.colors.Pane.UnmarshalText([]byte("#0D1117")); err != nil {
+		t.Fatal(err)
+	}
 	screen := uv.NewScreenBuffer(m.width, m.height)
 	uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
-	check := func(x, y int, bg surface) {
+	check := func(x, y int, want color.Color) {
 		t.Helper()
-		want := m.theme.colors.background(bg)
-		if got := screen.CellAt(x, y).Style.Bg; got == nil || color.RGBAModel.Convert(got) != color.RGBAModel.Convert(want) {
+		got := screen.CellAt(x, y).Style.Bg
+		if (got == nil) != (want == nil) || (got != nil && color.RGBAModel.Convert(got) != color.RGBAModel.Convert(want)) {
 			t.Fatalf("background at (%d, %d) = %v, want %v", x, y, got, want)
 		}
 	}
-	gap := m.sidebarWidth - 1
+	divider := m.sidebarRight()
 	selected := m.sidebarRows()[0].y
-	for y := range m.statusY() {
+	for y := 1; y < m.statusY()-1; y++ {
 		if y != selected && y != selected+1 {
-			check(gap-1, y, sidebarBG)
-		}
-		check(gap, y, windowBG)
-		if got := screen.CellAt(gap, y).Content; got != " " {
-			t.Fatalf("divider on row %d = %q, want a blank cell", y, got)
+			check(divider-2, y, nil)
 		}
 	}
-	// Icons, metadata and padding share the selected chat's background.
-	for x := range gap {
-		check(x, selected, selectionBG)
-		check(x, selected+1, selectionBG)
+	for x := 1; x < divider-1; x++ {
+		check(x, selected, m.theme.colors.Selection)
+		check(x, selected+1, m.theme.colors.Selection)
 	}
 	inputY := m.composerInputY()
-	for x := gap + 1; x < m.width; x++ {
+	for x := divider + 2; x < m.width-1; x++ {
 		for dy := -1; dy <= 1; dy++ {
-			check(x, transcriptTop+1+dy, inputBG)
-			check(x, inputY+dy, inputBG)
+			check(x, transcriptTop+1+dy, color.RGBA{22, 26, 32, 255})
+			check(x, inputY+dy, m.theme.colors.Input)
 		}
-		check(x, inputY-2, inputBG)
-		check(x, transcriptTop+3, paneBG)
+		check(x, inputY-2, m.theme.colors.Input)
+		check(x, transcriptTop+3, nil)
 	}
-	check(m.width-1, m.height-1, windowBG)
+	for x := range m.width {
+		if bg := screen.CellAt(x, m.statusY()).Style.Bg; bg != nil {
+			t.Fatalf("footer column %d sets background %v instead of inheriting the terminal's", x, bg)
+		}
+	}
+}
+
+func TestTerminalBackgroundRetintsCachedUserMessage(t *testing.T) {
+	m := testModel()
+	m.chat().Messages = []session.Message{
+		{Role: "user", Text: "**Example**\n```go\nvar n = 2\n```"},
+		{Role: "agent", Text: "**Response**"},
+	}
+	// The background response may arrive after we render the first frame.
+	m.View()
+	updated, _ := m.Update(tea.BackgroundColorMsg{Color: color.RGBA{30, 40, 50, 255}})
+	m = updated.(model)
+	screen := uv.NewScreenBuffer(m.width, m.height)
+	uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+	for i, line := range m.transcriptLines() {
+		if line.text == "" {
+			continue
+		}
+		for x := m.conversationX() + 1; x < m.width-1; x++ {
+			got := screen.CellAt(x, transcriptTop+i).Style.Bg
+			if line.text != "Response" {
+				if got == nil || color.RGBAModel.Convert(got) != (color.RGBA{39, 48, 58, 255}) {
+					t.Fatalf("message %q at column %d has background %v", line.text, x, got)
+				}
+			} else if got != nil {
+				t.Fatalf("unexpected fill on reply %q at column %d", line.text, x)
+			}
+		}
+	}
 }
 
 func TestFooterSpacingAndUpdates(t *testing.T) {
@@ -595,10 +627,10 @@ func TestFooterSpacingAndUpdates(t *testing.T) {
 	press(&m, "enter")
 	rows := plainRows(m)
 	y := m.height - 1
-	if !strings.Contains(rows[y], "1 update") || strings.TrimSpace(rows[y-1]) != "" {
-		t.Fatalf("expected padding above the last-row footer: %q", rows[y-1:])
+	if !strings.Contains(rows[y], "1 update") || !strings.HasPrefix(rows[y-1], "╰─") {
+		t.Fatalf("expected the footer below the panes: %q", rows[y-1:])
 	}
-	if strings.TrimSpace(rows[0]) != "" || !strings.Contains(rows[1], "◇ pit") || !strings.Contains(rows[y-2], "+ New chat") {
+	if !strings.HasPrefix(rows[0], "╭─") || !strings.Contains(rows[1], "◇ pit") || !strings.Contains(rows[y-2], "+ New chat") {
 		t.Fatal("sidebar padding differs above the title and below New chat")
 	}
 	if m.composerInputY()+1 >= y-1 {
@@ -614,13 +646,27 @@ func TestFooterSpacingAndUpdates(t *testing.T) {
 	}
 }
 
-func TestDividerColorFallback(t *testing.T) {
+func TestPaneOutlinesAndNativeGutter(t *testing.T) {
 	m := testModel()
 	for _, profile := range []colorprofile.Profile{colorprofile.ASCII, colorprofile.ANSI, colorprofile.ANSI256, colorprofile.TrueColor} {
 		updated, _ := m.Update(tea.ColorProfileMsg{Profile: profile})
 		m = updated.(model)
-		if visible := strings.Contains(plainRows(m)[0], "│"); visible != (profile < colorprofile.ANSI256) {
-			t.Errorf("divider visible = %v for %v", visible, profile)
+		screen := uv.NewScreenBuffer(m.width, m.height)
+		uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+		divider := m.sidebarWidth - 1
+		for y := range m.statusY() {
+			if c := screen.CellAt(divider, y); c.Content != " " || c.Style.Bg != nil {
+				t.Fatalf("expected a native gutter at row %d: %+v", y, c)
+			}
+			for _, x := range []int{0, divider - 1, divider + 1, m.width - 1} {
+				c := screen.CellAt(x, y)
+				if c.Style.Bg != nil || (y > 0 && y < m.statusY()-1 && c.Content != "│") {
+					t.Fatalf("missing pane edge at %d,%d: %q", x, y, c.Content)
+				}
+				if c.Style.Fg == nil || color.RGBAModel.Convert(c.Style.Fg) != color.RGBAModel.Convert(m.theme.colors.Border) {
+					t.Fatalf("expected palette border color at %d,%d: %+v", x, y, c.Style)
+				}
+			}
 		}
 	}
 }
@@ -636,8 +682,10 @@ func TestComposerStatusAndClearInput(t *testing.T) {
 
 	m.focus = focusComposer
 	plain := ansi.Strip(m.View().Content)
-	if strings.Contains(plain, "─") {
-		t.Fatal("unexpected horizontal rule in the conversation")
+	for _, row := range plainRows(m)[1 : m.statusY()-1] {
+		if strings.Contains(row, "─") {
+			t.Fatal("unexpected horizontal rule inside the conversation")
+		}
 	}
 	for _, want := range []string{"Claude", ".trees/", "Message…"} {
 		if !strings.Contains(plain, want) {
@@ -835,12 +883,15 @@ func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 	if m.sidebarWidth != 41 || !m.draggingSidebar {
 		t.Errorf("drag width = %d, dragging %v", m.sidebarWidth, m.draggingSidebar)
 	}
-	if !strings.Contains(plainRows(m)[0], "│") {
-		t.Error("missing drag indicator")
+	screen := uv.NewScreenBuffer(m.width, m.height)
+	uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+	line := screen.CellAt(40, 10)
+	if line.Content != "│" || color.RGBAModel.Convert(line.Style.Fg) != color.RGBAModel.Convert(m.theme.colors.Accent) {
+		t.Errorf("missing drag indicator: %+v", line)
 	}
 	updated, _ = m.Update(tea.MouseReleaseMsg{X: 40, Y: 10, Button: tea.MouseLeft})
 	m = updated.(model)
-	if m.draggingSidebar || strings.Contains(plainRows(m)[0], "│") {
+	if m.draggingSidebar || !strings.Contains(plainRows(m)[0], "╮ ╭") {
 		t.Error("mouse release did not stop dragging")
 	}
 }

@@ -170,7 +170,7 @@ func (m model) View() tea.View {
 	}
 	c := newCanvas(m.width, m.height, m.theme)
 	if m.showSidebar() {
-		m.sidebar(c.on(sidebarBG))
+		m.sidebar(c)
 	}
 	if m.form.open {
 		m.welcomeView(c)
@@ -178,8 +178,12 @@ func (m model) View() tea.View {
 		m.transcript(c)
 		m.composer(c)
 	}
+	if m.framed() {
+		c.frame(0, m.sidebarRight(), m.statusY())
+		c.frame(m.conversationX(), m.width, m.statusY())
+	}
 	if !m.form.open || m.showSidebar() || m.notice != "" {
-		m.statusBar(c.on(windowBG))
+		m.statusBar(c)
 	}
 	if m.form.dir != nil {
 		m.pathView(c)
@@ -214,6 +218,25 @@ func (m model) View() tea.View {
 	return view
 }
 
+// Single-pane layouts keep the full terminal width. A short session form
+// needs both edge rows for its controls.
+func (m model) framed() bool {
+	return !m.narrow() && len(m.chats) > 0 && m.height >= 12
+}
+
+func (c *canvas) frame(left, right, height int) {
+	style := c.theme.id(styleKey{role: "border"})
+	top, bottom := c.rows[0], c.rows[height-1]
+	top[left], top[right-1] = cell{"╭", style}, cell{"╮", style}
+	bottom[left], bottom[right-1] = cell{"╰", style}, cell{"╯", style}
+	for x := left + 1; x < right-1; x++ {
+		top[x], bottom[x] = cell{"─", style}, cell{"─", style}
+	}
+	for y := 1; y < height-1; y++ {
+		c.rows[y][left], c.rows[y][right-1] = cell{"│", style}, cell{"│", style}
+	}
+}
+
 // sidebarRight is the first column the sidebar's content must not reach.
 func (m model) sidebarRight() int {
 	if m.narrow() {
@@ -224,9 +247,6 @@ func (m model) sidebarRight() int {
 
 func (m model) sidebar(c *canvas) {
 	right := m.sidebarRight()
-	for y := 0; y < m.statusY(); y++ {
-		c.put(y, 0, "", "text", right, 0)
-	}
 	c.put(panePadding, 2, "◇ pit", "title", right-3, 0)
 	if running := m.runningCount(); running > 0 {
 		label := fmt.Sprintf("%s %d running", spinnerFrames[m.spinner], running)
@@ -312,19 +332,10 @@ func (m model) sidebar(c *canvas) {
 		c.put(m.paneBottom(), 2, "+ New chat", "accent", right-5-shortcutWidth, 0)
 		c.put(m.paneBottom(), right-1-shortcutWidth, shortcut, "muted", shortcutWidth, 0)
 	}
-	if m.narrow() {
-		return
-	}
-	// The empty column is still the resize handle.
-	gap := c.on(windowBG)
-	handle, role := "", "muted"
-	if m.draggingSidebar {
-		handle, role = "│", "accent"
-	} else if m.lowColor {
-		handle = "│"
-	}
-	for y := 0; y < m.statusY(); y++ {
-		gap.put(y, right, handle, role, 1, 0)
+	if m.draggingSidebar && !m.narrow() {
+		for y := range m.statusY() {
+			c.put(y, right, "│", "accent", 1, 0)
+		}
 	}
 }
 
@@ -346,16 +357,28 @@ type lineCache struct {
 }
 
 type lineCacheKey struct {
-	approval               *session.Approval
-	selected, agent, width int
-	expanded               bool
+	approval                          *session.Approval
+	selected, agent, inner, codeWidth int
+	expanded                          bool
+}
+
+// Code uses every interior cell, unlike prose which has a reading margin.
+func (m model) codeBounds() (x, width int) {
+	x = m.conversationX()
+	width = m.width - x
+	if m.framed() {
+		x++
+		width -= 2
+	}
+	return x, width
 }
 
 // transcriptLines lays out the selected chat's messages for the conversation width.
 func (m model) transcriptLines() []transcriptLine {
 	chat := m.chats[m.selected]
 	_, inner := m.conversationLayout()
-	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, width: m.width - m.conversationX(), expanded: m.expanded}
+	_, codeWidth := m.codeBounds()
+	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, inner: inner, codeWidth: codeWidth, expanded: m.expanded}
 	cache := m.lines
 	if cache == nil {
 		cache = &lineCache{}
@@ -390,11 +413,9 @@ func (m model) transcriptLines() []transcriptLine {
 		cache.lastStart = len(lines)
 		switch message.Role {
 		case "user":
-			// User messages sit on the same lighter background as the focused input.
-			// Keep a shaded row above and below the text.
-			add("input", "")
-			lines = append(lines, m.messageLines(message.Text, "input", inner, blocks)...)
-			add("input", "")
+			add("user", "")
+			lines = append(lines, m.messageLines(message.Text, "user", inner, blocks)...)
+			add("user", "")
 		case "thinking":
 			if inner >= 48 {
 				add("subtle", hanging("Thinking  ·  ", "     ", message.Text, inner)...)
@@ -434,7 +455,7 @@ func (m model) transcriptLines() []transcriptLine {
 	return lines
 }
 
-// The entire shaded header is a back target, including the padding.
+// The entire header is a back target, including the padding.
 func (m model) mobileHeaderHeight() int {
 	if !m.narrow() || len(m.chats) == 0 || m.showSidebar() {
 		return 0
@@ -449,10 +470,6 @@ func (m model) mobileHeaderHeight() int {
 // mobileHeader returns the space beside the button for session details.
 func (m model) mobileHeader(c *canvas, title string) rect {
 	height := m.mobileHeaderHeight()
-	c = c.on(sidebarBG)
-	for y := range height {
-		c.put(y, 0, "", "text", m.width, 0)
-	}
 	back := " ← Chats "
 	if m.form.open && (m.focus == focusComposer || m.focus == focusChat) {
 		back = " ← Back "
@@ -481,7 +498,6 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	y := 2
 	if m.narrow() {
 		side := m.mobileHeader(c, m.displayTitle(&chat))
-		c = c.on(sidebarBG)
 		if markWidth+ansi.StringWidth(modelLabel) > side.width {
 			modelLabel = modelName
 		}
@@ -500,6 +516,7 @@ func (m model) transcript(c *canvas) {
 	x := m.conversationX()
 	margin, inner := m.conversationLayout()
 	m.transcriptHeader(c, x+margin, inner)
+	codeX, codeWidth := m.codeBounds()
 	lines := m.transcriptLines()
 	scroll := m.scrollOffset()
 	for i := scroll; i < len(lines); i++ {
@@ -510,8 +527,8 @@ func (m model) transcript(c *canvas) {
 		line := lines[i]
 		switch {
 		case line.code != nil:
-			c.put(y, x, line.text, line.role, m.width-x, 0, line.spans...)
-		case line.role == "input" || line.role == "inputMuted":
+			c.put(y, codeX, line.text, line.role, codeWidth, 0, line.spans...)
+		case line.role == "user" || line.role == "userMuted":
 			c.band(y, x, x+margin, line.text, line.role, line.spans...)
 		default:
 			c.put(y, x+margin, line.text, line.role, inner, 0, line.spans...)

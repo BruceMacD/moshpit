@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"image/color"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -11,9 +12,7 @@ import (
 type surface uint8
 
 const (
-	paneBG surface = iota
-	windowBG
-	sidebarBG
+	terminalBG surface = iota
 	inputBG
 	selectionBG
 )
@@ -48,6 +47,26 @@ func (t *theme) id(key styleKey) int {
 	if id, ok := t.ids[key]; ok {
 		return id
 	}
+	id := len(t.styles)
+	t.styles = append(t.styles, t.render(key))
+	t.ids[key] = id
+	return id
+}
+
+// A terminal can reply after the first frame. Preserve the style IDs already
+// stored in wrapped Markdown and syntax-highlighted code.
+func (t *theme) setBackground(bg color.Color) {
+	r, g, b, _ := bg.RGBA()
+	p := &t.colors.Pane
+	p.R, p.G, p.B = byte(r>>8), byte(g>>8), byte(b>>8)
+	for key, id := range t.ids {
+		if key.role == "user" || key.role == "userMuted" || key.glow != 0 {
+			t.styles[id] = t.render(key)
+		}
+	}
+}
+
+func (t *theme) render(key styleKey) ansiStyle {
 	style := t.colors.style(key)
 	if key.markdown != 0 {
 		style = key.markdown.apply(style, &t.colors)
@@ -57,28 +76,27 @@ func (t *theme) id(key styleKey) int {
 	}
 	rendered := style.Render("X")
 	marker := strings.IndexByte(rendered, 'X')
-	id := len(t.styles)
-	t.styles = append(t.styles, ansiStyle{rendered[:marker], rendered[marker+1:]})
-	t.ids[key] = id
-	return id
+	return ansiStyle{rendered[:marker], rendered[marker+1:]}
 }
 
-func (p *palette) background(bg surface) ink {
-	return [...]ink{paneBG: p.Pane, windowBG: p.Window, sidebarBG: p.Sidebar, inputBG: p.Input, selectionBG: p.Selection}[bg]
+func (base ink) blend(target ink, percent uint8) ink {
+	mix := func(a, b byte) byte { return byte(int(a) + (int(b)-int(a))*int(percent)/100) }
+	base.R, base.G, base.B = mix(base.R, target.R), mix(base.G, target.G), mix(base.B, target.B)
+	return base
 }
 
 func (p *palette) style(k styleKey) lipgloss.Style {
-	bg := p.background(k.bg)
-	if k.glow > 0 {
-		blend := func(base, accent byte) byte {
-			return byte(int(base) + (int(accent)-int(base))*int(k.glow)/100)
+	base := lipgloss.NewStyle()
+	if k.bg != terminalBG || k.glow != 0 {
+		bg := [...]ink{terminalBG: p.Pane, inputBG: p.Input, selectionBG: p.Selection}[k.bg]
+		if k.glow != 0 {
+			bg = bg.blend(p.Accent, k.glow)
 		}
-		bg.R = blend(bg.R, p.Accent.R)
-		bg.G = blend(bg.G, p.Accent.G)
-		bg.B = blend(bg.B, p.Accent.B)
+		base = base.Background(bg)
 	}
-	base := lipgloss.NewStyle().Background(bg)
 	switch k.role {
+	case "border":
+		return base.Foreground(p.Border)
 	case "muted":
 		return base.Foreground(p.Muted)
 	case "accent", "success":
@@ -95,6 +113,14 @@ func (p *palette) style(k styleKey) lipgloss.Style {
 		return base.Foreground(p.Metadata)
 	case "activity":
 		return base.Foreground(p.Activity)
+	case "user", "userMuted":
+		white := ink{}
+		white.R, white.G, white.B = 255, 255, 255
+		fg := p.InputText
+		if k.role == "userMuted" {
+			fg = p.Placeholder
+		}
+		return base.Foreground(fg).Background(p.Pane.blend(white, 4))
 	case "input":
 		return base.Foreground(p.InputText).Background(p.Input)
 	case "inputMuted":

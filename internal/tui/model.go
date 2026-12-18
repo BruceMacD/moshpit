@@ -186,6 +186,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	wasBlank := count > 0 && m.hiddenChat(m.chat())
 	wasEditing := m.focus == focusComposer || m.focus == focusChat
 	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		m.theme.setBackground(msg.Color)
 	case tea.ColorProfileMsg:
 		m.lowColor = msg.Profile < colorprofile.ANSI256
 	case tea.WindowSizeMsg:
