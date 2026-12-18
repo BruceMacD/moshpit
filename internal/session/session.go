@@ -3,6 +3,7 @@ package session
 
 import (
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -44,23 +45,24 @@ type Approval struct {
 }
 
 type Chat struct {
-	ID          int
-	Title       string
-	Agent       int
-	Model       string
-	Worktree    string
-	Status      string
-	Messages    []Message
-	Draft       string
-	Cursor      int
-	Scroll      int
-	Project     string
-	ProjectPath string
-	Pinned      bool
-	Unread      bool
-	RunID       int
-	SessionID   string
-	Approval    *Approval
+	ID           int
+	Title        string
+	Agent        int
+	Model        string
+	Worktree     string
+	Status       string
+	Messages     []Message
+	Draft        string
+	Cursor       int
+	Scroll       int
+	Project      string
+	ProjectPath  string
+	Pinned       bool
+	Unread       bool
+	RunID        int
+	RunStartedAt time.Time `json:",omitzero"` // Live run only; runs do not survive a server restart.
+	SessionID    string
+	Approval     *Approval
 }
 
 // Empty reports whether closing the composer would lose no saved work.

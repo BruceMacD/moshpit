@@ -50,6 +50,7 @@ type model struct {
 	height            int
 	sidebarWidth      int
 	lowColor          bool
+	theme             *theme
 	form              sessionForm
 	showHelp          bool
 	helpScroll        int
@@ -68,6 +69,7 @@ type model struct {
 	copyFeedback     *copyFeedback
 	outbox           []session.Command
 	spinner          int
+	spinnerTime      time.Time
 	ticking          bool
 	welcomeFrame     int
 	welcomeTicking   bool
@@ -84,10 +86,10 @@ type sidebarRow struct {
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
-type spinnerMsg struct{}
+type spinnerMsg time.Time
 
 func spinnerTick() tea.Cmd {
-	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return spinnerMsg{} })
+	return tea.Tick(100*time.Millisecond, func(now time.Time) tea.Msg { return spinnerMsg(now) })
 }
 
 func (m model) Init() tea.Cmd {
@@ -121,7 +123,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+k" && !m.dialogOpen() && m.focus != focusSearch && m.showConversation() {
-			cmd = m.copyCode(m.lastCode())
+			cmd = m.copyCode()
 			return m, cmd
 		}
 		if m.handleKey(msg) {
@@ -131,6 +133,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ticking = m.runningCount() > 0
 		if m.ticking {
 			m.spinner = (m.spinner + 1) % len(spinnerFrames)
+			m.spinnerTime = time.Time(msg)
 			cmd = spinnerTick()
 		}
 	case welcomeFrameMsg:
@@ -152,9 +155,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case copyResult:
 		if f := m.copyFeedback; f == msg.feedback {
 			if msg.err != nil {
-				cmd = f.finish(copyFailed, "Copy failed: "+msg.err.Error())
+				cmd = f.finish("Copy failed: " + msg.err.Error())
 			} else {
-				cmd = f.finish(copyDone, "Copied code")
+				cmd = f.finish("Copied code")
 			}
 		}
 	case copyExpired:
@@ -162,10 +165,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.copyFeedback = nil
 		}
 	case tea.MouseClickMsg:
-		if block := m.codeAt(msg.Mouse()); block != nil {
-			cmd = m.copyCode(block)
-			return m, cmd
-		}
 		m.handleMouseClick(msg.Mouse())
 	case tea.MouseMotionMsg:
 		if m.draggingSidebar && msg.Button == tea.MouseLeft {

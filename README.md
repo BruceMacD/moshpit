@@ -12,7 +12,15 @@ Install and sign in to the CLIs you want to use. Pit finds `claude`, `codex`, an
 
 The welcome screen doubles as the **New session** screen. Choose a project, harness, model and optional worktree, then select `Start`. The first prompt names the chat. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 
+While an agent generates a reply, a spinner and elapsed time appear above the input. The top row of the input shows the agent, model and workspace.
+
 To work in a different directory, build with `go build -o pit ./cmd/pit` and run the binary from that directory. The welcome screen lists the current project first, followed by previously opened projects.
+
+## Colors
+
+On first launch, Pit creates `~/.moshpit/colors.json` with a palette based on Rex’s **Merino Dark** theme. Edit the `#RRGGBB` values and reopen the UI to apply them. No server restart is needed. Omitted colors use the defaults.
+
+`metadata` colors the session details above the draft, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
 
 ## Background server
 
@@ -42,9 +50,9 @@ The default database is `~/Library/Application Support/pit/pit.db` on macOS and 
 
 Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap anywhere in the shaded **← Chats** header or press `Tab` to return to the list.
 
-Prompts and replies render Markdown, including lists, tables, links and syntax-highlighted code. Click **Copy** beside a code block to copy its contents without fences or display wrapping. `Ctrl+K` copies the last block at or above your scroll position, even while editing a draft.
+Prompts and replies render Markdown, including lists, tables and links. Code blocks show their original fences and language labels, with syntax highlighting for recognized languages. `Ctrl+K` copies only the code from the last block at or above your scroll position, preserving tabs and original line breaks.
 
-The button briefly shows **Copied** when the local clipboard tool succeeds. Over SSH or without a local tool, **Sent** means Pit asked the terminal to copy the code. Enable OSC 52 clipboard writes in your terminal for this to work.
+The footer briefly shows **Copied code** when the local clipboard tool succeeds. Over SSH or without a local tool, **Sent to terminal clipboard** means Pit asked the terminal to copy the code. Enable OSC 52 clipboard writes in your terminal for this to work.
 
 ## Controls
 

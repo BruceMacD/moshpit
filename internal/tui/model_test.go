@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
@@ -15,7 +17,7 @@ func testModel() model {
 	m := newModel("/repo", session.Event{
 		State:     &session.State{Projects: []session.Project{{Name: "repo", Path: "/repo"}, {Name: "website", Path: "/git/website"}}, SidebarWidth: 34},
 		Installed: [session.AgentCount]bool{true, true, true},
-	})
+	}, defaultPalette)
 	m.form = sessionForm{}
 	m.outbox = nil
 	m.welcomeTicking = false
@@ -23,7 +25,7 @@ func testModel() model {
 	m.models[session.Pi] = append(m.models[session.Pi], "test/model")
 	m.favorites = []session.Favorite{{Agent: session.Codex, Model: "gpt-test"}}
 	m.chats = []chat{
-		{ID: 1, Agent: session.Codex, Model: "gpt-test", Title: "Trace the auth regression", Status: "working", Pinned: true, RunID: 1,
+		{ID: 1, Agent: session.Codex, Model: "gpt-test", Title: "Trace the auth regression", Status: "working", Pinned: true, RunID: 1, RunStartedAt: m.spinnerTime,
 			Messages: []session.Message{
 				{Role: "user", Text: "Investigate the login timeout."},
 				{Role: "thinking", Text: "Check the millisecond timestamps and compare expiry with the refresh window."},
@@ -141,7 +143,7 @@ func TestEnterOpensChatComposer(t *testing.T) {
 	if cursor.Y != m.composerInputY() || cursor.X != m.composerInputX() {
 		t.Fatalf("composer cursor = (%d, %d), want (%d, %d)", cursor.X, cursor.Y, m.composerInputX(), m.composerInputY())
 	}
-	c := newCanvas(m.width, m.height)
+	c := newCanvas(m.width, m.height, m.theme)
 	m.composer(c)
 	if !c.hasInput || c.rows[c.inputY][c.inputX].text != "M" {
 		t.Fatalf("cursor cell = (%d, %d), want M in Message; cell = %+v", c.inputX, c.inputY, c.rows[c.inputY][c.inputX])
@@ -408,29 +410,38 @@ func TestPaneBackgrounds(t *testing.T) {
 	m.chat().Unread = true
 	screen := uv.NewScreenBuffer(m.width, m.height)
 	uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
-	check := func(x, y int, want ansi.IndexedColor) {
+	check := func(x, y int, bg surface) {
 		t.Helper()
-		if got := screen.CellAt(x, y).Style.Bg; got != want {
+		want := m.theme.colors.background(bg)
+		if got := screen.CellAt(x, y).Style.Bg; got == nil || color.RGBAModel.Convert(got) != color.RGBAModel.Convert(want) {
 			t.Fatalf("background at (%d, %d) = %v, want %v", x, y, got, want)
 		}
 	}
 	gap := m.sidebarWidth - 1
-	for y := 0; y < m.statusY(); y++ {
-		check(gap-1, y, sidebarBG)
+	selected := m.sidebarRows()[0].y
+	for y := range m.statusY() {
+		if y != selected && y != selected+1 {
+			check(gap-1, y, sidebarBG)
+		}
 		check(gap, y, windowBG)
-		check(gap+1, y, paneBG)
 		if got := screen.CellAt(gap, y).Content; got != " " {
 			t.Fatalf("divider on row %d = %q, want a blank cell", y, got)
 		}
 	}
 	// Icons, metadata and padding share the selected chat's background.
-	y := m.sidebarRows()[0].y
-	for x := 1; x < gap-1; x++ {
-		check(x, y, selectionBG)
-		check(x, y+1, selectionBG)
+	for x := range gap {
+		check(x, selected, selectionBG)
+		check(x, selected+1, selectionBG)
 	}
-	check(m.composerInputX(), transcriptTop+1, inputBG)
-	check(m.composerInputX(), m.composerInputY(), inputBG)
+	inputY := m.composerInputY()
+	for x := gap + 1; x < m.width; x++ {
+		for dy := -1; dy <= 1; dy++ {
+			check(x, transcriptTop+1+dy, inputBG)
+			check(x, inputY+dy, inputBG)
+		}
+		check(x, inputY-2, inputBG)
+		check(x, transcriptTop+3, paneBG)
+	}
 	check(m.width-1, m.height-1, windowBG)
 }
 
@@ -445,7 +456,7 @@ func TestFooterSpacingAndUpdates(t *testing.T) {
 	if strings.TrimSpace(rows[0]) != "" || !strings.Contains(rows[1], "◇ pit") || !strings.Contains(rows[y-2], "+ New chat") {
 		t.Fatal("sidebar padding differs above the title and below New chat")
 	}
-	if m.composerInputY()+composerPadding >= y-1 {
+	if m.composerInputY()+1 >= y-1 {
 		t.Fatal("composer touches the footer")
 	}
 	click(&m, 3, y-1)
@@ -492,6 +503,62 @@ func TestComposerStatusAndClearInput(t *testing.T) {
 		if strings.Contains(row, "Message…") && strings.Contains(row, ".trees/") {
 			t.Fatalf("worktree overlaps input: %q", row)
 		}
+	}
+}
+
+func TestGenerationStatusAboveComposer(t *testing.T) {
+	m := resized(testModel(), 46, 18)
+	m.focus = focusComposer
+	m.chat().Scroll = session.Latest
+	m.chat().Project = "repo"
+	m.chat().insert("follow up")
+	start := m.chat().RunStartedAt
+	input := m.composerInputY()
+	rows := plainRows(m)
+	header := rows[input-2]
+	activity := input - 3
+	if !strings.Contains(header, "★ ✺ Codex · gpt-test") || !strings.Contains(header, "repo") || strings.TrimSpace(rows[input-1]) != "" || !strings.Contains(rows[input], "follow up") {
+		t.Fatalf("expected session details, blank row and draft: %q", rows[input-2:input+1])
+	}
+	for _, tc := range []struct {
+		elapsed time.Duration
+		want    string
+	}{{time.Second, "1s"}, {90 * time.Second, "1m30s"}} {
+		updated, _ := m.Update(spinnerMsg(start.Add(tc.elapsed)))
+		m = updated.(model)
+		next := plainRows(m)
+		if !strings.HasSuffix(strings.TrimSpace(next[activity]), "Generating  "+tc.want) || strings.Fields(rows[activity])[0] == strings.Fields(next[activity])[0] {
+			t.Fatalf("activity did not advance: %q to %q", rows[activity], next[activity])
+		}
+		if next[input-2] != header || next[input] != rows[input] {
+			t.Fatalf("activity changed the composer: %q", next[input-2:input+1])
+		}
+	}
+	m.chat().Approval = &session.Approval{Text: "Read file?"}
+	if got := plainRows(m)[activity]; !strings.Contains(got, "Waiting for approval") || strings.Contains(got, "Generating") {
+		t.Fatalf("approval still shows generation: %q", got)
+	}
+	m.chat().Approval = nil
+	change(&m, 0, "done")
+	if got := plainRows(m); strings.TrimSpace(got[activity]) != "" || got[input-2] != header || got[input] != rows[input] {
+		t.Fatalf("finishing should only clear the activity row: %q", got[activity:input+1])
+	}
+}
+
+func TestGenerationTimeFollowsSelectedRun(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	m.chats[1].Status = "working"
+	m.chats[1].RunID = 2
+	m.chats[1].RunStartedAt = m.spinnerTime.Add(-12 * time.Second)
+	m.selected = 1
+	change(&m, 1, "working", session.Message{Role: "agent", Text: "Streaming"})
+	if got := plainRows(m)[m.composerScreenY()-1]; !strings.Contains(got, "12s") {
+		t.Fatalf("stream reset the second chat's timer: %q", got)
+	}
+	m.selected = 0
+	if got := plainRows(m)[m.composerScreenY()-1]; !strings.Contains(got, "Generating  0s") {
+		t.Fatalf("switched to the wrong timer: %q", got)
 	}
 }
 
@@ -637,7 +704,7 @@ func TestViewShowsActivityFeatures(t *testing.T) {
 }
 
 func TestViewPreservesWideCharactersAndBoundaries(t *testing.T) {
-	c := newCanvas(10, 1)
+	c := newCanvas(10, 1, newTheme(defaultPalette))
 	c.put(0, 0, "a界b", "text", -1, 0)
 	if got := ansi.Strip(c.String()); got != "a界b      " {
 		t.Errorf("canvas = %q", got)

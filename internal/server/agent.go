@@ -33,6 +33,7 @@ func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
 	}
 	s.state.LastRunID++
 	c.RunID, c.Status, c.Unread = s.state.LastRunID, "working", false
+	c.RunStartedAt = time.Now().UTC()
 	c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
 	prompt := session.Message{Role: "user", Text: text}
 	c.Append(prompt)
@@ -166,6 +167,7 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 func (s *server) finish(c *session.Chat, err error) {
 	name := session.Agents[c.Agent].Name
 	c.Status, c.Approval, c.Unread = "done", nil, true
+	c.RunStartedAt = time.Time{}
 	notice := "✓ " + name + " finished"
 	var delta []session.Message
 	if err != nil {

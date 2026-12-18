@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	"pit/internal/session"
 )
 
@@ -16,7 +15,7 @@ func TestMarkdownTranscript(t *testing.T) {
 		source := "## Changes\n\n**Added** *support* for `x_y` &amp; ~~old~~.\n\n> See [docs](https://example.org)\n\n3. Review\n   - [x] Tested\n\n| Name | Value |\n| --- | ---: |\n| alpha | 42 |"
 		m.chat().Messages = []session.Message{{Role: role, Text: source}}
 		rows := strings.Join(plainRows(m), "\n")
-		for _, want := range []string{"Changes", "Added support for x_y & old.", "│ See docs (https://example.org)", "3. Review", "• [x] Tested", "Name  │ Value", "alpha │    42"} {
+		for _, want := range []string{"Changes", "Added support for x_y & old.", "│ See docs (https://example.org)", "3. Review", "- [x] Tested", "Name  │ Value", "alpha │    42"} {
 			if !strings.Contains(rows, want) {
 				t.Errorf("%s missing %q:\n%s", role, want, rows)
 			}
@@ -69,20 +68,9 @@ func TestCopyBlockFromScrolledChat(t *testing.T) {
 		{Role: "user", Text: "intro\n\n```text\r\n" + source + "\r\n```"},
 		{Role: "agent", Text: strings.Repeat("later\n", 12) + "~~~sh\necho second\n~~~"},
 	}
-	var cmd tea.Cmd
-	for y, row := range plainRows(m) {
-		if i := strings.Index(row, "Copy"); i >= 0 {
-			x := ansi.StringWidth(row[:i]) + 2
-			updated, action := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-			m, cmd = updated.(model), action
-			break
-		}
-	}
+	cmd := press(&m, "ctrl+k")
 	if terminalWrite(cmd) != tea.SetClipboard(source)() || m.focus != focusComposer || m.chat().Draft != "unfinished" || m.chat().Scroll != 2 {
-		t.Fatal("click did not copy unwrapped source or disturbed the draft and scroll position")
-	}
-	if !strings.Contains(plainRows(m)[transcriptTop+1], "Sent") {
-		t.Fatal("clicked block did not show the terminal clipboard request")
+		t.Fatal("shortcut failed to copy unwrapped source or disturbed the draft and scroll position")
 	}
 	m.chat().Scroll = 5
 	if cmd = press(&m, "ctrl+k"); terminalWrite(cmd) != tea.SetClipboard(source)() {
@@ -94,12 +82,12 @@ func TestCopyBlockFromScrolledChat(t *testing.T) {
 	}
 }
 
-func TestCopyFeedbackFollowsOnlyLatestBlock(t *testing.T) {
+func TestCopyFeedbackFollowsLatestRequest(t *testing.T) {
 	t.Setenv("SSH_TTY", "/dev/pts/1")
 	m := testModel()
 	m.focus = focusComposer
 	m.chat().Messages = []session.Message{{Role: "agent", Text: "```go\nsame\n```\n```go\nsame\n```"}}
-	compact := resized(m, 16, 24)
+	compact := resized(m, 42, 24)
 	footer := plainRows(compact)[compact.statusY()]
 	press(&m, "ctrl+k")
 	first := m.copyFeedback
@@ -111,15 +99,13 @@ func TestCopyFeedbackFollowsOnlyLatestBlock(t *testing.T) {
 	}
 	update(copyExpired{first})
 	update(copyResult{first, errors.New("late failure")})
-	m = resized(m, 16, 24)
-	rows := plainRows(m)
-	if !strings.Contains(rows[transcriptTop], "Copy") || !strings.Contains(rows[transcriptTop+3], "Sent") {
-		t.Fatalf("resize or an old result moved the feedback: %q", rows)
+	m = resized(m, 42, 24)
+	if got := plainRows(m)[m.statusY()]; !strings.Contains(got, "Sent to terminal clipboard") {
+		t.Fatalf("resize or an old result replaced the feedback: %q", got)
 	}
 	update(copyExpired{current})
-	rows = plainRows(m)
-	if !strings.Contains(rows[transcriptTop+3], "Copy") || rows[m.statusY()] != footer {
-		t.Fatalf("expiry did not restore the button and shortcuts: %q", rows)
+	if got := plainRows(m)[m.statusY()]; got != footer {
+		t.Fatalf("expiry did not restore the shortcuts: %q", got)
 	}
 }
 
@@ -130,12 +116,11 @@ func TestLocalCopyFeedback(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		want string
-	}{{nil, "Copied"}, {errors.New("unavailable"), "Failed"}} {
-		m.copyFeedback = &copyFeedback{chatID: m.chat().ID, button: m.lastCode(), state: copyPending}
+	}{{nil, "Copied code"}, {errors.New("unavailable"), "Copy failed: unavailable"}} {
+		m.copyFeedback = &copyFeedback{chatID: m.chat().ID}
 		updated, _ := m.Update(copyResult{m.copyFeedback, tc.err})
-		rows := plainRows(updated.(model))
-		if !strings.Contains(rows[transcriptTop], "Copy") || !strings.Contains(rows[transcriptTop+3], tc.want) {
-			t.Fatalf("expected %q on the second block: %q", tc.want, rows)
+		if got := plainRows(updated.(model))[m.statusY()]; !strings.Contains(got, tc.want) {
+			t.Fatalf("expected %q in the footer: %q", tc.want, got)
 		}
 	}
 }

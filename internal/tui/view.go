@@ -5,111 +5,17 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 	"pit/internal/session"
 )
 
-// Use neighboring steps of the 256-color gray ramp so the gap stays darker
-// than either pane even when the terminal has a light default background.
-const (
-	windowBG    lipgloss.ANSIColor = 232
-	paneBG      lipgloss.ANSIColor = 233
-	sidebarBG   lipgloss.ANSIColor = 234
-	inputBG     lipgloss.ANSIColor = 235
-	selectionBG lipgloss.ANSIColor = 236
-)
-
-type styles struct {
-	text     lipgloss.Style
-	muted    lipgloss.Style
-	accent   lipgloss.Style
-	title    lipgloss.Style
-	selected lipgloss.Style
-	subtle   lipgloss.Style
-	notice   lipgloss.Style
-	// input and inputMuted draw the focused composer on a lighter background.
-	input      lipgloss.Style
-	inputMuted lipgloss.Style
-	agents     [session.AgentCount]lipgloss.Style
-	mosh       [moshColors]lipgloss.Style
-}
-
-func newStyles(bg lipgloss.ANSIColor) styles {
-	base := lipgloss.NewStyle().Background(bg)
-	muted := lipgloss.Color("245")
-	if bg == selectionBG {
-		muted = lipgloss.Color("247")
-	}
-	return styles{
-		text:       base.Foreground(lipgloss.Color("252")),
-		muted:      base.Foreground(muted),
-		accent:     base.Foreground(lipgloss.Color("114")),
-		title:      base.Foreground(lipgloss.Color("255")).Bold(true),
-		selected:   base.Foreground(lipgloss.Color("255")).Reverse(true),
-		subtle:     base.Foreground(lipgloss.Color("244")),
-		notice:     base.Foreground(lipgloss.Color("223")),
-		input:      base.Foreground(lipgloss.Color("255")).Background(inputBG),
-		inputMuted: base.Foreground(lipgloss.Color("246")).Background(inputBG),
-		agents: [session.AgentCount]lipgloss.Style{
-			base.Foreground(lipgloss.Color("215")),
-			base.Foreground(lipgloss.Color("116")),
-			base.Foreground(lipgloss.Color("111")),
-		},
-		mosh: [moshColors]lipgloss.Style{
-			crowd: base.Foreground(lipgloss.Color("#916CD2")),
-			pit:   base.Foreground(lipgloss.Color("#C6A0FF")),
-			lime:  base.Foreground(lipgloss.Color("#B3FF45")),
-			ember: base.Foreground(lipgloss.Color("#FF7043")),
-		},
-	}
-}
-
-func (s styles) role(name string, agentIndex int) lipgloss.Style {
-	switch name {
-	case "muted":
-		return s.muted
-	case "accent", "success":
-		return s.accent
-	case "title":
-		return s.title
-	case "selected", "focus":
-		return s.selected
-	case "subtle":
-		return s.subtle
-	case "notice":
-		return s.notice
-	case "input":
-		return s.input
-	case "inputMuted":
-		return s.inputMuted
-	case "code":
-		return s.text.Background(windowBG)
-	case "codeHeader":
-		return s.muted.Background(windowBG)
-	case "copyButton":
-		return s.title.Background(selectionBG)
-	case "copyDone":
-		return s.title.Foreground(windowBG).Background(lipgloss.Color("114"))
-	case "copyFailed":
-		return s.title.Foreground(windowBG).Background(lipgloss.Color("216"))
-	case "agent":
-		return s.agents[agentIndex]
-	case "mosh":
-		return s.mosh[agentIndex]
-	default:
-		return s.text
-	}
-}
-
 type cell struct {
 	text  string
-	style int // index into canvasStyles
+	style int // index into the client's theme
 }
 
 // A styleSpan overrides the line's base style in columns [start, end).
@@ -117,62 +23,19 @@ type styleSpan struct {
 	start, end, style int
 }
 
-// ansiStyle is a style pre-rendered as the escape sequences around its text,
-// so the canvas can write runs of cells without calling lipgloss per cell.
-type ansiStyle struct{ prefix, suffix string }
-
-var (
-	canvasStylesMu sync.Mutex
-	canvasStyles   []ansiStyle
-	canvasStyleIDs = map[styleKey]int{}
-)
-
-type styleKey struct {
-	role     string
-	agent    int
-	token    chroma.TokenType
-	bg       lipgloss.ANSIColor
-	markdown markdownStyle
-}
-
-func (key styleKey) id() int {
-	if key.role != "agent" && key.role != "mosh" {
-		key.agent = 0
-	}
-	if key.bg == 0 {
-		key.bg = paneBG
-	}
-	canvasStylesMu.Lock()
-	defer canvasStylesMu.Unlock()
-	if id, ok := canvasStyleIDs[key]; ok {
-		return id
-	}
-	style := newStyles(key.bg).role(key.role, key.agent)
-	if key.markdown != 0 {
-		style = key.markdown.apply(style)
-	}
-	if key.token != 0 {
-		style = syntaxStyle(style, key.token)
-	}
-	rendered := style.Render("X")
-	marker := strings.Index(rendered, "X")
-	canvasStyles = append(canvasStyles, ansiStyle{rendered[:marker], rendered[marker+1:]})
-	canvasStyleIDs[key] = len(canvasStyles) - 1
-	return len(canvasStyles) - 1
-}
-
 type canvas struct {
 	rows     [][]cell
 	width    int
-	bg       lipgloss.ANSIColor
+	theme    *theme
+	bg       surface
 	inputX   int
 	inputY   int
 	hasInput bool
 }
 
-func newCanvas(width, height int) *canvas {
+func newCanvas(width, height int, t *theme) *canvas {
 	width, height = max(0, width), max(0, height)
-	blank := cell{text: " ", style: styleKey{role: "text"}.id()}
+	blank := cell{text: " ", style: t.id(styleKey{role: "text"})}
 	rows := make([][]cell, height)
 	for i := range rows {
 		rows[i] = make([]cell, width)
@@ -180,17 +43,13 @@ func newCanvas(width, height int) *canvas {
 			rows[i][x] = blank
 		}
 	}
-	return &canvas{rows: rows, width: width, inputX: -1, inputY: -1}
+	return &canvas{theme: t, rows: rows, width: width, inputX: -1, inputY: -1}
 }
 
 // on shares the cells but scopes the background to this drawing pass.
-func (c canvas) on(bg lipgloss.ANSIColor) *canvas {
+func (c canvas) on(bg surface) *canvas {
 	c.bg = bg
 	return &c
-}
-
-func (c *canvas) styleID(role string, agentIndex int) int {
-	return styleKey{role: role, agent: agentIndex, bg: c.bg}.id()
 }
 
 func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spans ...styleSpan) {
@@ -208,7 +67,7 @@ func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spa
 	if available <= 0 {
 		return
 	}
-	style := c.styleID(role, agentIndex)
+	style := c.theme.id(styleKey{role: role, agent: agentIndex, bg: c.bg})
 	column := 0
 	for len(text) > 0 && column < available {
 		cluster, charWidth := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
@@ -236,10 +95,15 @@ func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spa
 	}
 }
 
+// band paints from the pane boundary to the terminal edge. Text and style
+// spans still start at the content column, just like an ordinary inset row.
+func (c *canvas) band(y, left, x int, text, role string, spans ...styleSpan) {
+	c.put(y, left, "", role, x-left, 0)
+	c.put(y, x, text, role, c.width-x, 0, spans...)
+}
+
 func (c *canvas) String() string {
-	canvasStylesMu.Lock()
-	styles := canvasStyles
-	canvasStylesMu.Unlock()
+	styles := c.theme.styles
 	var out strings.Builder
 	out.Grow(len(c.rows) * (c.width + 128))
 	for y, row := range c.rows {
@@ -303,7 +167,7 @@ func (m model) View() tea.View {
 	if m.width == 0 || m.height == 0 {
 		return tea.View{AltScreen: true, MouseMode: tea.MouseModeCellMotion}
 	}
-	c := newCanvas(m.width, m.height)
+	c := newCanvas(m.width, m.height, m.theme)
 	if m.showSidebar() {
 		m.sidebar(c.on(sidebarBG))
 	}
@@ -397,7 +261,7 @@ func (m model) sidebar(c *canvas) {
 			if m.lowColor {
 				titleRole = "selected"
 			}
-			item.put(row.y+1, 1, "", "muted", right-2, 0)
+			item.put(row.y+1, 0, "", "muted", right, 0)
 		}
 		pin := " "
 		if chat.Pinned {
@@ -409,7 +273,7 @@ func (m model) sidebar(c *canvas) {
 		if chat.Unread {
 			titleWidth = right - 7 - markWidth
 		}
-		item.put(row.y, 1, " "+mark+pin+fit(chat.Title, titleWidth, true), titleRole, right-2, 0)
+		item.put(row.y, 0, "  "+mark+pin+fit(chat.Title, titleWidth, true), titleRole, right, 0)
 		item.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
 		item.put(row.y, 2+markWidth, pin, "muted", 1, 0)
 		statusRole := "muted"
@@ -428,7 +292,11 @@ func (m model) sidebar(c *canvas) {
 		}
 	}
 	if m.form.open {
-		m.highlightAction(c, m.paneBottom(), " + New chat", right-2)
+		role := "accent"
+		if m.lowColor {
+			role = "selected"
+		}
+		c.on(selectionBG).put(m.paneBottom(), 0, "  + New chat", role, right, 0)
 	} else {
 		shortcut := "/new"
 		if m.focus == focusSidebar {
@@ -458,7 +326,7 @@ type transcriptLine struct {
 	text  string
 	role  string
 	spans []styleSpan
-	code  *copyButton // Only set on the block header.
+	code  *codeBlock // Source shared by the fence and wrapped body rows.
 }
 
 // lineCache keeps the last transcript layout. Layout helpers run several
@@ -473,7 +341,7 @@ type lineCache struct {
 
 type lineCacheKey struct {
 	approval               *session.Approval
-	selected, agent, inner int
+	selected, agent, width int
 	expanded               bool
 }
 
@@ -481,7 +349,7 @@ type lineCacheKey struct {
 func (m model) transcriptLines() []transcriptLine {
 	chat := m.chats[m.selected]
 	_, inner := m.conversationLayout()
-	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, inner: inner, expanded: m.expanded}
+	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, width: m.width - m.conversationX(), expanded: m.expanded}
 	cache := m.lines
 	if cache == nil {
 		cache = &lineCache{}
@@ -493,14 +361,13 @@ func (m model) transcriptLines() []transcriptLine {
 			return cache.lines
 		}
 		// A stream appends blocks or extends the last one. Reuse the
-		// completed prefix, including all wrapped and highlighted lines.
+		// completed prefix, including all wrapped lines.
 		n := len(cache.messages)
 		if n > 0 && len(chat.Messages) >= n && slices.Equal(cache.messages[:n-1], chat.Messages[:n-1]) {
 			start = n - 1
 			lines = cache.lines[:cache.lastStart]
 		}
 	}
-	// Keep only blocks still in the transcript as a streamed reply grows.
 	blocks := make(map[codeBlock][]transcriptLine)
 	add := func(role string, rows ...string) {
 		for _, row := range rows {
@@ -513,14 +380,14 @@ func (m model) transcriptLines() []transcriptLine {
 		add("muted", wrap(hint, inner)...)
 		add("text", "")
 	}
-	for i, message := range chat.Messages[start:] {
+	for _, message := range chat.Messages[start:] {
 		cache.lastStart = len(lines)
 		switch message.Role {
 		case "user":
 			// User messages sit on the same lighter background as the focused input.
-			// Pad them like the input box: a shaded row above and below, two columns in.
+			// Keep a shaded row above and below the text.
 			add("input", "")
-			lines = append(lines, m.messageLines(start+i, message.Text, "input", inner, blocks)...)
+			lines = append(lines, m.messageLines(message.Text, "input", inner, blocks)...)
 			add("input", "")
 		case "thinking":
 			if inner >= 48 {
@@ -547,7 +414,7 @@ func (m model) transcriptLines() []transcriptLine {
 		case "notice":
 			add("notice", wrap(message.Text, inner)...)
 		default:
-			lines = append(lines, m.messageLines(start+i, message.Text, "text", inner, blocks)...)
+			lines = append(lines, m.messageLines(message.Text, "text", inner, blocks)...)
 		}
 		add("text", "")
 	}
@@ -559,14 +426,6 @@ func (m model) transcriptLines() []transcriptLine {
 	cache.key, cache.lines, cache.blocks = key, lines, blocks
 	cache.messages = append(cache.messages[:start], chat.Messages[start:]...)
 	return lines
-}
-
-func (m model) highlightAction(c *canvas, y int, label string, width int) {
-	role := "accent"
-	if m.lowColor {
-		role = "selected"
-	}
-	c.on(selectionBG).put(y, 1, label, role, width, 0)
 }
 
 // The entire shaded header is a back target, including the padding.
@@ -594,7 +453,7 @@ func (m model) mobileHeader(c *canvas, title string) rect {
 	}
 	y := min(panePadding, max(0, height-2))
 	width := ansi.StringWidth(back)
-	m.highlightAction(c, y, back, width)
+	c.put(y, 1, back, "accent", width, 0)
 	side := rect{x: width + 2, y: y, width: max(0, m.width-width-4), height: 1}
 	if height == 1 {
 		c.put(y, side.x, fit(title, side.width, true), "title", side.width, 0)
@@ -643,9 +502,13 @@ func (m model) transcript(c *canvas) {
 			break
 		}
 		line := lines[i]
-		c.put(y, x+margin, line.text, line.role, inner, 0, line.spans...)
-		if line.code != nil && line.code.width > 0 {
-			m.drawCopy(c, y, x+margin, line.code)
+		switch {
+		case line.code != nil:
+			c.put(y, x, line.text, line.role, m.width-x, 0, line.spans...)
+		case line.role == "input" || line.role == "inputMuted":
+			c.band(y, x, x+margin, line.text, line.role, line.spans...)
+		default:
+			c.put(y, x+margin, line.text, line.role, inner, 0, line.spans...)
 		}
 	}
 }
@@ -659,71 +522,99 @@ const panePadding = 1
 func (m model) statusY() int    { return m.height - 1 }
 func (m model) paneBottom() int { return m.statusY() - 1 - panePadding }
 
-func (m model) composer(c *canvas) {
-	chat := m.chats[m.selected]
-	x := m.conversationX()
-	margin, inner := m.conversationLayout()
-	y := m.composerScreenY()
-	if y < transcriptTop || y > m.paneBottom() {
-		return
+func (m model) runStatus(c *canvas, y, x, width int) {
+	chat := m.chat()
+	switch {
+	case chat.Approval != nil:
+		c.put(y, x, fit("? Waiting for approval", width, true), "notice", width, 0)
+	case chat.Status == "working":
+		elapsed := max(0, m.spinnerTime.Sub(chat.RunStartedAt))
+		timer := elapsed.Truncate(time.Second).String()
+		label := "Generating  "
+		if 2+len(label)+len(timer) > width {
+			label = ""
+		}
+		c.put(y, x, spinnerFrames[m.spinner], "activity", 1, 0)
+		c.put(y, x+2, label+timer, "activity", max(0, width-2), 0)
+	case chat.Status == "error":
+		c.put(y, x, "× Run failed", "notice", width, 0)
 	}
-	status := "●"
-	if chat.Approval != nil {
-		status = "?"
-	} else if chat.Status == "working" {
-		status = spinnerFrames[m.spinner]
-	} else if chat.Status == "error" {
-		status = "×"
-	}
-	modelLabel := session.Agents[chat.Agent].Mark + " " + session.Agents[chat.Agent].Name + " · " + chat.Model
+}
+
+func (m model) composerHeader(c *canvas, y, left, x, width int) {
+	chat := m.chat()
+	agent := session.Agents[chat.Agent]
+	label := agent.Mark + " " + agent.Name + " · " + chat.Model
 	if m.isFavorite(chat.Agent, chat.Model) {
-		modelLabel = "★ " + modelLabel
+		label = "★ " + label
 	}
 	workspace := chat.Project
-	if chat.Worktree != "Current directory" {
+	if chat.Worktree != "" && chat.Worktree != "Current directory" {
 		workspace = chat.Worktree
 		if filepath.IsAbs(workspace) {
 			workspace = filepath.Base(workspace)
 		}
 	}
-	left := fit(status+" "+modelLabel, max(1, inner-4), true)
-	right := fit(workspace, inner-runewidth.StringWidth(left)-6, true)
-	c.put(y, x+margin, left, "muted", inner, 0)
-	c.put(y, x+margin, status, "agent", 1, chat.Agent)
-	rightWidth := runewidth.StringWidth(right)
-	c.put(y, x+margin+inner-rightWidth, right, "muted", rightWidth, 0)
-	inputY := m.composerInputY()
-	if inputY > m.paneBottom() {
+	if m.focus == focusComposer {
+		c = c.on(inputBG)
+	}
+	label = fit(label, width, true)
+	c.band(y, left, x, label, "metadata")
+	workspace = fit(workspace, width-ansi.StringWidth(label)-2, true)
+	if workspace != "" {
+		w := ansi.StringWidth(workspace)
+		c.put(y, x+width-w, workspace, "metadata", w, 0)
+	}
+}
+
+func (m model) composer(c *canvas) {
+	chat := m.chat()
+	x := m.conversationX()
+	margin, inner := m.conversationLayout()
+	headerY := m.composerScreenY()
+	if headerY-1 > m.paneBottom() {
+		return
+	}
+	if headerY-1 >= transcriptTop {
+		m.runStatus(c, headerY-1, x+margin, inner)
+	}
+	available := max(1, inner-2*composerInset)
+	inputX := m.composerInputX()
+	if headerY >= transcriptTop && headerY <= m.paneBottom() {
+		m.composerHeader(c, headerY, x, inputX, available)
+	}
+	inputY := headerY + composerInputOffset
+	if m.focus == focusComposer && inputY-1 >= transcriptTop && inputY-1 <= m.paneBottom() {
+		c.put(inputY-1, x, "", "input", m.width-x, 0)
+	}
+	if inputY < transcriptTop || inputY > m.paneBottom() {
 		return
 	}
 	placeholder := chat.Draft
 	role := "text"
 	if placeholder == "" {
 		placeholder = "Message…   /new chat   /fav pairing"
-		if chat.Approval != nil {
-			placeholder = "Waiting for approval…"
-		}
-		if chat.Approval == nil && chat.Status == "working" {
+		if chat.Status == "working" {
 			placeholder = "Message…"
 		}
 		role = "muted"
 	}
-	available := max(1, inner-2*composerInset)
 	start := byteOffsetForCell(chat.Draft, max(0, runewidth.StringWidth(chat.Draft[:chat.Cursor])-available+1))
 	visible := placeholder
 	if chat.Draft != "" {
 		visible = chat.Draft[start:]
 	}
-	inputX := m.composerInputX()
 	if m.focus == focusComposer {
-		// Shade the input box, with a padding row above and below the text,
-		// so the focused session's composer stands out.
-		role = map[string]string{"text": "input", "muted": "inputMuted"}[role]
-		for row := inputY - composerPadding; row <= min(inputY+composerPadding, m.paneBottom()); row++ {
-			c.put(row, x+margin, "", role, inner, 0)
+		if role == "muted" {
+			role = "inputMuted"
+		} else {
+			role = "input"
+		}
+		if inputY < m.paneBottom() {
+			c.put(inputY+1, x, "", role, m.width-x, 0)
 		}
 	}
-	c.put(inputY, inputX, fit(visible, available, chat.Draft == ""), role, available, 0)
+	c.band(inputY, x, inputX, fit(visible, available, chat.Draft == ""), role)
 	c.inputX = inputX + runewidth.StringWidth(chat.Draft[start:chat.Cursor])
 	c.inputY = inputY
 	c.hasInput = true
@@ -736,23 +627,24 @@ func (m model) composerInputX() int {
 	return m.conversationX() + margin + composerInset
 }
 
-// composerY is the composer's row in transcript coordinates, before scrolling.
-func (m model) composerY() int { return transcriptTop + len(m.transcriptLines()) }
+// Reserve the activity row even when idle so completion never moves the draft.
+// Below it are the session header, a blank row, input text and bottom padding.
+const composerInputOffset = 2
+const composerHeight = 1 + composerInputOffset + 2
 
-func (m model) composerScreenY() int { return m.composerY() - m.scrollOffset() }
+func (m model) composerScreenY() int {
+	return transcriptTop + len(m.transcriptLines()) - m.scrollOffset() + 1
+}
 
-// composerPadding is the number of blank rows above and below the input text.
-const composerPadding = 1
-
-// composerHeight counts the composer's status line and its padded input box.
-const composerHeight = 2 + 2*composerPadding
-
-// composerInputY is the screen row of the input text.
-func (m model) composerInputY() int { return m.composerScreenY() + 1 + composerPadding }
+func (m model) composerInputY() int { return m.composerScreenY() + composerInputOffset }
 
 func (m model) maxScroll() int {
 	viewport := m.paneBottom() - transcriptTop + 1
-	return max(0, len(m.transcriptLines())+composerHeight-viewport)
+	height := composerHeight
+	if viewport < height {
+		height-- // Drop bottom padding before scrolling the activity row out of view.
+	}
+	return max(0, len(m.transcriptLines())+height-viewport)
 }
 
 func (m model) scrollOffset() int {
@@ -845,22 +737,18 @@ func (r rect) contains(x, y int) bool {
 	return x >= r.x && x < r.x+r.width && y >= r.y && y < r.y+r.height
 }
 
-func (m model) centered(width, height int) rect {
+// Global dialogs span the terminal. Session setup dialogs stay beside the chat list.
+func (m model) dialogRect(height int) rect {
 	left := 0
 	if m.form.open {
 		left = m.conversationX()
 	}
-	available := m.width - left
-	margin := 4
-	if available < 40 {
-		margin = 2
-	}
-	width, height = max(0, min(width, available-margin)), max(0, min(height, m.height-2))
-	return rect{left + max(0, (available-width)/2), max(0, (m.height-height)/2), width, height}
+	height = max(0, min(height, m.height-2))
+	return rect{left, (m.height - height) / 2, m.width - left, height}
 }
 
 func (m model) favoritesRect() rect {
-	return m.centered(60, max(9, len(m.favorites)+6))
+	return m.dialogRect(max(9, len(m.favorites)+6))
 }
 
 func (m model) favoritesView(c *canvas) {
@@ -883,7 +771,7 @@ func (m model) favoritesView(c *canvas) {
 			role = "focus"
 		}
 		label := " " + session.Agents[favorite.Agent].Mark + "  " + session.Agents[favorite.Agent].Name + "  /  " + favorite.Model
-		c.put(y+2+i, x+2, fit(label, width-4, true), role, width-4, 0)
+		c.band(y+2+i, x, x+2, fit(label, width-4, true), role)
 	}
 	hint := "Enter Apply   d Remove   Esc Close"
 	if runewidth.StringWidth(hint) > width-6 {
@@ -894,7 +782,7 @@ func (m model) favoritesView(c *canvas) {
 }
 
 func (m model) notificationsRect() rect {
-	return m.centered(60, max(9, len(m.unreadChats())+6))
+	return m.dialogRect(max(9, len(m.unreadChats())+6))
 }
 
 func (m model) notificationsView(c *canvas) {
@@ -929,7 +817,7 @@ func (m model) notificationsView(c *canvas) {
 			prefix = " Cancelled  "
 		}
 		label := prefix + session.Agents[chat.Agent].Name + "  /  " + chat.Title
-		c.put(y+2+i, x+2, fit(label, width-4, true), role, width-4, 0)
+		c.band(y+2+i, x, x+2, fit(label, width-4, true), role)
 	}
 	hint := "Enter Open   j/k Navigate   Esc Close"
 	if runewidth.StringWidth(hint) > width-6 {
@@ -939,7 +827,7 @@ func (m model) notificationsView(c *canvas) {
 	m.dialogFrame(c, r, " Agent updates ")
 }
 
-func (m model) deleteRect() rect { return m.centered(50, 7) }
+func (m model) deleteRect() rect { return m.dialogRect(7) }
 
 func (m model) deleteView(c *canvas) {
 	r := m.deleteRect()
@@ -972,7 +860,7 @@ func (m model) deleteView(c *canvas) {
 	m.dialogFooter(c, r, " y Delete   Esc Cancel ", " y Delete  Esc Back ", " y / Esc ")
 }
 
-func (m model) quitRect() rect { return m.centered(36, 7) }
+func (m model) quitRect() rect { return m.dialogRect(7) }
 
 func (m model) quitView(c *canvas) {
 	r := m.quitRect()
@@ -992,28 +880,20 @@ func (m model) quitView(c *canvas) {
 }
 
 func (m model) dialogBackground(c *canvas, r rect) {
-	x, width := r.x, r.width
-	if m.narrow() {
-		// Clear whole rows so partial sidebar text does not show beside the dialog.
-		x, width = 0, m.width
-	}
-	for row := 0; row < r.height; row++ {
-		c.put(r.y+row, x, "", "text", width, 0)
+	for row := 1; row < r.height-1; row++ {
+		c.put(r.y+row, r.x, "", "text", r.width, 0)
 	}
 }
 
 func (m model) dialogFrame(c *canvas, r rect, title string) {
 	x, y, width, height := r.x, r.y, r.width, r.height
-	c.put(y, x, "╭"+strings.Repeat("─", max(0, width-2))+"╮", "muted", width, 0)
-	for row := 1; row < height-1; row++ {
-		c.put(y+row, x, "│", "muted", 1, 0)
-		c.put(y+row, x+width-1, "│", "muted", 1, 0)
-	}
-	c.put(y+height-1, x, "╰"+strings.Repeat("─", max(0, width-2))+"╯", "muted", width, 0)
+	rule := strings.Repeat("─", width)
+	c.put(y, x, rule, "muted", width, 0)
+	c.put(y+height-1, x, rule, "muted", width, 0)
 	if title != "" {
 		title = fit(title, max(0, width-4), true)
 		titleWidth := runewidth.StringWidth(title)
-		c.put(y, x+max(2, (width-titleWidth)/2), title, "title", titleWidth, 0)
+		c.put(y, x+2, title, "title", titleWidth, 0)
 	}
 }
 
@@ -1071,10 +951,8 @@ func (m model) helpLines(inner int) []transcriptLine {
 }
 
 func (m model) helpRect() (rect, []transcriptLine) {
-	r := m.centered(60, 0)
-	lines := m.helpLines(r.width - 4)
-	r = m.centered(60, len(lines)+4)
-	return r, lines
+	lines := m.helpLines(m.dialogRect(0).width - 4)
+	return m.dialogRect(len(lines) + 4), lines
 }
 
 func (m model) helpMaxScroll() int {

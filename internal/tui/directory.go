@@ -188,7 +188,7 @@ func (m *model) handlePathKey(key tea.KeyPressMsg) bool {
 
 func (m model) pathLayout() pickerLayout {
 	d := m.form.dir
-	r := m.centered(64, 15)
+	r := m.dialogRect(15)
 	rows := min(len(d.matches), max(0, r.height-5))
 	first := max(0, min(len(d.matches)-rows, d.selected-rows/2))
 	return pickerLayout{r, first, rows}
@@ -228,7 +228,7 @@ func (m model) pathView(c *canvas) {
 	if d.path == "" {
 		text, role = "Type or paste a path…", "inputMuted"
 	}
-	c.put(l.y+1, x, text, role, w, 0)
+	c.band(l.y+1, l.x, x, fit(text, w, false), role)
 	c.hasInput, c.inputX, c.inputY = !d.saving, x+ansi.StringWidth(d.path[start:d.cursor]), l.y+1
 	status, role := "Directories", "muted"
 	switch {
@@ -253,7 +253,7 @@ func (m model) pathView(c *canvas) {
 		if i == d.selected {
 			prefix, role = "› ", "focus"
 		}
-		c.put(l.y+3+row, x, fit(prefix+d.matches[i], w, true), role, w, 0)
+		c.band(l.y+3+row, l.x, x, fit(prefix+d.matches[i], w, true), role)
 	}
 	bottom := l.y + l.height - 2
 	c.put(bottom, x, "Esc Back", "muted", 8, 0)

@@ -6,110 +6,125 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
-	chromastyles "github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/x/ansi"
 )
 
-var codeTheme = chromastyles.Get("github-dark")
-
-func syntaxStyle(base lipgloss.Style, token chroma.TokenType) lipgloss.Style {
-	// Leave the background to the transcript, including the shaded user prompt.
-	entry := codeTheme.Get(token)
-	if entry.Colour.IsSet() {
-		base = base.Foreground(lipgloss.Color(entry.Colour.String()))
+func (p *palette) syntaxStyle(base lipgloss.Style, token chroma.TokenType) lipgloss.Style {
+	s := &p.Syntax
+	switch token {
+	case chroma.GenericInserted:
+		return base.Foreground(s.Added)
+	case chroma.GenericDeleted, chroma.GenericError, chroma.Error:
+		return base.Foreground(s.Deleted)
+	case chroma.NameClass, chroma.KeywordType, chroma.NameTag, chroma.NameNamespace:
+		return base.Foreground(s.Type)
+	case chroma.NameConstant, chroma.KeywordConstant:
+		return base.Foreground(s.Number)
 	}
-	return base.Bold(entry.Bold == chroma.Yes).Italic(entry.Italic == chroma.Yes)
+	switch token.SubCategory() {
+	case chroma.NameFunction, chroma.NameBuiltin:
+		return base.Foreground(s.Function)
+	case chroma.LiteralString:
+		return base.Foreground(s.String)
+	case chroma.LiteralNumber:
+		return base.Foreground(s.Number)
+	}
+	switch token.Category() {
+	case chroma.Comment:
+		return base.Foreground(s.Comment)
+	case chroma.Keyword, chroma.Operator:
+		return base.Foreground(s.Keyword)
+	}
+	return base
 }
 
 type codeBlock struct {
-	language, source, role, prefix string
-	width                          int
+	language, source, role string
+	width                  int
 }
 
-// highlightCode tokenizes the entire source before wrapping, so multiline
-// tokens keep their style. Return nil to render the original code as plain text.
-func highlightCode(language, source string) (tokens []chroma.Token) {
-	if language == "" || source == "" {
+// Tokenize before wrapping to preserve multiline strings and comments. Ignore
+// lexers that fail or change the source rather than displaying altered code.
+func (b *codeBlock) tokens() (tokens []chroma.Token) {
+	if b.language == "" || b.source == "" {
 		return nil
 	}
-	// Chroma iterators may signal lexer errors by panicking.
+	// Chroma iterators can signal lexer errors by panicking.
 	defer func() {
 		if recover() != nil {
 			tokens = nil
 		}
 	}()
-	lexer := lexers.Get(language)
+	lexer := lexers.Get(b.language)
 	if lexer == nil {
 		return nil
 	}
-	it, err := lexer.Tokenise(nil, source)
+	it, err := lexer.Tokenise(nil, b.source)
 	if err != nil {
 		return nil
 	}
+	remaining := b.source
 	for token := range it.Stdlib() {
-		// Line-oriented lexers such as Diff can add a final newline.
-		if len(token.Value) > len(source) {
+		// Line-oriented lexers such as Diff may add a final newline.
+		if len(token.Value) > len(remaining) {
 			token.Value = strings.TrimSuffix(token.Value, "\n")
 		}
-		if !strings.HasPrefix(source, token.Value) {
+		var ok bool
+		remaining, ok = strings.CutPrefix(remaining, token.Value)
+		if !ok {
 			return nil
 		}
-		source = source[len(token.Value):]
 		tokens = append(tokens, token)
 	}
-	if source != "" {
+	if remaining != "" {
 		return nil
 	}
 	return tokens
 }
 
-func (b codeBlock) lines() []transcriptLine {
-	source := b.source
-	indent := ansi.StringWidth(b.prefix)
-	tokens := highlightCode(b.language, source)
+func (b *codeBlock) lines(theme *theme) []transcriptLine {
+	tokens := b.tokens()
 	if tokens == nil {
-		tokens = []chroma.Token{{Type: chroma.Text, Value: source}}
+		tokens = []chroma.Token{{Type: chroma.Text, Value: b.source}}
 	}
 	var lines []transcriptLine
 	var text strings.Builder
 	var spans []styleSpan
 	col := 0
 	flush := func() {
-		lines = append(lines, transcriptLine{text: b.prefix + text.String(), role: b.role, spans: spans})
+		lines = append(lines, transcriptLine{text: text.String(), role: b.role, code: b, spans: spans})
 		text.Reset()
 		spans = nil
 		col = 0
 	}
-	// A lexer can split a single grapheme across several tokens. Read each
-	// cluster from the source and style it by the token in which it starts.
+	// A lexer can split a grapheme across tokens. Read whole clusters from
+	// the original text and apply the style of the token where each starts.
 	pos, end := 0, 0
 	for _, token := range tokens {
 		end += len(token.Value)
 		style := -1
 		if token.Type != chroma.Text && token.Type != chroma.TextWhitespace {
-			style = styleKey{role: b.role, token: token.Type}.id()
+			style = theme.id(styleKey{role: b.role, token: token.Type})
 		}
 		for pos < end {
-			cluster, w := ansi.FirstGraphemeCluster(source[pos:], ansi.GraphemeWidth)
+			cluster, w := ansi.FirstGraphemeCluster(b.source[pos:], ansi.GraphemeWidth)
 			pos += len(cluster)
 			if cluster == "\n" {
 				flush()
 				continue
 			}
 			if cluster == "\t" {
-				w = min(4, b.width)
-				cluster = "    "[:w]
+				cluster, w = "    ", 4
 			}
 			if col > 0 && col+w > b.width {
 				flush()
 			}
 			text.WriteString(cluster)
 			if style >= 0 {
-				x := indent + col
-				if n := len(spans); n > 0 && spans[n-1].end == x && spans[n-1].style == style {
-					spans[n-1].end = x + w
+				if n := len(spans); n > 0 && spans[n-1].end == col && spans[n-1].style == style {
+					spans[n-1].end += w
 				} else {
-					spans = append(spans, styleSpan{x, x + w, style})
+					spans = append(spans, styleSpan{col, col + w, style})
 				}
 			}
 			col += w

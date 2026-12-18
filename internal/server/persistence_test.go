@@ -143,7 +143,7 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	chat := a.create(session.Claude)
 	a.send(prompt(chat, "hello"))
 	working := a.expect(session.Changed).Chat
-	if working.Status != "working" || working.Title != "hello" {
+	if working.Status != "working" || working.Title != "hello" || working.RunStartedAt.IsZero() {
 		t.Fatalf("prompt not accepted: %+v", working)
 	}
 	pending := a.expect(session.Changed).Chat
@@ -169,6 +169,9 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	if got.Status != "working" || got.Approval == nil || got.Approval.Text != "Edit file" || got.Messages[1].Text != "Hello" || got.Draft != "follow up" || b.state.SidebarWidth != 42 || !got.Pinned {
 		t.Fatalf("lost live state: %+v", got)
 	}
+	if !got.RunStartedAt.Equal(working.RunStartedAt) {
+		t.Fatal("reattaching during approval reset the run timer")
+	}
 	b.send(prompt(&got, "duplicate"))
 	b.expect(session.Failure)
 	decision := session.Command{Kind: session.Decide, ID: got.ID, RunID: got.RunID, ApprovalID: got.Approval.ID, Enabled: true}
@@ -178,7 +181,7 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 		t.Fatalf("wrong delta: %+v", delta)
 	}
 	finished := b.expect(session.Changed).Chat
-	if finished.Status != "done" || !finished.Unread || finished.Approval != nil {
+	if finished.Status != "done" || !finished.Unread || finished.Approval != nil || !finished.RunStartedAt.IsZero() {
 		t.Fatalf("not complete: %+v", finished)
 	}
 	b.send(decision)
