@@ -88,6 +88,16 @@ func (s styles) role(name string, agentIndex int) lipgloss.Style {
 		return s.input
 	case "inputMuted":
 		return s.inputMuted
+	case "code":
+		return s.text.Background(windowBG)
+	case "codeHeader":
+		return s.muted.Background(windowBG)
+	case "copyButton":
+		return s.title.Background(selectionBG)
+	case "copyDone":
+		return s.title.Foreground(windowBG).Background(lipgloss.Color("114"))
+	case "copyFailed":
+		return s.title.Foreground(windowBG).Background(lipgloss.Color("216"))
 	case "agent":
 		return s.agents[agentIndex]
 	case "mosh":
@@ -118,10 +128,11 @@ var (
 )
 
 type styleKey struct {
-	role  string
-	agent int
-	token chroma.TokenType
-	bg    lipgloss.ANSIColor
+	role     string
+	agent    int
+	token    chroma.TokenType
+	bg       lipgloss.ANSIColor
+	markdown markdownStyle
 }
 
 func (key styleKey) id() int {
@@ -137,6 +148,9 @@ func (key styleKey) id() int {
 		return id
 	}
 	style := newStyles(key.bg).role(key.role, key.agent)
+	if key.markdown != 0 {
+		style = key.markdown.apply(style)
+	}
 	if key.token != 0 {
 		style = syntaxStyle(style, key.token)
 	}
@@ -444,6 +458,7 @@ type transcriptLine struct {
 	text  string
 	role  string
 	spans []styleSpan
+	code  *copyButton // Only set on the block header.
 }
 
 // lineCache keeps the last transcript layout. Layout helpers run several
@@ -498,14 +513,14 @@ func (m model) transcriptLines() []transcriptLine {
 		add("muted", wrap(hint, inner)...)
 		add("text", "")
 	}
-	for _, message := range chat.Messages[start:] {
+	for i, message := range chat.Messages[start:] {
 		cache.lastStart = len(lines)
 		switch message.Role {
 		case "user":
 			// User messages sit on the same lighter background as the focused input.
 			// Pad them like the input box: a shaded row above and below, two columns in.
 			add("input", "")
-			lines = append(lines, m.messageLines(message.Text, "input", inner, blocks)...)
+			lines = append(lines, m.messageLines(start+i, message.Text, "input", inner, blocks)...)
 			add("input", "")
 		case "thinking":
 			if inner >= 48 {
@@ -532,7 +547,7 @@ func (m model) transcriptLines() []transcriptLine {
 		case "notice":
 			add("notice", wrap(message.Text, inner)...)
 		default:
-			lines = append(lines, m.messageLines(message.Text, "text", inner, blocks)...)
+			lines = append(lines, m.messageLines(start+i, message.Text, "text", inner, blocks)...)
 		}
 		add("text", "")
 	}
@@ -629,6 +644,9 @@ func (m model) transcript(c *canvas) {
 		}
 		line := lines[i]
 		c.put(y, x+margin, line.text, line.role, inner, 0, line.spans...)
+		if line.code != nil && line.code.width > 0 {
+			m.drawCopy(c, y, x+margin, line.code)
+		}
 	}
 }
 
@@ -801,6 +819,9 @@ func (m model) statusBar(c *canvas) {
 		hint = fit(hint, max(0, available), true)
 	} else if m.notice != "" {
 		hint = m.notice
+	}
+	if f := m.copyFeedback; f != nil && f.chatID == m.chat().ID && f.notice != "" {
+		hint = f.notice
 	}
 	if m.chat().Approval != nil && (m.focus == focusComposer || m.focus == focusChat) {
 		hint = "Ctrl+Y Allow once   Ctrl+N Deny"
@@ -1025,6 +1046,7 @@ var helpEntries = []helpEntry{
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
+	{"Ctrl+K", "Copy the last code block at or above the viewport"},
 	{"/quit-all", "Stop all agents, the server and every UI"},
 	{"Esc", "Back to the session list or close a dialog"}, {"q / Esc (list)", "Quit"},
 }

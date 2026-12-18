@@ -1,9 +1,7 @@
 package tui
 
 import (
-	"regexp"
 	"strings"
-	"unicode"
 
 	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v2"
@@ -12,10 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var (
-	codeFence = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
-	codeTheme = chromastyles.Get("github-dark")
-)
+var codeTheme = chromastyles.Get("github-dark")
 
 func syntaxStyle(base lipgloss.Style, token chroma.TokenType) lipgloss.Style {
 	// Leave the background to the transcript, including the shaded user prompt.
@@ -27,60 +22,8 @@ func syntaxStyle(base lipgloss.Style, token chroma.TokenType) lipgloss.Style {
 }
 
 type codeBlock struct {
-	language, source, role string
-	width                  int
-}
-
-// messageLines keeps fence markers visible and treats an unfinished block as
-// code up to the end of this message, including while a reply is streaming.
-func (m model) messageLines(text, role string, inner int, blocks map[codeBlock][]transcriptLine) []transcriptLine {
-	prefix, fenceRole := "", "muted"
-	if role == "input" {
-		prefix, fenceRole = "  ", "inputMuted"
-	}
-	width := max(1, inner-2*len(prefix))
-	var lines []transcriptLine
-	prose := func(s, style string) {
-		for _, row := range wrap(s, width) {
-			lines = append(lines, transcriptLine{text: prefix + row, role: style})
-		}
-	}
-	rows := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	for i := 0; i < len(rows); i++ {
-		open := codeFence.FindStringSubmatch(rows[i])
-		if open == nil || (open[1][0] == '`' && strings.Contains(open[2], "`")) {
-			prose(rows[i], role)
-			continue
-		}
-		prose(rows[i], fenceRole)
-		language := ""
-		if info := strings.Fields(open[2]); len(info) > 0 {
-			language = info[0]
-		}
-		start := i + 1
-		for i = start; i < len(rows); i++ {
-			close := codeFence.FindStringSubmatch(rows[i])
-			if close != nil && strings.HasPrefix(close[1], open[1]) && strings.TrimSpace(close[2]) == "" {
-				break
-			}
-		}
-		if i > start {
-			block := codeBlock{language, strings.Join(rows[start:i], "\n"), role, width}
-			var code []transcriptLine
-			if m.lines != nil {
-				code = m.lines.blocks[block]
-			}
-			if code == nil {
-				code = block.lines(prefix)
-			}
-			blocks[block] = code
-			lines = append(lines, code...)
-		}
-		if i < len(rows) {
-			prose(rows[i], fenceRole)
-		}
-	}
-	return lines
+	language, source, role, prefix string
+	width                          int
 }
 
 // highlightCode tokenizes the entire source before wrapping, so multiline
@@ -120,15 +63,9 @@ func highlightCode(language, source string) (tokens []chroma.Token) {
 	return tokens
 }
 
-func (b codeBlock) lines(prefix string) []transcriptLine {
-	// The canvas owns terminal styling. Never emit control codes from a snippet.
-	source := ansi.Strip(b.source)
-	source = strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, source)
+func (b codeBlock) lines() []transcriptLine {
+	source := b.source
+	indent := ansi.StringWidth(b.prefix)
 	tokens := highlightCode(b.language, source)
 	if tokens == nil {
 		tokens = []chroma.Token{{Type: chroma.Text, Value: source}}
@@ -138,7 +75,7 @@ func (b codeBlock) lines(prefix string) []transcriptLine {
 	var spans []styleSpan
 	col := 0
 	flush := func() {
-		lines = append(lines, transcriptLine{text: prefix + text.String(), role: b.role, spans: spans})
+		lines = append(lines, transcriptLine{text: b.prefix + text.String(), role: b.role, spans: spans})
 		text.Reset()
 		spans = nil
 		col = 0
@@ -168,7 +105,7 @@ func (b codeBlock) lines(prefix string) []transcriptLine {
 			}
 			text.WriteString(cluster)
 			if style >= 0 {
-				x := len(prefix) + col
+				x := indent + col
 				if n := len(spans); n > 0 && spans[n-1].end == x && spans[n-1].style == style {
 					spans[n-1].end = x + w
 				} else {

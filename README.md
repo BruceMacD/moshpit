@@ -42,6 +42,10 @@ The default database is `~/Library/Application Support/pit/pit.db` on macOS and 
 
 Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap anywhere in the shaded **← Chats** header or press `Tab` to return to the list.
 
+Prompts and replies render Markdown, including lists, tables, links and syntax-highlighted code. Click **Copy** beside a code block to copy its contents without fences or display wrapping. `Ctrl+K` copies the last block at or above your scroll position, even while editing a draft.
+
+The button briefly shows **Copied** when the local clipboard tool succeeds. Over SSH or without a local tool, **Sent** means Pit asked the terminal to copy the code. Enable OSC 52 clipboard writes in your terminal for this to work.
+
 ## Controls
 
 | Key | Action |
@@ -67,6 +71,7 @@ Terminals narrower than 70 columns show the chat list or the conversation at ful
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
 | `/fav`, then `Enter` | Star or unstar the current harness/model pairing |
+| `Ctrl+K` | Copy the last code block at or above the visible conversation |
 | `e` | Expand tool activity |
 | `g` | Show the newest message |
 | `?` | Show the keyboard controls |

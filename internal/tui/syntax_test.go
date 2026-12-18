@@ -49,14 +49,17 @@ func TestCodeFallbackAndFences(t *testing.T) {
 	m := testModel()
 	m.chat().Messages = []session.Message{{Role: "agent", Text: "Inline `x`\n````unknown-language\n\tfoo  bar  \n\n```\n````\n~~~\nplain\n~~~\n~~~py\ndef f():\n~~~"}}
 	lines := m.transcriptLines()
-	want := []string{"Inline `x`", "````unknown-language", "    foo  bar  ", "", "```", "````", "~~~", "plain", "~~~", "~~~py", "def f():", "~~~", ""}
-	if len(lines) != len(want) {
-		t.Fatalf("got %d lines, want %d: %+v", len(lines), len(want), lines)
-	}
-	for i, line := range lines {
-		if line.text != want[i] || (len(line.spans) > 0) != (i == 10) {
-			t.Errorf("line %d = %+v, want %q with only Python highlighted", i, line, want[i])
+	var sources []string
+	for _, line := range lines {
+		if line.code != nil {
+			sources = append(sources, line.code.source)
 		}
+	}
+	if strings.Join(sources, "|") != "\tfoo  bar  \n\n```|plain|def f():" {
+		t.Fatalf("wrong fence boundaries: %q", sources)
+	}
+	if lines[2].text != "    foo  bar  " || len(lines[2].spans) != 0 || len(lines[len(lines)-2].spans) == 0 {
+		t.Fatalf("expected plain fallback and highlighted Python: %+v", lines)
 	}
 }
 
@@ -100,7 +103,7 @@ func TestDiffHighlightKeepsLastLine(t *testing.T) {
 	m := testModel()
 	m.chat().Messages = []session.Message{{Role: "agent", Text: "```diff\n-old\n+new\n```"}}
 	lines := m.transcriptLines()
-	if len(lines) != 5 || lines[2].text != "+new" || len(lines[1].spans) == 0 || len(lines[2].spans) == 0 {
+	if lines[2].text != "+new" || len(lines[1].spans) == 0 || len(lines[2].spans) == 0 {
 		t.Fatalf("diff block = %+v", lines)
 	}
 	if lines[1].spans[0].style == lines[2].spans[0].style {
