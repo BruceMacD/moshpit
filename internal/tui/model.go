@@ -65,6 +65,7 @@ type model struct {
 	expanded         bool
 	draggingSidebar  bool
 	notice           string
+	copyFeedback     *copyFeedback
 	outbox           []session.Command
 	spinner          int
 	ticking          bool
@@ -119,6 +120,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.chat().Scroll = session.Latest
 		}
 	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+k" && !m.dialogOpen() && m.focus != focusSearch && m.showConversation() {
+			cmd = m.copyCode(m.lastCode())
+			return m, cmd
+		}
 		if m.handleKey(msg) {
 			return m, tea.Quit
 		}
@@ -144,7 +149,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		m.apply(msg)
+	case copyResult:
+		if f := m.copyFeedback; f == msg.feedback {
+			if msg.err != nil {
+				cmd = f.finish(copyFailed, "Copy failed: "+msg.err.Error())
+			} else {
+				cmd = f.finish(copyDone, "Copied code")
+			}
+		}
+	case copyExpired:
+		if m.copyFeedback == msg.feedback {
+			m.copyFeedback = nil
+		}
 	case tea.MouseClickMsg:
+		if block := m.codeAt(msg.Mouse()); block != nil {
+			cmd = m.copyCode(block)
+			return m, cmd
+		}
 		m.handleMouseClick(msg.Mouse())
 	case tea.MouseMotionMsg:
 		if m.draggingSidebar && msg.Button == tea.MouseLeft {
