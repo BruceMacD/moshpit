@@ -52,7 +52,7 @@ func (m Message) Step() string {
 		tool := strings.ToLower(name)
 		action := toolActions[tool]
 		if action == "" || arg == "" {
-			return PromptTitle("Using " + m.Text)
+			return Summary("Using " + m.Text)
 		}
 		switch tool {
 		case "read", "write", "edit", "multiedit":
@@ -60,7 +60,7 @@ func (m Message) Step() string {
 				arg = filepath.Base(arg)
 			}
 		}
-		return PromptTitle(action + " " + arg)
+		return Summary(action + " " + arg)
 	}
 	return "Generating"
 }
@@ -116,6 +116,27 @@ type State struct {
 	LastRunID    int
 }
 
+func Summary(text string) string {
+	return ansi.Truncate(strings.Join(strings.Fields(text), " "), 64, "…")
+}
+
 func PromptTitle(prompt string) string {
-	return ansi.Truncate(strings.Join(strings.Fields(prompt), " "), 64, "…")
+	line := strings.TrimSpace(prompt)
+	if end := strings.IndexAny(line, "\r\n"); end >= 0 {
+		line = line[:end]
+	}
+	if strings.ContainsRune(line, '\x1b') {
+		line = ansi.Strip(line)
+	}
+	if line == "" {
+		return "New chat"
+	}
+	return Summary(line)
+}
+
+// Only the first draft names a chat. Later drafts are follow-ups.
+func (c *Chat) UpdateDraftTitle() {
+	if len(c.Messages) == 0 && c.SessionID == "" {
+		c.Title = PromptTitle(c.Draft)
+	}
 }

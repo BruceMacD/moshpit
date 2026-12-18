@@ -182,6 +182,92 @@ func TestSlashCommandCreatesSession(t *testing.T) {
 	}
 }
 
+func TestRecentChatsOrderedByCreationNotArrival(t *testing.T) {
+	m := testModel()
+	m.chats[0].Pinned = false
+	for _, id := range []int{6, 5} {
+		m.apply(session.Event{Kind: session.Created, Chat: &session.Chat{ID: id, Draft: "saved"}})
+	}
+	rows := m.sidebarRows()
+	if m.chat().ID != 1 || len(rows) != 6 {
+		t.Fatalf("incoming chats changed selection or history: %+v", rows)
+	}
+	for i, row := range rows {
+		if got := m.chats[row.chatIndex].ID; got != 6-i {
+			t.Fatalf("row %d shows chat %d, want %d", i, got, 6-i)
+		}
+	}
+}
+
+func TestNewChatAppearsImmediatelyAndStaysThroughSubmit(t *testing.T) {
+	m := testModel()
+	press(&m, "n")
+	pressStart(&m)
+	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	first := m.sidebarRows()[1].y
+	check := func(want string) {
+		t.Helper()
+		rows := plainRows(m)
+		if m.chat().Title != want || !strings.Contains(rows[first], want) || !strings.Contains(rows[first+1], "Claude") || !strings.Contains(rows[first+2], "Normalize CLI events") {
+			t.Fatalf("expected complete new chat %q above the previous one:\n%s", want, strings.Join(rows, "\n"))
+		}
+	}
+	press(&m, "x")
+	check("x")
+	press(&m, "y")
+	check("xy")
+	press(&m, "backspace")
+	check("x")
+	press(&m, "ctrl+u")
+	if m.chat().Title != "New chat" || !strings.Contains(plainRows(m)[first], "Normalize CLI events") {
+		t.Fatal("clearing the draft left a stale title or sidebar entry")
+	}
+	const prompt = "  \n  Check   the cache\r\nDo not restart it"
+	updated, _ := m.Update(tea.PasteMsg{Content: prompt})
+	m = updated.(model)
+	check("Check the cache")
+	press(&m, "enter")
+	check("Check the cache")
+	change(&m, m.selected, "working", session.Message{Role: "user", Text: prompt})
+	press(&m, "z")
+	check("Check the cache")
+}
+
+func TestNewChatGlowFadesInPlace(t *testing.T) {
+	m := testModel()
+	press(&m, "n")
+	pressStart(&m)
+	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	first := m.sidebarRows()[1].y
+	press(&m, "a")
+	glow := m.glow
+	if glow == nil {
+		t.Fatal("first draft should light up its row")
+	}
+	press(&m, "b")
+	frame := func(elapsed time.Duration) color.RGBA {
+		t.Helper()
+		updated, _ := m.Update(glowTick{glow, glow.start.Add(elapsed)})
+		m = updated.(model)
+		screen := uv.NewScreenBuffer(m.width, m.height)
+		uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+		bg := func(x, y int) color.RGBA {
+			return color.RGBAModel.Convert(screen.CellAt(x, y).Style.Bg).(color.RGBA)
+		}
+		got := bg(0, first)
+		if got != bg(m.sidebarRight()-1, first+1) || bg(0, first+2) != color.RGBAModel.Convert(m.theme.colors.Sidebar) {
+			t.Fatal("glow must cover only the two new chat lines")
+		}
+		return got
+	}
+	start := frame(0)
+	middle := frame(glowDuration / 2)
+	end := frame(glowDuration)
+	if start.B <= middle.B || middle.B <= end.B || end != color.RGBAModel.Convert(m.theme.colors.Selection) {
+		t.Fatalf("expected blue glow to settle into the selection: %v → %v → %v", start, middle, end)
+	}
+}
+
 func TestPinnedChatsAppearFirst(t *testing.T) {
 	m := testModel()
 	m.chats[0].Pinned = false
@@ -677,10 +763,11 @@ func TestSlashNewOpensFormWithoutSending(t *testing.T) {
 
 func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 	m := testModel()
+	m.chats[3].Unread = true
 	updated, _ := m.Update(tea.MouseClickMsg{X: 5, Y: 12, Button: tea.MouseLeft})
 	m = updated.(model)
-	if m.selected != 1 || m.focus != focusSidebar || m.chats[1].Unread {
-		t.Errorf("selection = %d, focus = %v, unread = %v", m.selected, m.focus, m.chats[1].Unread)
+	if m.chat().ID != 4 || m.focus != focusSidebar || m.chat().Unread {
+		t.Errorf("selection = %d, focus = %v, unread = %v", m.selected, m.focus, m.chat().Unread)
 	}
 	updated, _ = m.Update(tea.MouseClickMsg{X: 33, Y: 10, Button: tea.MouseLeft})
 	m = updated.(model)
@@ -789,7 +876,7 @@ func TestNarrowLayoutShowsOnePane(t *testing.T) {
 		t.Fatalf("clicking the back button gave focus %v", m.focus)
 	}
 	click(&m, 5, m.sidebarRows()[1].y)
-	if m.selected != 1 || m.focus != focusComposer {
+	if m.chat().ID != 4 || m.focus != focusComposer {
 		t.Fatalf("narrow chat click selected %d with focus %v", m.selected, m.focus)
 	}
 	if m = resized(m, 120, 38); m.sidebarWidth != 34 {

@@ -24,7 +24,7 @@ type activeTool struct{ id, step string }
 func (r *run) step(e harness.Event, msg session.Message) string {
 	switch e.Kind {
 	case "tool":
-		step := session.PromptTitle(e.Step)
+		step := session.Summary(e.Step)
 		if step == "" {
 			step = msg.Step()
 		}

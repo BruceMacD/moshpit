@@ -28,6 +28,7 @@ type canvas struct {
 	width    int
 	theme    *theme
 	bg       surface
+	glow     uint8
 	inputX   int
 	inputY   int
 	hasInput bool
@@ -67,7 +68,7 @@ func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spa
 	if available <= 0 {
 		return
 	}
-	style := c.theme.id(styleKey{role: role, agent: agentIndex, bg: c.bg})
+	style := c.theme.id(styleKey{role: role, agent: agentIndex, bg: c.bg, glow: c.glow})
 	column := 0
 	for len(text) > 0 && column < available {
 		cluster, charWidth := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
@@ -253,14 +254,19 @@ func (m model) sidebar(c *canvas) {
 		if row.header != "" {
 			c.put(row.y-2, 2, row.header, "muted", right-3, 0)
 		}
-		item := c
+		item := *c
 		titleRole := "text"
 		if row.chatIndex == m.selected && !m.form.open {
-			item = c.on(selectionBG)
+			item.bg = selectionBG
 			titleRole = "title"
 			if m.lowColor {
 				titleRole = "selected"
 			}
+		}
+		if m.glow != nil && m.glow.id == chat.ID {
+			item.glow = m.glow.strength
+		}
+		if item.bg == selectionBG || item.glow > 0 {
 			item.put(row.y+1, 0, "", "muted", right, 0)
 		}
 		pin := " "

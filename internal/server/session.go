@@ -136,11 +136,21 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			if d.Cursor < 0 || d.Cursor > len(d.Text) || !utf8.ValidString(d.Text[:d.Cursor]) {
 				return errors.New("invalid draft cursor")
 			}
-			prev, cursor := c.Draft, c.Cursor
+			prev, cursor, title := c.Draft, c.Cursor, c.Title
 			c.Draft, c.Cursor, c.Scroll = d.Text, d.Cursor, cmd.Scroll
+			if prev != c.Draft {
+				c.UpdateDraftTitle()
+			}
+			// Creation and withdrawal already notify other terminals.
+			shareTitle := title != c.Title && c != p.pending && !c.Empty() && len(s.clients) > 1
 			if err := s.syncHistory(p, c); err != nil {
-				c.Draft, c.Cursor = prev, cursor
+				c.Draft, c.Cursor, c.Title = prev, cursor, title
 				return err
+			}
+			if shareTitle {
+				patch := *c
+				patch.Draft, patch.Cursor, patch.Scroll = "", 0, 0
+				s.notifyOthers(p, session.Event{Kind: session.Changed, Chat: &patch})
 			}
 		}
 		if p.pending == nil || p.pending.ID != c.ID {
