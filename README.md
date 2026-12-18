@@ -10,7 +10,9 @@ Install and sign in to the CLIs you want to use. Pit finds `claude`, `codex`, an
 ./run.sh
 ```
 
-The welcome screen doubles as the **New session** screen. Choose a project, harness, model and optional worktree, then select `Start`. As you type, the first nonblank line becomes the chat title. The title stays fixed after you send the first prompt. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
+The welcome screen doubles as the **New session** screen. Choose a project, harness, model and optional worktree, then select `Start`. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
+
+The first nonblank line of your draft appears as a live title. Once the agent starts responding, Pit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt, including when you selected **Default**. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Pit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
 The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run. The top row of the input shows the agent, model and workspace.
 

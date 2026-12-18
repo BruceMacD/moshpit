@@ -13,9 +13,11 @@ import (
 )
 
 type run struct {
-	cancel context.CancelFunc
-	reply  chan bool
-	tools  []activeTool
+	cancel     context.CancelFunc
+	reply      chan bool
+	tools      []activeTool
+	needsTitle bool
+	provider   string
 }
 
 type activeTool struct{ id, step string }
@@ -86,7 +88,7 @@ func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
 	}
 	id, runID := c.ID, c.RunID
 	ctx, cancel := context.WithCancel(s.ctx)
-	r := &run{cancel: cancel, reply: make(chan bool, 1)}
+	r := &run{cancel: cancel, reply: make(chan bool, 1), needsTitle: len(prev.Messages) == 0}
 	s.runs[runID] = r
 	req := harness.Request{Agent: c.Agent, Prompt: text, Model: c.Model, Directory: c.ProjectPath, SessionID: c.SessionID}
 	if filepath.IsAbs(c.Worktree) {
@@ -164,6 +166,8 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 	r := s.runs[c.RunID]
 	for _, e := range events {
 		switch e.Kind {
+		case "provider":
+			r.provider = e.Text
 		case "session":
 			if c.SessionID != e.SessionID {
 				c.SessionID = e.SessionID
@@ -190,6 +194,10 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 		s.scheduleSave()
 	}
 	s.changed(c, "", delta.Messages...)
+	if r.needsTitle && len(c.Messages) > 1 && (c.Agent != session.Pi || r.provider != "") {
+		r.needsTitle = false
+		s.startTitle(c, r.provider)
+	}
 }
 
 func (s *server) finish(c *session.Chat, err error) {

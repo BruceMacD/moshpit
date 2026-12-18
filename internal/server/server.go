@@ -30,6 +30,7 @@ type server struct {
 	installed    [session.AgentCount]bool
 	clients      map[*peer]bool
 	runs         map[int]*run
+	titles       map[int]titleJob
 	nextApproval int
 	ctx          context.Context
 	stop         context.CancelFunc
@@ -56,7 +57,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	s := &server{state: state, store: db, runner: runner, ctx: ctx, stop: stop,
-		clients: make(map[*peer]bool), runs: make(map[int]*run), jobs: make(chan func()),
+		clients: make(map[*peer]bool), runs: make(map[int]*run), titles: make(map[int]titleJob), jobs: make(chan func()),
 		checkpoint: time.NewTimer(time.Second)}
 	s.checkpoint.Stop()
 	for i, agent := range session.Agents {

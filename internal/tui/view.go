@@ -279,7 +279,7 @@ func (m model) sidebar(c *canvas) {
 		if chat.Unread {
 			titleWidth = right - 7 - markWidth
 		}
-		item.put(row.y, 0, "  "+mark+pin+fit(chat.Title, titleWidth, true), titleRole, right, 0)
+		item.put(row.y, 0, "  "+mark+pin+fit(m.displayTitle(&chat), titleWidth, true), titleRole, right, 0)
 		item.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
 		item.put(row.y, 2+markWidth, pin, "muted", 1, 0)
 		statusRole := "muted"
@@ -480,7 +480,7 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	markWidth := ansi.StringWidth(agent.Mark) + 1
 	y := 2
 	if m.narrow() {
-		side := m.mobileHeader(c, chat.Title)
+		side := m.mobileHeader(c, m.displayTitle(&chat))
 		c = c.on(sidebarBG)
 		if markWidth+ansi.StringWidth(modelLabel) > side.width {
 			modelLabel = modelName
@@ -488,7 +488,7 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 		width = min(side.width, markWidth+ansi.StringWidth(modelLabel))
 		x, y = side.x+side.width-width, side.y
 	} else {
-		c.put(panePadding, x, fit(chat.Title, width, true), "title", width, 0)
+		c.put(panePadding, x, fit(m.displayTitle(&chat), width, true), "title", width, 0)
 	}
 	if width > markWidth {
 		c.put(y, x, agent.Mark, "agent", markWidth, chat.Agent)
@@ -686,7 +686,7 @@ func (m model) statusBar(c *canvas) {
 			updates += "s"
 		}
 	}
-	title := "PIT  /  " + m.chats[m.selected].Title
+	title := "PIT  /  " + m.displayTitle(m.chat())
 	label := ""
 	hint := "/ Search   p Pin   d Delete   u Updates   ? Help"
 	switch m.focus {
@@ -832,7 +832,7 @@ func (m model) notificationsView(c *canvas) {
 		if chat.Status == "cancelled" {
 			prefix = " Cancelled  "
 		}
-		label := prefix + session.Agents[chat.Agent].Name + "  /  " + chat.Title
+		label := prefix + session.Agents[chat.Agent].Name + "  /  " + m.displayTitle(&chat)
 		c.band(y+2+i, x, x+2, fit(label, width-4, true), role)
 	}
 	hint := "Enter Open   j/k Navigate   Esc Close"

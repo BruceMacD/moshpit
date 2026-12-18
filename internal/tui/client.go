@@ -256,6 +256,17 @@ func (m *model) apply(e session.Event) {
 		c.Messages, c.Draft, c.Cursor, c.Scroll = old.Messages, old.Draft, old.Cursor, old.Scroll
 		c.Append(delta...)
 		m.chats[i] = localChat(c, &old)
+		// Only a rename after submission is a generated title. Draft edits,
+		// restored chats and the initial prompt should appear immediately.
+		if len(old.Messages) > 0 && c.Title != old.Title && m.focus != focusSearch {
+			if m.typingTitles == nil {
+				m.typingTitles = make(map[int]titleReveal)
+			}
+			now := time.Now()
+			r := titleReveal{title: c.Title, next: now}
+			r.advance(now)
+			m.typingTitles[c.ID] = r
+		}
 		if e.Notice != "" {
 			m.notice = e.Notice
 		}

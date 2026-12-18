@@ -94,7 +94,11 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			return errStale
 		}
 		if cmd.Kind == session.Cancel {
+			r.needsTitle = false
 			r.cancel()
+			if job := s.titles[c.ID]; job.runID == c.RunID {
+				s.cancelTitle(c.ID)
+			}
 			return nil
 		}
 		if c.Approval == nil || c.Approval.ID != cmd.ApprovalID {
@@ -286,6 +290,7 @@ func (s *server) delete(c *session.Chat) error {
 	if err := s.remove(id); err != nil {
 		return err
 	}
+	s.cancelTitle(id)
 	if r := s.runs[runID]; r != nil {
 		r.cancel()
 		delete(s.runs, runID)
