@@ -24,6 +24,10 @@ type client struct {
 }
 
 func Run(conn net.Conn, project string) error {
+	colors, err := loadPalette()
+	if err != nil {
+		return err
+	}
 	c := &client{conn: conn, in: json.NewDecoder(conn), out: json.NewEncoder(conn)}
 	if err := c.out.Encode(session.Command{Kind: session.Attach, Path: project}); err != nil {
 		return err
@@ -35,8 +39,8 @@ func Run(conn net.Conn, project string) error {
 	if initial.Kind != session.Snapshot || initial.State == nil {
 		return fmt.Errorf("expected workspace from Pit server: %s", initial.Notice)
 	}
-	c.model = newModel(project, initial)
-	_, err := tea.NewProgram(c).Run()
+	c.model = newModel(project, initial, colors)
+	_, err = tea.NewProgram(c).Run()
 	return errors.Join(err, c.err)
 }
 
@@ -79,10 +83,24 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return c, cmd
 }
 
-func newModel(project string, initial session.Event) model {
+// A terminal can attach to a server that predates run timestamps. In that
+// case, time the run from first observation rather than from each delta.
+func localChat(c *session.Chat, previous *chat) chat {
+	current := chat(*c)
+	if current.Status == "working" && current.RunStartedAt.IsZero() {
+		if previous != nil && previous.Status == "working" && previous.RunID == current.RunID {
+			current.RunStartedAt = previous.RunStartedAt
+		} else {
+			current.RunStartedAt = time.Now()
+		}
+	}
+	return current
+}
+
+func newModel(project string, initial session.Event, colors palette) model {
 	state := initial.State
 	m := model{projects: state.Projects, favorites: state.Favorites, installed: initial.Installed,
-		sidebarWidth: state.SidebarWidth, lines: &lineCache{},
+		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, spinnerTime: time.Now(), theme: newTheme(colors),
 		models: [session.AgentCount][]string{
 			session.Claude: {session.DefaultModel, "Sonnet", "Opus", "Haiku"},
 			session.Codex:  {session.DefaultModel}, session.Pi: {session.DefaultModel},
@@ -105,7 +123,7 @@ func newModel(project string, initial session.Event) model {
 		if c.ID == state.SelectedID {
 			m.selected = len(m.chats)
 		}
-		m.chats = append(m.chats, chat(*c))
+		m.chats = append(m.chats, localChat(c, nil))
 	}
 	if len(m.chats) == 0 {
 		m.openForm()
@@ -190,7 +208,7 @@ func (m *model) apply(e session.Event) {
 		if e.Self && len(m.chats) > 0 {
 			m.returnChatID = m.chat().ID
 		}
-		m.chats = append(m.chats, chat(*e.Chat))
+		m.chats = append(m.chats, localChat(e.Chat, nil))
 		if e.Self {
 			m.selected = len(m.chats) - 1
 			m.form = sessionForm{}
@@ -219,7 +237,7 @@ func (m *model) apply(e session.Event) {
 		if i < 0 {
 			// The first update to a skipped blank chat contains its whole transcript.
 			if !e.Chat.Empty() {
-				m.chats = append(m.chats, chat(*e.Chat))
+				m.chats = append(m.chats, localChat(e.Chat, nil))
 			}
 			return
 		}
@@ -228,7 +246,7 @@ func (m *model) apply(e session.Event) {
 		delta := c.Messages
 		c.Messages, c.Draft, c.Cursor, c.Scroll = old.Messages, old.Draft, old.Cursor, old.Scroll
 		c.Append(delta...)
-		m.chats[i] = chat(*c)
+		m.chats[i] = localChat(c, &old)
 		if e.Notice != "" {
 			m.notice = e.Notice
 		}

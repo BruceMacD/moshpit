@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 	"unicode"
@@ -11,11 +12,31 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	ext "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
 
-var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser()
+var markdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+	// Run just before Goldmark's default fenced block parser (priority 700).
+	goldmark.WithParserOptions(parser.WithBlockParsers(
+		util.Prioritized(fenceParser{parser.NewFencedCodeBlockParser()}, 699),
+	)),
+).Parser()
+
+// Goldmark keeps the opening position and body, but discards the closing
+// marker. Record it only when the parser consumes a real fence, not at EOF.
+type fenceParser struct{ parser.BlockParser }
+
+func (p fenceParser) Continue(n ast.Node, reader text.Reader, pc parser.Context) parser.State {
+	line, _ := reader.PeekLine()
+	state := p.BlockParser.Continue(n, reader, pc)
+	if state == parser.Close {
+		n.SetAttributeString("closingFence", string(bytes.TrimSpace(line)))
+	}
+	return state
+}
 
 type markdownStyle uint8
 
@@ -28,7 +49,7 @@ const (
 	heading
 )
 
-func (s markdownStyle) apply(base lipgloss.Style) lipgloss.Style {
+func (s markdownStyle) apply(base lipgloss.Style, p *palette) lipgloss.Style {
 	if s&bold != 0 {
 		base = base.Bold(true)
 	}
@@ -40,17 +61,17 @@ func (s markdownStyle) apply(base lipgloss.Style) lipgloss.Style {
 	}
 	switch {
 	case s&inlineCode != 0:
-		base = base.Foreground(lipgloss.Color("223"))
+		base = base.Foreground(p.InlineCode)
 	case s&link != 0:
-		base = base.Foreground(lipgloss.Color("116")).Underline(true)
+		base = base.Foreground(p.Link).Underline(true)
 	case s&heading != 0:
-		base = base.Foreground(lipgloss.Color("114"))
+		base = base.Foreground(p.Heading)
 	}
 	return base
 }
 
 // Only the canvas may emit terminal control sequences. The clipboard gets the
-// same printable source as the highlighter, before tab expansion and wrapping.
+// printable source before tab expansion and display wrapping.
 func cleanContent(s string) string {
 	if strings.ContainsRune(s, '\x1b') {
 		s = ansi.Strip(s)
@@ -64,22 +85,23 @@ func cleanContent(s string) string {
 }
 
 type markdownRenderer struct {
-	message          int
+	theme            *theme
 	source           []byte
 	role             string
-	width            int
+	width, codeWidth int
 	lines            []transcriptLine
 	previous, blocks map[codeBlock][]transcriptLine
 }
 
-func (m model) messageLines(index int, message, role string, inner int, blocks map[codeBlock][]transcriptLine) []transcriptLine {
+func (m model) messageLines(message, role string, inner int, blocks map[codeBlock][]transcriptLine) []transcriptLine {
 	prefix := ""
 	if role == "input" {
 		prefix = strings.Repeat(" ", composerInset)
 	}
 	r := markdownRenderer{
-		message: index, source: []byte(cleanContent(strings.ReplaceAll(message, "\r\n", "\n"))),
-		role: role, width: inner - len(prefix), blocks: blocks,
+		theme:  m.theme,
+		source: []byte(cleanContent(strings.ReplaceAll(message, "\r\n", "\n"))),
+		role:   role, width: inner - len(prefix), codeWidth: m.width - m.conversationX(), blocks: blocks,
 	}
 	if m.lines != nil {
 		r.previous = m.lines.blocks
@@ -95,18 +117,16 @@ func (r *markdownRenderer) render(parent ast.Node, prefix string) {
 			r.lines = append(r.lines, transcriptLine{role: r.role})
 		}
 		switch n := node.(type) {
-		case *ast.FencedCodeBlock:
-			r.code(n, string(n.Language(r.source)), prefix, width)
-		case *ast.CodeBlock:
-			r.code(n, "", prefix, width)
+		case *ast.FencedCodeBlock, *ast.CodeBlock:
+			r.code(n)
 		case *ast.Blockquote:
 			r.render(n, prefix+"│ ")
 		case *ast.List:
 			number := n.Start
 			for item := n.FirstChild(); item != nil; item = item.NextSibling() {
-				marker := "• "
+				marker := string(n.Marker) + " "
 				if n.IsOrdered() {
-					marker = strconv.Itoa(number) + ". "
+					marker = strconv.Itoa(number) + marker
 					number++
 				}
 				indent := prefix + strings.Repeat(" ", ansi.StringWidth(marker))
@@ -116,17 +136,19 @@ func (r *markdownRenderer) render(parent ast.Node, prefix string) {
 					r.lines = append(r.lines, transcriptLine{role: r.role})
 				}
 				row := &r.lines[first]
-				row.text = prefix + marker + strings.TrimPrefix(row.text, indent)
+				if row.code == nil {
+					row.text = prefix + marker + strings.TrimPrefix(row.text, indent)
+				}
 			}
 		case *ast.ThematicBreak:
-			r.lines = append(r.lines, transcriptLine{role: r.muted(), text: prefix + strings.Repeat("─", width)})
+			r.lines = append(r.lines, transcriptLine{role: r.muted(), text: prefix + fit(r.marker(n), width, false)})
 		case *ext.Table:
 			r.table(n, prefix, width)
 		case *ast.HTMLBlock:
 			var p paragraph
-			p.write(string(n.Lines().Value(r.source)), 0, r.role)
+			p.write(string(n.Lines().Value(r.source)), 0, r)
 			if n.HasClosure() {
-				p.write(string(n.ClosureLine.Value(r.source)), 0, r.role)
+				p.write(string(n.ClosureLine.Value(r.source)), 0, r)
 			}
 			r.prose(&p, prefix, width)
 		default:
@@ -151,40 +173,41 @@ func (r *markdownRenderer) muted() string {
 	return "muted"
 }
 
-func (r *markdownRenderer) code(n ast.Node, language, prefix string, width int) {
-	source := strings.TrimSuffix(string(n.Lines().Value(r.source)), "\n")
-	label := language
-	if label == "" {
-		label = "Code"
+func (r *markdownRenderer) marker(n ast.Node) string {
+	line, _, _ := bytes.Cut(r.source[n.Pos():], []byte{'\n'})
+	return string(bytes.TrimSpace(line))
+}
+
+func (r *markdownRenderer) fence(marker string, block *codeBlock) {
+	for row := range strings.SplitSeq(ansi.Hardwrap(marker, r.codeWidth, true), "\n") {
+		r.lines = append(r.lines, transcriptLine{text: row, role: r.muted(), code: block})
 	}
-	bodyRole, headerRole := "code", "codeHeader"
-	if r.role == "input" {
-		bodyRole, headerRole = "input", "inputMuted"
+}
+
+func (r *markdownRenderer) code(n ast.Node) {
+	block := &codeBlock{
+		source: strings.TrimSuffix(string(n.Lines().Value(r.source)), "\n"),
+		role:   r.role, width: r.codeWidth,
 	}
-	header := transcriptLine{role: headerRole, text: prefix + fit(label, width, true)}
-	if source == "" {
-		r.lines = append(r.lines, header)
-		return
+	if fenced, ok := n.(*ast.FencedCodeBlock); ok {
+		block.language = string(fenced.Language(r.source))
+		r.fence(r.marker(n), block)
 	}
-	block := codeBlock{language: language, source: source, role: bodyRole, width: width, prefix: prefix}
-	button := &copyButton{message: r.message, offset: n.Lines().At(0).Start, source: source}
-	switch {
-	case width >= copyWidth+4:
-		button.x, button.width = r.width-copyWidth-1, copyWidth
-	case width >= compactCopyWidth:
-		button.x, button.width = r.width-compactCopyWidth, compactCopyWidth
+	if n.Lines().Len() != 0 {
+		// Appending prose to a streamed reply shouldn't re-tokenize finished blocks.
+		rows := r.blocks[*block]
+		if rows == nil {
+			rows = r.previous[*block]
+			if rows == nil {
+				rows = block.lines(r.theme)
+			}
+			r.blocks[*block] = rows
+		}
+		r.lines = append(r.lines, rows...)
 	}
-	if button.width > 0 {
-		header.text = prefix + fit(label, button.x-(r.width-width)-1, true)
+	if closing, ok := n.AttributeString("closingFence"); ok {
+		r.fence(closing.(string), block)
 	}
-	header.code = button
-	r.lines = append(r.lines, header)
-	rows := r.previous[block]
-	if rows == nil {
-		rows = block.lines()
-	}
-	r.blocks[block] = rows
-	r.lines = append(r.lines, rows...)
 }
 
 // Inline marks use display columns, not byte offsets. Wrap the whole paragraph
@@ -195,13 +218,13 @@ type paragraph struct {
 	spans   []styleSpan
 }
 
-func (p *paragraph) write(s string, style markdownStyle, role string) {
+func (p *paragraph) write(s string, style markdownStyle, r *markdownRenderer) {
 	s = strings.ReplaceAll(s, "\t", "    ")
 	start := p.columns
 	p.text.WriteString(s)
 	p.columns += ansi.StringWidth(s)
 	if style != 0 && start < p.columns {
-		p.spans = append(p.spans, styleSpan{start, p.columns, styleKey{role: role, markdown: style}.id()})
+		p.spans = append(p.spans, styleSpan{start, p.columns, r.theme.id(styleKey{role: r.role, markdown: style})})
 	}
 }
 
@@ -218,12 +241,12 @@ func (r *markdownRenderer) inline(p *paragraph, parent ast.Node, style markdownS
 			if style&inlineCode != 0 {
 				s = strings.ReplaceAll(s, "\n", " ")
 			}
-			p.write(s, style, r.role)
+			p.write(s, style, r)
 			if n.HardLineBreak() || n.SoftLineBreak() {
 				p.text.WriteByte('\n')
 			}
 		case *ast.String:
-			p.write(string(n.Value), style, r.role)
+			p.write(string(n.Value), style, r)
 		case *ast.Emphasis:
 			mark := italic
 			if n.Level == 2 {
@@ -239,17 +262,17 @@ func (r *markdownRenderer) inline(p *paragraph, parent ast.Node, style markdownS
 			if n.IsChecked {
 				mark = "[x]"
 			}
-			p.write(mark+" ", style|bold, r.role)
+			p.write(mark+" ", style|bold, r)
 		case *ast.AutoLink:
-			p.write(string(n.Label(r.source)), style|link, r.role)
+			p.write(string(n.Label(r.source)), style|link, r)
 		case *ast.Link:
 			r.inline(p, n, style|link)
-			p.write(" ("+string(n.Destination)+")", style, r.role)
+			p.write(" ("+string(n.Destination)+")", style, r)
 		case *ast.Image:
 			r.inline(p, n, style)
-			p.write(" ("+string(n.Destination)+")", style, r.role)
+			p.write(" ("+string(n.Destination)+")", style, r)
 		case *ast.RawHTML:
-			p.write(string(n.Segments.Value(r.source)), style, r.role)
+			p.write(string(n.Segments.Value(r.source)), style, r)
 		default:
 			r.inline(p, n, style)
 		}
@@ -311,7 +334,7 @@ func (r *markdownRenderer) table(table *ext.Table, prefix string, width int) {
 		var p paragraph
 		for j := range cells {
 			if j > 0 {
-				p.write(" │ ", 0, r.role)
+				p.write(" │ ", 0, r)
 			}
 			cell := &cells[j]
 			// On narrow terminals flow cells together instead of clipping values.
@@ -325,13 +348,13 @@ func (r *markdownRenderer) table(table *ext.Table, prefix string, width int) {
 					left = pad / 2
 				}
 			}
-			p.write(strings.Repeat(" ", left), 0, r.role)
+			p.write(strings.Repeat(" ", left), 0, r)
 			for _, span := range cell.spans {
 				p.spans = append(p.spans, styleSpan{p.columns + span.start, p.columns + span.end, span.style})
 			}
-			p.write(cell.text.String(), 0, r.role)
+			p.write(cell.text.String(), 0, r)
 			if j < len(cells)-1 {
-				p.write(strings.Repeat(" ", pad-left), 0, r.role)
+				p.write(strings.Repeat(" ", pad-left), 0, r)
 			}
 		}
 		r.prose(&p, prefix, width)

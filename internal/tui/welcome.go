@@ -160,7 +160,14 @@ func (m model) welcomeLayout() welcomeLayout {
 	if m.showMosh() {
 		art = 8
 	}
-	r := m.centered(welcomeWidth, 20+art)
+	left := m.conversationX()
+	room := m.width - left
+	inset := 2
+	if room < 40 {
+		inset = 1
+	}
+	width := max(0, min(welcomeWidth, room-2*inset))
+	r := rect{x: left + (room-width)/2, width: width}
 	header := m.mobileHeaderHeight()
 	available := m.height - header
 	if m.showSidebar() {
@@ -288,12 +295,12 @@ func (m *model) clickWelcome(x, y int) {
 		return
 	}
 	l := m.welcomeLayout()
-	if !l.contains(x, y) {
+	if y < l.y || y >= l.y+l.height {
 		return
 	}
 	m.notice = ""
 	switch {
-	case !m.narrow() && y == l.title && len(m.chats) > 0 && x >= l.x+l.width-10:
+	case !m.narrow() && y == l.title && len(m.chats) > 0 && x >= l.x+l.width-10 && x < l.x+l.width:
 		m.handleWelcomeKey("esc")
 	case y >= l.first && y < l.first+session.AgentCount*l.step:
 		m.form.field = agentField
@@ -314,7 +321,7 @@ func (m *model) clickWelcome(x, y int) {
 		// Only the two chevrons cycle inline. The rest of the row
 		// opens the same list as Enter, including the project path.
 		if y == l.project || y == l.model {
-			if col := x - l.x; m.choiceCount() > 1 && col >= l.width-6 {
+			if col := x - l.x; m.choiceCount() > 1 && col >= l.width-6 && col < l.width {
 				if col < l.width-3 {
 					m.changeForm(-1)
 				} else {
@@ -378,7 +385,7 @@ func (m model) welcomeView(c *canvas) {
 	headerRole := "muted"
 	if harnessFocus && !m.installed[f.agent] {
 		headerRole = "focus"
-		put(l.harness, "❯", headerRole)
+		c.band(l.harness, m.conversationX(), l.x, "❯", headerRole)
 	}
 	c.put(l.harness, l.x+2, "Harness", headerRole, 7, 0)
 	c.put(l.harness, l.x+11, strings.Repeat("─", max(0, l.width-11)), headerRole, max(0, l.width-11), 0)
@@ -395,7 +402,7 @@ func (m model) welcomeView(c *canvas) {
 		nameRole, markRole := "text", "agent"
 		if i == f.agent && m.installed[i] {
 			if harnessFocus {
-				put(y, "❯", "focus")
+				c.band(y, m.conversationX(), l.x, "❯", "focus")
 				nameRole, markRole, role = "focus", "focus", "focus"
 			} else {
 				put(y, "•", "accent")
@@ -464,7 +471,7 @@ func (m model) welcomeFocus(field int) bool {
 func (m model) welcomeOption(c *canvas, l welcomeLayout, y, field int, label, value string, cycle bool) {
 	labelRole, valueRole := "muted", "text"
 	if m.welcomeFocus(field) {
-		c.put(y, l.x, "❯", "focus", l.width, 0)
+		c.band(y, m.conversationX(), l.x, "❯", "focus")
 		labelRole, valueRole = "focus", "focus"
 	}
 	c.put(y, l.x+2, label, labelRole, 8, 0)

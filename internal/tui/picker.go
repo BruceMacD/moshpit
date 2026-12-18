@@ -85,7 +85,7 @@ type pickerLayout struct {
 // without keeping a second copy of the projects or model names.
 func (m model) pickerLayout() pickerLayout {
 	count := m.choiceCount()
-	r := m.centered(64, min(19, max(8, count+5)))
+	r := m.dialogRect(min(19, max(8, count+5)))
 	rows := min(count, max(1, r.height-5))
 	first := max(0, min(count-rows, m.form.choice-rows/2))
 	return pickerLayout{r, first, rows}
@@ -129,7 +129,7 @@ func (m model) pickerView(c *canvas) {
 		if f.choice == -1 {
 			label = "› + Add project"
 		}
-		c.put(l.y+1, l.x+2, fit(label, width, true), role, width, 0)
+		c.band(l.y+1, l.x, l.x+2, fit(label, width, true), role)
 		if width >= 24 {
 			c.put(l.y+1, l.x+l.width-4, "a", role, 2, 0)
 		}
@@ -149,7 +149,7 @@ func (m model) pickerView(c *canvas) {
 		if i == f.choice {
 			prefix, role = "› ", "focus"
 		}
-		c.put(l.y+2+row, l.x+2, fit(prefix+label, width, true), role, width, 0)
+		c.band(l.y+2+row, l.x, l.x+2, fit(prefix+label, width, true), role)
 	}
 	// Keep the distinguishing end of long paths and provider/model IDs.
 	var detail string

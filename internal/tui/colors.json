@@ -1,0 +1,37 @@
+{
+  "window": "#0C0E11",
+  "pane": "#0D1117",
+  "sidebar": "#131519",
+  "input": "#1E2023",
+  "selection": "#142134",
+
+  "text": "#E6EDF3",
+  "title": "#FFFFFF",
+  "muted": "#B1BAC4",
+  "subtle": "#9198A1",
+  "inputText": "#E6EDF3",
+  "placeholder": "#9198A1",
+  "metadata": "#B1BAC4",
+  "activity": "#79C0FF",
+  "accent": "#58A6FF",
+  "notice": "#E3B341",
+  "heading": "#FFFFFF",
+  "link": "#58A6FF",
+  "inlineCode": "#79C0FF",
+
+  "agents": {
+    "claude": "#FFA198",
+    "codex": "#79C0FF",
+    "pi": "#D2A8FF"
+  },
+  "syntax": {
+    "keyword": "#FF7B72",
+    "function": "#D2A8FF",
+    "string": "#56D4DD",
+    "number": "#79C0FF",
+    "type": "#E3B341",
+    "comment": "#9198A1",
+    "added": "#56D364",
+    "deleted": "#FF7B72"
+  }
+}

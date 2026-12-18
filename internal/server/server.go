@@ -91,6 +91,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 		c := &s.state.Chats[i]
 		if c.Status == "working" {
 			c.Status, c.Approval = "cancelled", nil
+			c.RunStartedAt = time.Time{}
 			c.Append(session.Message{Role: "notice", Text: "Run cancelled."})
 		}
 	}
