@@ -122,6 +122,7 @@ type codexTurn struct {
 type codexItem struct {
 	ID, Type, Text, Command, Tool, Server, Query, AggregatedOutput, Status string
 	Changes                                                                []struct{ Path, Diff string }
+	CommandActions                                                         []struct{ Type, Name, Query, Path string }
 	Summary                                                                []string
 	Result                                                                 struct{ Content []struct{ Text string } }
 }
@@ -171,16 +172,30 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 			pending.delta(p.ItemID, "thinking", p.Delta, emit)
 		case "item/started":
 			switch item.Type {
+			case "reasoning":
+				emit(Event{Kind: "thinking"})
 			case "commandExecution":
-				emit(Event{Kind: "tool", Text: "Run " + item.Command})
+				e := Event{Kind: "tool", ToolID: item.ID, Text: "Run " + item.Command}
+				if len(item.CommandActions) == 1 {
+					a := item.CommandActions[0]
+					switch {
+					case a.Type == "read" && a.Name != "":
+						e.Step = "Reading " + a.Name
+					case a.Type == "listFiles" && a.Path != "":
+						e.Step = "Listing files in " + a.Path
+					case a.Type == "search" && a.Query != "":
+						e.Step = "Searching for " + a.Query
+					}
+				}
+				emit(e)
 			case "fileChange":
 				for _, change := range item.Changes {
-					emit(Event{Kind: "tool", Text: "Edit " + change.Path})
+					emit(Event{Kind: "tool", ToolID: item.ID, Text: "Edit " + change.Path})
 				}
 			case "mcpToolCall", "dynamicToolCall":
-				emit(Event{Kind: "tool", Text: strings.TrimSpace(item.Server + " " + item.Tool)})
+				emit(Event{Kind: "tool", ToolID: item.ID, Text: strings.TrimSpace(item.Server + " " + item.Tool)})
 			case "webSearch":
-				emit(Event{Kind: "tool", Text: "Search " + item.Query})
+				emit(Event{Kind: "tool", ToolID: item.ID, Text: "Search " + item.Query})
 			}
 		case "item/completed":
 			switch item.Type {
@@ -188,7 +203,7 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 				pending.complete(item.ID, "text", item.Text, emit)
 			case "reasoning":
 				pending.complete(item.ID, "thinking", strings.Join(item.Summary, "\n"), emit)
-			case "commandExecution", "mcpToolCall", "fileChange":
+			case "commandExecution", "mcpToolCall", "fileChange", "dynamicToolCall", "webSearch":
 				output := item.AggregatedOutput
 				for _, part := range item.Result.Content {
 					output += part.Text + "\n"
@@ -196,7 +211,7 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 				for _, change := range item.Changes {
 					output += change.Diff + "\n"
 				}
-				emit(toolResult(output, item.Status == "failed" || item.Status == "declined"))
+				emit(toolResult(item.ID, output, item.Status == "failed" || item.Status == "declined"))
 			}
 		case "error":
 			if !p.WillRetry && p.Error.Message != "" {

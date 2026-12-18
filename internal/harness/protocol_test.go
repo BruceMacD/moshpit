@@ -47,9 +47,10 @@ cat <<'EVENTS'
 {"id":2,"result":{"turn":{"id":"turn1"}}}
 {"method":"turn/completed","params":{"threadId":"child","turn":{"status":"completed"}}}
 {"method":"turn/completed","params":{"threadId":"thread1","turn":{"id":"stale","status":"completed"}}}
+{"method":"item/started","params":{"item":{"id":"r","type":"reasoning"}}}
 {"method":"item/reasoning/summaryTextDelta","params":{"itemId":"r","delta":"Thinking"}}
-{"method":"item/started","params":{"item":{"type":"commandExecution","command":"pwd"}}}
-{"method":"item/completed","params":{"item":{"type":"commandExecution","aggregatedOutput":"/repo"}}}
+{"method":"item/started","params":{"item":{"id":"cmd","type":"commandExecution","command":"cat main.go","commandActions":[{"type":"read","name":"main.go","path":"/repo/main.go"}]}}}
+{"method":"item/completed","params":{"item":{"id":"cmd","type":"commandExecution","aggregatedOutput":"package main"}}}
 {"id":"approval","method":"item/fileChange/requestApproval","params":{}}
 EVENTS
 read -r decision
@@ -63,11 +64,19 @@ EVENTS
 	for _, id := range []string{"", "thread1"} {
 		var got []string
 		req := Request{Agent: session.Codex, Prompt: "-test\n界", Directory: dir, SessionID: id, Model: "example"}
-		err := (Local{}).Run(t.Context(), req, func(e Event) { got = append(got, e.Kind+":"+e.Text+e.SessionID) })
+		err := (Local{}).Run(t.Context(), req, func(e Event) {
+			got = append(got, e.Kind+":"+e.Text+e.SessionID)
+			if e.Kind == "tool" && e.Step != "Reading main.go" {
+				t.Errorf("missing read summary: %+v", e)
+			}
+			if (e.Kind == "tool" || e.Kind == "result") && e.ToolID != "cmd" {
+				t.Errorf("lost command ID: %+v", e)
+			}
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"session:thread1", "thinking:Thinking", "tool:Run pwd", "result:/repo", "text:ok", "text:!"}
+		want := []string{"session:thread1", "thinking:", "thinking:Thinking", "tool:Run cat main.go", "result:package main", "text:ok", "text:!"}
 		if !slices.Equal(got, want) {
 			t.Fatalf("events = %q", got)
 		}
@@ -96,8 +105,8 @@ echo '{"type":"response","id":"accepted","success":true,"data":{"isStreaming":tr
 cat <<'EVENTS'
 {"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"retrying"}}
 {"type":"agent_end"}
-{"type":"tool_execution_start","toolName":"read","args":{"path":"main.go"}}
-{"type":"tool_execution_end","result":{"content":[{"type":"text","text":"package main"}]}}
+{"type":"tool_execution_start","toolCallId":"read1","toolName":"read","args":{"path":"main.go","i":"Checking startup flags"}}
+{"type":"tool_execution_end","toolCallId":"read1","result":{"content":[{"type":"text","text":"package main"}]}}
 {"type":"message_start"}
 {"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Hello"}}
 {"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Hello world"}]}}
@@ -113,7 +122,15 @@ printf '{"type":"response","id":"settled","success":true,"data":{"sessionFile":"
 	}
 	req := Request{Agent: session.Pi, Directory: dir, Prompt: "read", Model: "provider/model", SessionID: path}
 	var got []string
-	err := (Local{}).Run(t.Context(), req, func(e Event) { got = append(got, e.Kind+":"+e.Text+e.SessionID) })
+	err := (Local{}).Run(t.Context(), req, func(e Event) {
+		got = append(got, e.Kind+":"+e.Text+e.SessionID)
+		if e.Kind == "tool" && e.Step != "Checking startup flags" {
+			t.Errorf("missing tool intent: %+v", e)
+		}
+		if (e.Kind == "tool" || e.Kind == "result") && e.ToolID != "read1" {
+			t.Errorf("lost read ID: %+v", e)
+		}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

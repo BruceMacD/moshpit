@@ -527,7 +527,7 @@ func TestGenerationStatusAboveComposer(t *testing.T) {
 		updated, _ := m.Update(spinnerMsg(start.Add(tc.elapsed)))
 		m = updated.(model)
 		next := plainRows(m)
-		if !strings.HasSuffix(strings.TrimSpace(next[activity]), "Generating  "+tc.want) || strings.Fields(rows[activity])[0] == strings.Fields(next[activity])[0] {
+		if !strings.HasSuffix(strings.TrimSpace(next[activity]), "Writing reply  "+tc.want) || strings.Fields(rows[activity])[0] == strings.Fields(next[activity])[0] {
 			t.Fatalf("activity did not advance: %q to %q", rows[activity], next[activity])
 		}
 		if next[input-2] != header || next[input] != rows[input] {
@@ -535,13 +535,39 @@ func TestGenerationStatusAboveComposer(t *testing.T) {
 		}
 	}
 	m.chat().Approval = &session.Approval{Text: "Read file?"}
-	if got := plainRows(m)[activity]; !strings.Contains(got, "Waiting for approval") || strings.Contains(got, "Generating") {
+	if got := plainRows(m)[activity]; !strings.Contains(got, "Waiting for approval") || strings.Contains(got, "Writing reply") {
 		t.Fatalf("approval still shows generation: %q", got)
 	}
 	m.chat().Approval = nil
 	change(&m, 0, "done")
 	if got := plainRows(m); strings.TrimSpace(got[activity]) != "" || got[input-2] != header || got[input] != rows[input] {
 		t.Fatalf("finishing should only clear the activity row: %q", got[activity:input+1])
+	}
+}
+
+func TestGenerationStepFitsBesideTimer(t *testing.T) {
+	m := resized(testModel(), 42, 18)
+	m.focus = focusComposer
+	m.chat().Scroll = session.Latest
+	m.chat().RunStartedAt = m.spinnerTime.Add(-90 * time.Second)
+	m.chat().insert("keep this draft")
+	for _, tc := range []struct {
+		role, text, step, want string
+	}{
+		{"user", "another request", "", "Generating"},
+		{"thinking", "details", "", "Thinking"},
+		{"tool", "Run go test ./...", "", "Running go test ./..."},
+		{"tool", "Read main.go", "Checking argument parsing", "Checking argument parsing"},
+		{"tool", "Edit file", "Editing " + strings.Repeat("界", 40), "Editing 界"},
+		{"result", "ok", "Generating", "Generating"},
+	} {
+		m.chat().RunStep = tc.step
+		change(&m, 0, "working", session.Message{Role: tc.role, Text: tc.text})
+		rows := plainRows(m)
+		line := strings.TrimSpace(rows[m.composerScreenY()-1])
+		if !strings.Contains(line, tc.want) || !strings.HasSuffix(line, "  1m30s") || !strings.Contains(rows[m.composerInputY()], "keep this draft") {
+			t.Fatalf("step %q with draft: %q", tc.want, rows)
+		}
 	}
 }
 
@@ -557,7 +583,7 @@ func TestGenerationTimeFollowsSelectedRun(t *testing.T) {
 		t.Fatalf("stream reset the second chat's timer: %q", got)
 	}
 	m.selected = 0
-	if got := plainRows(m)[m.composerScreenY()-1]; !strings.Contains(got, "Generating  0s") {
+	if got := plainRows(m)[m.composerScreenY()-1]; !strings.Contains(got, "Writing reply  0s") {
 		t.Fatalf("switched to the wrong timer: %q", got)
 	}
 }

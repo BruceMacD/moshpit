@@ -530,8 +530,18 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 	case chat.Status == "working":
 		elapsed := max(0, m.spinnerTime.Sub(chat.RunStartedAt))
 		timer := elapsed.Truncate(time.Second).String()
-		label := "Generating  "
-		if 2+len(label)+len(timer) > width {
+		label := chat.RunStep
+		if label == "" {
+			// Earlier servers only send the transcript, not live tool state.
+			label = "Generating"
+			if n := len(chat.Messages); n > 0 {
+				label = chat.Messages[n-1].Step()
+			}
+		}
+		room := width - 4 - len(timer)
+		if room >= 4 {
+			label = fit(cleanContent(label), room, true) + "  "
+		} else {
 			label = ""
 		}
 		c.put(y, x, spinnerFrames[m.spinner], "activity", 1, 0)

@@ -116,6 +116,33 @@ func prompt(c *session.Chat, text string) session.Command {
 	return session.Command{Kind: session.Prompt, ID: c.ID, RunID: c.RunID, Agent: c.Agent, Model: c.Model, Text: text}
 }
 
+func TestParallelRunSteps(t *testing.T) {
+	s := server{runs: map[int]*run{1: {}}, checkpoint: time.NewTimer(time.Hour)}
+	defer s.checkpoint.Stop()
+	c := session.Chat{RunID: 1, Status: "working"}
+	for _, tc := range []struct {
+		event harness.Event
+		want  string
+	}{
+		{harness.Event{Kind: "thinking"}, "Thinking"},
+		{harness.Event{Kind: "tool", ToolID: "a", Text: "Read /repo/auth.go"}, "Reading auth.go"},
+		{harness.Event{Kind: "tool", ToolID: "b", Text: "Run go test", Step: "Checking\n  auth tests"}, "Checking auth tests"},
+		{harness.Event{Kind: "tool", ToolID: "c", Text: "Edit auth_test.go"}, "Editing auth_test.go"},
+		{harness.Event{Kind: "result", ToolID: "a", Text: "source"}, "Editing auth_test.go"},
+		{harness.Event{Kind: "result", ToolID: "c"}, "Checking auth tests"},
+		{harness.Event{Kind: "result", ToolID: "b"}, "Generating"},
+		{harness.Event{Kind: "text", Text: "Done"}, "Writing reply"},
+	} {
+		s.apply(&c, []harness.Event{tc.event})
+		if c.RunStep != tc.want {
+			t.Fatalf("after %+v: step %q, want %q", tc.event, c.RunStep, tc.want)
+		}
+	}
+	if len(c.Messages) != 5 || c.Messages[1].Text != "Run go test" {
+		t.Fatalf("live steps changed the transcript: %+v", c.Messages)
+	}
+}
+
 func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	dir := t.TempDir()
 	requests := make(chan harness.Request, 2)
@@ -169,8 +196,8 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	if got.Status != "working" || got.Approval == nil || got.Approval.Text != "Edit file" || got.Messages[1].Text != "Hello" || got.Draft != "follow up" || b.state.SidebarWidth != 42 || !got.Pinned {
 		t.Fatalf("lost live state: %+v", got)
 	}
-	if !got.RunStartedAt.Equal(working.RunStartedAt) {
-		t.Fatal("reattaching during approval reset the run timer")
+	if !got.RunStartedAt.Equal(working.RunStartedAt) || got.RunStep != "Writing reply" {
+		t.Fatalf("reattaching during approval lost run activity: %+v", got)
 	}
 	b.send(prompt(&got, "duplicate"))
 	b.expect(session.Failure)
@@ -181,7 +208,7 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 		t.Fatalf("wrong delta: %+v", delta)
 	}
 	finished := b.expect(session.Changed).Chat
-	if finished.Status != "done" || !finished.Unread || finished.Approval != nil || !finished.RunStartedAt.IsZero() {
+	if finished.Status != "done" || !finished.Unread || finished.Approval != nil || !finished.RunStartedAt.IsZero() || finished.RunStep != "" {
 		t.Fatalf("not complete: %+v", finished)
 	}
 	b.send(decision)
