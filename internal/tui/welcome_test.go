@@ -281,7 +281,7 @@ func TestNewSessionSidebar(t *testing.T) {
 	}
 	press(&m, "esc")
 	click(&m, 5, m.sidebarRows()[1].y)
-	if m.form.open || m.selected != 1 || m.focus != focusSidebar || m.chat().Unread {
+	if m.form.open || m.chat().ID != 4 || m.focus != focusSidebar || m.chat().Unread {
 		t.Fatal("clicking a chat did not leave the form and open the chat")
 	}
 	press(&m, "n")

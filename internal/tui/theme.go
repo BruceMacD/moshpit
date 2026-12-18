@@ -23,6 +23,7 @@ type styleKey struct {
 	agent    int
 	token    chroma.TokenType
 	bg       surface
+	glow     uint8
 	markdown markdownStyle
 }
 
@@ -67,7 +68,16 @@ func (p *palette) background(bg surface) ink {
 }
 
 func (p *palette) style(k styleKey) lipgloss.Style {
-	base := lipgloss.NewStyle().Background(p.background(k.bg))
+	bg := p.background(k.bg)
+	if k.glow > 0 {
+		blend := func(base, accent byte) byte {
+			return byte(int(base) + (int(accent)-int(base))*int(k.glow)/100)
+		}
+		bg.R = blend(bg.R, p.Accent.R)
+		bg.G = blend(bg.G, p.Accent.G)
+		bg.B = blend(bg.B, p.Accent.B)
+	}
+	base := lipgloss.NewStyle().Background(bg)
 	switch k.role {
 	case "muted":
 		return base.Foreground(p.Muted)

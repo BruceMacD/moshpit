@@ -49,6 +49,8 @@ type model struct {
 	width             int
 	height            int
 	sidebarWidth      int
+	submitting        int
+	glow              *chatGlow
 	lowColor          bool
 	theme             *theme
 	form              sessionForm
@@ -84,6 +86,34 @@ type sidebarRow struct {
 	header    string
 }
 
+const (
+	glowDuration = 440 * time.Millisecond
+	glowPeak     = 22 // Percent of the theme accent blended into the row.
+)
+
+type chatGlow struct {
+	id       int
+	start    time.Time
+	strength uint8
+}
+
+type glowTick struct {
+	glow *chatGlow
+	now  time.Time
+}
+
+func (g *chatGlow) tick() tea.Cmd {
+	return tea.Tick(time.Second/30, func(now time.Time) tea.Msg { return glowTick{g, now} })
+}
+
+func (m *model) glowChat(c *chat) tea.Cmd {
+	if m.lowColor || !m.showSidebar() || m.focus == focusSearch || c.Pinned || m.hiddenChat(c) {
+		return nil
+	}
+	m.glow = &chatGlow{id: c.ID, start: time.Now(), strength: glowPeak}
+	return m.glow.tick()
+}
+
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 type spinnerMsg time.Time
@@ -105,6 +135,8 @@ func (m model) Init() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	before := m.preferences()
+	count := len(m.chats)
+	wasBlank := count > 0 && m.hiddenChat(m.chat())
 	wasEditing := m.focus == focusComposer || m.focus == focusChat
 	switch msg := msg.(type) {
 	case tea.ColorProfileMsg:
@@ -128,6 +160,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.handleKey(msg) {
 			return m, tea.Quit
+		}
+	case glowTick:
+		if m.glow == msg.glow {
+			left := max(0, 1-float64(msg.now.Sub(msg.glow.start))/float64(glowDuration))
+			msg.glow.strength = uint8(glowPeak*left*left + 0.5)
+			if msg.glow.strength == 0 {
+				m.glow = nil
+			} else {
+				cmd = msg.glow.tick()
+			}
 		}
 	case spinnerMsg:
 		m.ticking = m.runningCount() > 0
@@ -176,10 +218,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.handleMouseWheel(msg.Mouse())
 	}
 
+	if len(m.chats) > count {
+		// A draft can also arrive from a different terminal.
+		cmd = tea.Batch(cmd, m.glowChat(&m.chats[count]))
+	} else if wasBlank && len(m.chats) > 0 && m.chat().ID == before.id && !m.hiddenChat(m.chat()) {
+		cmd = tea.Batch(cmd, m.glowChat(m.chat()))
+	}
 	m.syncPreferences(before)
 	leftComposer := m.focus == focusSidebar || m.focus == focusSearch || len(m.chats) == 0 || m.chat().ID != before.id
 	if wasEditing && before.id != 0 && leftComposer {
-		if i := m.index(before.id); i >= 0 && m.chats[i].empty() {
+		if i := m.index(before.id); i >= 0 && m.hiddenChat(&m.chats[i]) {
 			m.queue(session.Command{Kind: session.Discard, ID: before.id})
 		}
 	}
@@ -479,6 +527,10 @@ func (m *model) send() {
 	}
 	m.queue(session.Command{Kind: session.Prompt, ID: c.ID, RunID: c.RunID, Agent: c.Agent, Model: c.Model, Text: c.Draft})
 	c.Draft, c.Cursor = "", 0
+	if len(c.Messages) == 0 && c.SessionID == "" {
+		// Keep the row and live title until the server accepts the first prompt.
+		m.submitting = c.ID
+	}
 }
 
 func (m *model) cancelAgent() {
@@ -614,18 +666,25 @@ func (m *model) scrollBy(rows int) {
 
 func (c *chat) empty() bool { return (*session.Chat)(c).Empty() }
 
+func (m *model) hiddenChat(c *chat) bool { return c.ID != m.submitting && c.empty() }
+
 func (m *model) visibleChats() []int {
 	query := strings.ToLower(strings.TrimSpace(m.searchQuery))
 	indices := make([]int, 0, len(m.chats))
 	for i := range m.chats {
 		chat := &m.chats[i]
-		if chat.empty() || (query != "" && !chat.matches(query)) {
+		if m.hiddenChat(chat) || (query != "" && !chat.matches(query)) {
 			continue
 		}
 		indices = append(indices, i)
 	}
 	sort.SliceStable(indices, func(i, j int) bool {
-		return m.chats[indices[i]].Pinned && !m.chats[indices[j]].Pinned
+		a, b := &m.chats[indices[i]], &m.chats[indices[j]]
+		if a.Pinned || b.Pinned {
+			return a.Pinned && !b.Pinned
+		}
+		// IDs follow creation order even when another terminal saves a draft late.
+		return a.ID > b.ID
 	})
 	return indices
 }

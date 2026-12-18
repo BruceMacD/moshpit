@@ -364,7 +364,7 @@ func TestEmptyChatsArePrivateUntilUsed(t *testing.T) {
 	if len(s.attach(t, dir).state.Chats) != 0 {
 		t.Fatal("other terminals restored a blank session")
 	}
-	owner.send(prompt(blank, "first prompt"))
+	owner.send(prompt(blank, "first prompt\nextra details"))
 	owner.send(session.Command{Kind: session.Discard, ID: blank.ID})
 	if got := observer.expect(session.Created).Chat; got.Title != "first prompt" || got.Model != "my-model" || len(got.Messages) != 1 {
 		t.Fatalf("observer saw an empty or incomplete session: %+v", got)
@@ -390,15 +390,19 @@ func TestClearingOnlyDraftWithdrawsChat(t *testing.T) {
 	draft := func(text string) {
 		c.send(session.Command{Kind: session.Preferences, ID: blank.ID, Draft: &session.Draft{Text: text, Cursor: len(text)}})
 	}
+	draft("uns")
+	if got := other.expect(session.Created).Chat; got.Draft != "uns" || got.Title != "uns" {
+		t.Fatal("initial draft not shared")
+	}
 	draft("unsent")
-	if got := other.expect(session.Created).Chat; got.Draft != "unsent" {
-		t.Fatal("draft not shared")
+	if got := other.expect(session.Changed).Chat; got.Title != "unsent" || got.Draft != "" {
+		t.Fatalf("expected a title update without replacing the observer's draft: %+v", got)
 	}
 	c.send(session.Command{Kind: session.QuitAll})
 	s.wait(t)
 	s = start(t, dir, harness.Local{})
 	c = s.attach(t, dir)
-	if len(c.state.Chats) != 1 || c.state.Chats[0].Draft != "unsent" {
+	if len(c.state.Chats) != 1 || c.state.Chats[0].Draft != "unsent" || c.state.Chats[0].Title != "unsent" {
 		t.Fatal("draft not restored")
 	}
 	other = s.attach(t, dir)

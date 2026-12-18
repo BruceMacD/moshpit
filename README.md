@@ -10,7 +10,7 @@ Install and sign in to the CLIs you want to use. Pit finds `claude`, `codex`, an
 ./run.sh
 ```
 
-The welcome screen doubles as the **New session** screen. Choose a project, harness, model and optional worktree, then select `Start`. The first prompt names the chat. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
+The welcome screen doubles as the **New session** screen. Choose a project, harness, model and optional worktree, then select `Start`. As you type, the first nonblank line becomes the chat title. The title stays fixed after you send the first prompt. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 
 The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run. The top row of the input shows the agent, model and workspace.
 
@@ -42,7 +42,9 @@ The CLI's own permissions apply. When Claude asks to use a tool, Codex requests 
 
 ## Local history
 
-Pit opens **New session** when there are no saved chats to show. A blank chat is private to the terminal that opened it. Leave it empty and it disappears when you return to the list, start another session, or disconnect. Sending a prompt, keeping a nonblank draft, or pinning the chat saves it in history. Pit never removes a Git worktree when you leave a blank chat.
+The sidebar lists pinned chats first, followed by recent chats from newest to oldest. Pit opens **New session** when there are no saved chats to show.
+
+A blank chat is private to the terminal that opened it. Leave it empty and it disappears when you return to the list, start another session, or disconnect. Sending a prompt, keeping a nonblank draft, or pinning the chat saves it in history. Pit never removes a Git worktree when you leave a blank chat.
 
 The server saves messages, tool activity, native resume state, drafts, favorites, pins, unread status, and layout in SQLite. It saves prompts before starting an agent, records native session identifiers as they arrive, checkpoints streamed text, and flushes on completion and shutdown.
 

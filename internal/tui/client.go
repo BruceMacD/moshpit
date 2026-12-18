@@ -87,6 +87,9 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // case, time the run from first observation rather than from each delta.
 func localChat(c *session.Chat, previous *chat) chat {
 	current := chat(*c)
+	if previous == nil && current.Draft != "" {
+		(*session.Chat)(&current).UpdateDraftTitle()
+	}
 	if current.Status == "working" && current.RunStartedAt.IsZero() {
 		if previous != nil && previous.Status == "working" && previous.RunID == current.RunID {
 			current.RunStartedAt = previous.RunStartedAt
@@ -185,6 +188,9 @@ func (m *model) apply(e session.Event) {
 		case session.Create:
 			m.form.creating = false
 		case session.Prompt:
+			if m.submitting == e.Failed.ID {
+				m.submitting = 0
+			}
 			if i := m.index(e.Failed.ID); i >= 0 {
 				c := &m.chats[i]
 				c.Draft = e.Failed.Text + c.Draft
@@ -233,6 +239,9 @@ func (m *model) apply(e session.Event) {
 		m.favoriteIndex = min(m.favoriteIndex, max(0, len(m.favorites)-1))
 		m.includeFavorites()
 	case session.Changed:
+		if m.submitting == e.Chat.ID && len(e.Chat.Messages) > 0 {
+			m.submitting = 0
+		}
 		i := m.index(e.Chat.ID)
 		if i < 0 {
 			// The first update to a skipped blank chat contains its whole transcript.
@@ -284,6 +293,9 @@ func (m *model) syncPreferences(before preferences) {
 	cmd := m.preferenceCommand(!after.unread && (before.unread || before.id != after.id))
 	if before.id == after.id && before.draft != after.draft {
 		cmd.Draft = &after.draft
+		if before.draft.Text != after.draft.Text && m.submitting != after.id {
+			(*session.Chat)(m.chat()).UpdateDraftTitle()
+		}
 	}
 	if n := len(m.outbox); n > 0 {
 		switch m.outbox[n-1].Kind {
