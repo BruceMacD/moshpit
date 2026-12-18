@@ -865,7 +865,7 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 }
 
 func (m *model) handleSidebarClick(mouse tea.Mouse) {
-	if mouse.Y == 3 {
+	if mouse.Y == sidebarSearchY {
 		m.form.open, m.notice = false, ""
 		m.focus = focusSidebar
 		m.openSearch()

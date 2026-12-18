@@ -216,7 +216,7 @@ func (m model) View() tea.View {
 	view.WindowTitle = "Pit"
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
-		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), 3)
+		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), sidebarSearchY)
 	} else if c.hasInput && (m.form.dir != nil || (m.focus == focusComposer && !dialogOpen)) {
 		view.Cursor = tea.NewCursor(c.inputX, c.inputY)
 	}
@@ -250,16 +250,34 @@ func (m model) sidebarRight() int {
 	return m.sidebarWidth - 1
 }
 
+// MOSHPIT drawn on a 2×4 dot grid per cell. The narrow cut keeps the
+// pointed strokes intact rather than clipping the end of the name.
+var sidebarLogo = [...]string{
+	"⠱⣦⡀⣠⡶⠁⣠⠾⣄ ⢀⣤⣾⡀⢰⡇⢰⡇⠸⣦⠴⣄ ⣷⠄⡤⣴⠶⠃",
+	"⠠⣿⠘⢸⡧ ⢿⡄⢹⡇⠙⠷⣤⡁⢺⡷⢾⡇⠠⣿⠴⠋⠐⣿ ⠐⣿",
+	" ⠻ ⢸⠃ ⠈⠳⡏ ⠓⡾⠋ ⠘⡇⠸⠃ ⢻   ⠻⠁⢈⠟",
+}
+
+var compactLogo = [...]string{
+	"⢷⡀⣰⠇⣠⠧⡀⢠⣎⠠⡇⢸⠸⡴⡄⡇⡤⡶⠇",
+	"⢼⠘⢸⠄⣇ ⡇⠓⢦⠐⡗⢺⠠⡗⠃⡇ ⡇",
+	"⠘⠄⢸ ⠈⢞⠁⢳⠋ ⢇⠸ ⢇ ⠇⢈⠇",
+}
+
+const sidebarSearchY = panePadding + len(sidebarLogo)
+
 func (m model) sidebar(c *canvas) {
 	right := m.sidebarRight()
-	c.put(panePadding, 2, "◇ pit", "title", right-3, 0)
-	if running := m.runningCount(); running > 0 {
-		label := fmt.Sprintf("%s %d running", spinnerFrames[m.spinner], running)
-		if 15+runewidth.StringWidth(label) > right-1 {
-			label = fmt.Sprintf("%s %d", spinnerFrames[m.spinner], running)
+	logo := &sidebarLogo
+	if right-4 < 29 {
+		logo = &compactLogo
+	}
+	if right-3 < 19 {
+		c.put(panePadding+1, 2, "MOSHPIT", "title", right-3, 0)
+	} else {
+		for i, line := range logo {
+			c.put(panePadding+i, 2, line, "title", right-3, 0)
 		}
-		x := max(15, right-1-runewidth.StringWidth(label))
-		c.put(panePadding, x, label, "agent", right-1-x, 1)
 	}
 	search := m.searchQuery
 	role := "muted"
@@ -269,7 +287,17 @@ func (m model) sidebar(c *canvas) {
 	if m.focus == focusSearch {
 		role = "text"
 	}
-	c.put(3, 2, "/ "+fit(search, right-6, true), role, right-3, 0)
+	c.put(sidebarSearchY, 2, "/ "+fit(search, right-6, true), role, right-3, 0)
+	if running := m.runningCount(); running > 0 {
+		space := right - 1 - (4 + runewidth.StringWidth(search) + 1)
+		label := fmt.Sprintf("%s %d running", spinnerFrames[m.spinner], running)
+		if runewidth.StringWidth(label) > space {
+			label = fmt.Sprintf("%s %d", spinnerFrames[m.spinner], running)
+		}
+		if width := runewidth.StringWidth(label); width <= space {
+			c.put(sidebarSearchY, right-1-width, label, "agent", width, 1)
+		}
+	}
 	rows := m.sidebarRows()
 	if len(rows) == 0 && m.searchQuery != "" {
 		c.put(6, 2, "No matching chats", "muted", right-3, 0)

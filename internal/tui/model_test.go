@@ -541,6 +541,15 @@ func TestSidebarBoundsAndResize(t *testing.T) {
 	if m.sidebarWidth != 23 {
 		t.Errorf("minimum width = %d, want 23", m.sidebarWidth)
 	}
+	rows := plainRows(m)
+	for i, line := range compactLogo {
+		if !strings.Contains(rows[panePadding+i], line) {
+			t.Fatalf("clipped wordmark at minimum sidebar width: %q", rows[panePadding+i])
+		}
+	}
+	if !strings.Contains(rows[sidebarSearchY], "Search chats") || !strings.Contains(rows[sidebarSearchY], " 1│") {
+		t.Fatalf("search and running count overlap: %q", rows[sidebarSearchY])
+	}
 	m.sidebarWidth = 120
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 38})
 	m = updated.(model)
@@ -630,7 +639,7 @@ func TestFooterSpacingAndUpdates(t *testing.T) {
 	if !strings.Contains(rows[y], "1 update") || !strings.HasPrefix(rows[y-1], "╰─") {
 		t.Fatalf("expected the footer below the panes: %q", rows[y-1:])
 	}
-	if !strings.HasPrefix(rows[0], "╭─") || !strings.Contains(rows[1], "◇ pit") || !strings.Contains(rows[y-2], "+ New chat") {
+	if !strings.HasPrefix(rows[0], "╭─") || !strings.Contains(rows[1], sidebarLogo[0]) || !strings.Contains(rows[y-2], "+ New chat") {
 		t.Fatal("sidebar padding differs above the title and below New chat")
 	}
 	if m.composerInputY()+1 >= y-1 {
@@ -938,7 +947,7 @@ func TestViewPreservesWideCharactersAndBoundaries(t *testing.T) {
 		t.Error("view did not configure the terminal interface")
 	}
 	plain := ansi.Strip(view.Content)
-	for _, want := range []string{"◇ pit", "1 running", "Trace the auth regression", "Codex", "Claude", "Pi", "Thinking", "Message…"} {
+	for _, want := range []string{"1 running", "Trace the auth regression", "Codex", "Claude", "Pi", "Thinking", "Message…"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("view does not contain %q", want)
 		}
