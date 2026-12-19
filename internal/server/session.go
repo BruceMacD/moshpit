@@ -66,17 +66,6 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			return nil
 		}
 		return s.create(p, project, cmd)
-	case session.Star:
-		f := session.Favorite{Agent: cmd.Agent, Model: cmd.Model}
-		i := slices.Index(s.state.Favorites, f)
-		if cmd.Enabled && i < 0 {
-			s.state.Favorites = append(s.state.Favorites, f)
-		} else if !cmd.Enabled && i >= 0 {
-			s.state.Favorites = slices.Delete(s.state.Favorites, i, i+1)
-		}
-		s.scheduleSave()
-		s.broadcast(session.Event{Kind: session.Starred, Favorites: s.state.Favorites})
-		return nil
 	}
 	c := p.pending
 	if c == nil || c.ID != cmd.ID {
@@ -128,12 +117,6 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			c.Pinned = prev
 			return err
 		}
-		s.updateSettings(p, c)
-	case session.Choose:
-		if c.Status == "working" || (c.Agent != cmd.Agent && (len(c.Messages) > 0 || c.SessionID != "")) {
-			return errors.New("cannot change the agent for this conversation")
-		}
-		c.Agent, c.Model = cmd.Agent, cmd.Model
 		s.updateSettings(p, c)
 	case session.Preferences:
 		if d := cmd.Draft; d != nil {
@@ -230,6 +213,9 @@ func (s *server) syncHistory(p *peer, c *session.Chat) error {
 }
 
 func (s *server) create(p *peer, project session.Project, cmd session.Command) error {
+	if !slices.Contains(session.ThinkingLevels[cmd.Agent], cmd.Thinking) {
+		return errors.New("unsupported thinking level for this harness")
+	}
 	s.state.LastChatID++
 	id := s.state.LastChatID
 	commit := func(worktree string) {
@@ -239,7 +225,11 @@ func (s *server) create(p *peer, project session.Project, cmd session.Command) e
 		if p.pending != nil {
 			s.discard(p)
 		}
-		p.pending = &session.Chat{ID: id, Agent: cmd.Agent, Model: cmd.Model, Title: "New chat", Status: "ready", Worktree: worktree, Project: project.Name, ProjectPath: project.Path, Scroll: session.Latest}
+		p.pending = &session.Chat{
+			ID: id, Agent: cmd.Agent, Model: cmd.Model, Thinking: cmd.Thinking,
+			Title: "New chat", Status: "ready", Scroll: session.Latest,
+			Worktree: worktree, Project: project.Name, ProjectPath: project.Path,
+		}
 		s.send(p, session.Event{Kind: session.Created, Chat: p.pending, Self: true})
 	}
 	if !cmd.Worktree {

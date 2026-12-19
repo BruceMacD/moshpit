@@ -169,7 +169,10 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	if len(a.state.Chats) != 0 {
 		t.Fatal("welcome must not create a session")
 	}
-	chat := a.create(session.Claude)
+	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "Sonnet", Thinking: "off"})
+	a.expect(session.Failure)
+	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "Sonnet", Thinking: "high"})
+	chat := a.expect(session.Created).Chat
 	a.send(prompt(chat, "hello"))
 	working := a.expect(session.Changed).Chat
 	if working.Status != "working" || working.Title != "hello" || working.RunStartedAt.IsZero() {
@@ -234,6 +237,9 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 		t.Fatal("resume not started")
 	}
 	first, second := <-requests, <-requests
+	if first.Thinking != "high" || second.Thinking != "high" {
+		t.Fatalf("thinking level lost across restart: %q then %q", first.Thinking, second.Thinking)
+	}
 	if first.Directory != dir || second.SessionID != "claude-resume" || second.Prompt != "follow up" {
 		t.Fatalf("bad resume %+v", second)
 	}
@@ -359,10 +365,9 @@ func TestEmptyChatsArePrivateUntilUsed(t *testing.T) {
 	s := start(t, dir, testRunner(func(context.Context, harness.Request, func(harness.Event)) error { return nil }))
 	owner := s.attach(t, dir)
 	observer := s.attach(t, dir)
-	blank := owner.create(session.Pi)
+	owner.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Pi, Model: "my-model"})
+	blank := owner.expect(session.Created).Chat
 	owner.send(session.Command{Kind: session.Preferences, ID: blank.ID, Draft: &session.Draft{Text: "  "}})
-	owner.send(session.Command{Kind: session.Choose, ID: blank.ID, Agent: session.Pi, Model: "my-model"})
-	blank = owner.expect(session.Changed).Chat
 	if len(s.attach(t, dir).state.Chats) != 0 {
 		t.Fatal("other terminals restored a blank session")
 	}

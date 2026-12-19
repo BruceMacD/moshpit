@@ -11,7 +11,7 @@ import (
 
 func TestAddProjectWithTab(t *testing.T) {
 	m := resized(welcome("/repo"), 80, 24)
-	press(&m, "enter")
+	press(&m, "space")
 	if !strings.Contains(strings.Join(plainRows(m), "\n"), "+ Add project") {
 		t.Fatal("project picker lacks Add project")
 	}
@@ -46,12 +46,12 @@ func TestAddProjectWithTab(t *testing.T) {
 		t.Fatal("adding a project should only select it")
 	}
 	pressStart(&m)
-	acceptCreation(t, &m, session.Codex, session.DefaultModel, "/home/user/work/my repo")
+	acceptCreation(t, &m, session.Codex, "gpt-test", "/home/user/work/my repo")
 }
 
 func TestDirectoryRequestFailureAndRetry(t *testing.T) {
 	m := resized(welcome("/repo"), 80, 24)
-	press(&m, "enter")
+	press(&m, "space")
 	press(&m, "a")
 	status := func() string { return plainRows(m)[m.pathLayout().y+2] }
 	first := m.form.dir.loading
@@ -88,7 +88,7 @@ func TestDirectoryRequestFailureAndRetry(t *testing.T) {
 func TestAddProjectPasteAndClick(t *testing.T) {
 	m := resized(testModel(), 26, 10)
 	press(&m, "n")
-	press(&m, "enter")
+	press(&m, "space")
 	r := m.pickerLayout()
 	click(&m, r.x+3, r.y+1)
 	updated, _ := m.Update(tea.PasteMsg{Content: "/srv/projects/é\r\n"})

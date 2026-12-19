@@ -14,6 +14,9 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	if req.Model != "" {
 		args = append(args, "--model", claudeModel(req.Model))
 	}
+	if req.Thinking != "" {
+		args = append(args, "--effort", req.Thinking)
+	}
 	if req.SessionID != "" {
 		args = append(args, "--resume", req.SessionID)
 	}

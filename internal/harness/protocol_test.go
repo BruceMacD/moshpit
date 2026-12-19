@@ -34,6 +34,45 @@ func readFixture(t *testing.T, dir, file string) string {
 	return string(data)
 }
 
+func TestThinkingArgs(t *testing.T) {
+	for _, tc := range []struct {
+		agent                     int
+		name, flag, level, script string
+	}{
+		{session.Claude, "claude", "--effort", "max", `
+read -r prompt
+echo '{"type":"result","subtype":"success","result":"OK"}'
+`},
+		{session.Pi, "pi", "--thinking", "off", `
+read -r prompt
+echo '{"type":"response","id":"prompt","success":true}'
+read -r accepted
+echo '{"type":"response","id":"accepted","success":true,"data":{"isStreaming":false}}'
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fixtureCLI(t, tc.name, tc.script)
+			path := filepath.Join(dir, "history.jsonl")
+			if err := os.WriteFile(path, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"", path} {
+				for _, level := range []string{"", tc.level} {
+					req := Request{Agent: tc.agent, Prompt: "test", Directory: dir, SessionID: id, Thinking: level}
+					if err := (Local{}).Run(t.Context(), req, func(Event) {}); err != nil {
+						t.Fatal(err)
+					}
+					args := strings.Split(readFixture(t, dir, "args"), "\n")
+					i := slices.Index(args, tc.flag)
+					if level == "" && i >= 0 || level != "" && (i < 0 || args[i+1] != level) {
+						t.Errorf("session %q, thinking %q: args = %q", id, level, args)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestCodexProtocol(t *testing.T) {
 	dir := fixtureCLI(t, "codex", `
 read -r init
@@ -43,6 +82,7 @@ read -r thread
 echo '{"id":1,"result":{"thread":{"id":"thread1"}}}'
 read -r turn
 printf '%s\n' "$init" "$initialized" "$thread" "$turn" > requests
+printf '%s' "$turn" > turn
 cat <<'EVENTS'
 {"id":2,"result":{"turn":{"id":"turn1"}}}
 {"method":"turn/completed","params":{"threadId":"child","turn":{"status":"completed"}}}
@@ -61,9 +101,11 @@ cat <<'EVENTS'
 {"method":"turn/completed","params":{"threadId":"thread1","turn":{"id":"turn1","status":"completed"}}}
 EVENTS
 `)
-	for _, id := range []string{"", "thread1"} {
+	for _, tc := range []struct{ id, thinking string }{
+		{"", ""}, {"", "high"}, {"thread1", ""}, {"thread1", "xhigh"},
+	} {
 		var got []string
-		req := Request{Agent: session.Codex, Prompt: "-test\n界", Directory: dir, SessionID: id, Model: "example"}
+		req := Request{Agent: session.Codex, Prompt: "-test\n界", Directory: dir, SessionID: tc.id, Model: "example", Thinking: tc.thinking}
 		err := (Local{}).Run(t.Context(), req, func(e Event) {
 			got = append(got, e.Kind+":"+e.Text+e.SessionID)
 			if e.Kind == "tool" && e.Step != "Reading main.go" {
@@ -81,8 +123,15 @@ EVENTS
 			t.Fatalf("events = %q", got)
 		}
 		method := "thread/start"
-		if id != "" {
+		if tc.id != "" {
 			method = "thread/resume"
+		}
+		var turn struct{ Params object }
+		if err := json.Unmarshal([]byte(readFixture(t, dir, "turn")), &turn); err != nil {
+			t.Fatal(err)
+		}
+		if effort, ok := turn.Params["effort"]; ok != (tc.thinking != "") || ok && effort != tc.thinking {
+			t.Errorf("%s, thinking %q: turn params = %v", method, tc.thinking, turn.Params)
 		}
 		requests := readFixture(t, dir, "requests")
 		for _, field := range []string{"initialize", "initialized", method, "turn/start", dir, `"model":"example"`, `"text":"-test\n界"`} {
@@ -175,6 +224,41 @@ func TestProtocolFailure(t *testing.T) {
 			t.Errorf("%s: got %v, want %q", tc.data, err, tc.want)
 		}
 	}
+}
+
+func TestModelCatalogPreference(t *testing.T) {
+	t.Run("Codex", func(t *testing.T) {
+		dir := fixtureCLI(t, "codex", `
+read -r init
+echo '{"id":0,"result":{}}'
+read -r initialized
+read -r page
+echo '{"id":1,"result":{"data":[{"model":"first"},{"model":"hidden","hidden":true}],"nextCursor":"more"}}'
+read -r page
+echo '{"id":2,"result":{"data":[{"model":"preferred","isDefault":true},{"model":"project"}]}}'
+read -r config
+printf '{"id":-1,"result":{"config":{"model":"%s"}}}\n' "$PROJECT_MODEL"
+`)
+		for configured, first := range map[string]string{"project": "project", "hidden": "preferred", "": "preferred"} {
+			t.Setenv("PROJECT_MODEL", configured)
+			models, err := Models(t.Context(), session.Codex, dir)
+			if err != nil || len(models) != 3 || models[0] != first || slices.Contains(models, "hidden") {
+				t.Fatalf("configured %q: %v, %v", configured, models, err)
+			}
+		}
+	})
+	t.Run("Pi", func(t *testing.T) {
+		dir := fixtureCLI(t, "pi", `
+read -r list
+echo '{"id":"get_available_models","type":"response","success":true,"data":{"models":[{"provider":"other","id":"small"},{"provider":"mine","id":"small"}]}}'
+read -r state
+echo '{"id":"get_state","type":"response","success":true,"data":{"model":{"provider":"mine","id":"small"}}}'
+`)
+		models, err := Models(t.Context(), session.Pi, dir)
+		if err != nil || !slices.Equal(models, []string{"mine/small", "other/small"}) {
+			t.Fatalf("active provider not first: %v, %v", models, err)
+		}
+	})
 }
 
 func TestPiHandledPrompt(t *testing.T) {

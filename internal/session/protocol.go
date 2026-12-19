@@ -13,8 +13,6 @@ const (
 	Delete      = "delete"
 	Discard     = "discard"
 	Pin         = "pin"
-	Star        = "star"
-	Choose      = "choose"
 	Discover    = "discover"
 	Preferences = "preferences"
 	QuitAll     = "quit-all"
@@ -24,6 +22,7 @@ type Command struct {
 	Kind                  string
 	ID, RunID, ApprovalID int
 	Path, Text, Model     string
+	Thinking              string `json:",omitempty"`
 	Agent                 int
 	Worktree, Enabled     bool
 	Draft                 *Draft `json:",omitempty"`
@@ -43,7 +42,6 @@ const (
 	Created      = "created"
 	Changed      = "changed"
 	Deleted      = "deleted"
-	Starred      = "starred"
 	Catalog      = "catalog"
 	Failure      = "failure"
 	Stopped      = "stopped"
@@ -54,17 +52,16 @@ type Event struct {
 	State     *State `json:",omitempty"`
 	Installed [AgentCount]bool
 	// Changed carries metadata plus only the new message fragments.
-	Chat      *Chat      `json:",omitempty"`
-	ID        int        `json:",omitempty"`
-	Self      bool       `json:",omitempty"`
-	Favorites []Favorite `json:",omitempty"`
-	Agent     int        `json:",omitempty"`
-	Models    []string   `json:",omitempty"`
-	Path      string     `json:",omitempty"`
-	Dirs      []string   `json:",omitempty"`
-	Project   *Project   `json:",omitempty"`
-	Notice    string     `json:",omitempty"`
-	Failed    *Command   `json:",omitempty"`
+	Chat    *Chat    `json:",omitempty"`
+	ID      int      `json:",omitempty"`
+	Self    bool     `json:",omitempty"`
+	Agent   int      `json:",omitempty"`
+	Models  []string `json:",omitempty"`
+	Path    string   `json:",omitempty"`
+	Dirs    []string `json:",omitempty"`
+	Project *Project `json:",omitempty"`
+	Notice  string   `json:",omitempty"`
+	Failed  *Command `json:",omitempty"`
 }
 
 // Append coalesces successive deltas without conflating distinct tool calls.

@@ -27,6 +27,7 @@ type Request struct {
 	Approve                             func(string) bool
 	Agent                               int
 	Prompt, Model, Directory, SessionID string
+	Thinking                            string
 }
 
 type Runner interface {
@@ -45,6 +46,15 @@ func Models(ctx context.Context, agent int, dir string) ([]string, error) {
 		return piModels(ctx, dir)
 	default:
 		return nil, errors.New("model discovery not supported for this harness")
+	}
+}
+
+// The first catalog entry is preselected. Never add a model the harness
+// didn't offer, and preserve the relative order of the other choices.
+func preferModel(models []string, name string) {
+	if i := slices.Index(models, name); i > 0 {
+		copy(models[1:i+1], models[:i])
+		models[0] = name
 	}
 }
 

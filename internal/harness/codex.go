@@ -102,6 +102,9 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 		if req.Model != "" {
 			turn["model"] = req.Model
 		}
+		if req.Thinking != "" {
+			turn["effort"] = req.Thinking
+		}
 		return w.codexPrompt(method, params, turn, req.Prompt, emit)
 	})
 }
@@ -244,19 +247,29 @@ func codexModels(ctx context.Context, dir string) ([]string, error) {
 	err := withCodex(ctx, dir, false, func(w wire) error {
 		var err error
 		models, err = w.codexModels()
-		return err
+		if err != nil || len(models) < 2 {
+			return err
+		}
+		// A project override takes precedence over model/list's recommendation.
+		var settings struct{ Config struct{ Model string } }
+		if w.codexCall(-1, "config/read", object{"cwd": dir}, &settings) == nil {
+			preferModel(models, settings.Config.Model)
+		}
+		return nil
 	})
 	return models, err
 }
 
 func (w wire) codexModels() ([]string, error) {
 	var models []string
+	var preferred string
 	params := object{}
 	for id := 1; ; id++ {
 		var page struct {
 			Data []struct {
-				Model  string
-				Hidden bool
+				Model     string
+				Hidden    bool
+				IsDefault bool
 			}
 			NextCursor string
 		}
@@ -266,9 +279,13 @@ func (w wire) codexModels() ([]string, error) {
 		for _, entry := range page.Data {
 			if !entry.Hidden && entry.Model != "" {
 				models = append(models, entry.Model)
+				if entry.IsDefault {
+					preferred = entry.Model
+				}
 			}
 		}
 		if page.NextCursor == "" {
+			preferModel(models, preferred)
 			return models, nil
 		}
 		params["cursor"] = page.NextCursor

@@ -26,12 +26,23 @@ const (
 	focusSearch
 )
 
+type combo struct {
+	agent, model, thinking int
+}
+
+func (c combo) thinkingLevel() string {
+	return session.ThinkingLevels[c.agent][c.thinking]
+}
+
 type sessionForm struct {
+	combo
+	recent []combo
+	more   bool
+	// A non-nil snapshot means we're editing a one-session combo.
+	previous *combo
 	open     bool
 	field    int
 	project  int
-	agent    int
-	model    int
 	worktree bool
 	creating bool
 	picking  bool
@@ -43,7 +54,6 @@ type model struct {
 	chats             []chat
 	installed         [session.AgentCount]bool
 	projects          []session.Project
-	favorites         []session.Favorite
 	selected          int
 	returnChatID      int
 	focus             focus
@@ -62,8 +72,6 @@ type model struct {
 	showQuit          bool
 	showDelete        bool
 	notificationIndex int
-	showFavorites     bool
-	favoriteIndex     int
 
 	searchQuery      string
 	searchReturn     focus
@@ -321,9 +329,6 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		}
 		return false
 	}
-	if m.showFavorites {
-		return m.handleFavoritesKey(key)
-	}
 	if m.showNotifications {
 		return m.handleNotificationsKey(key)
 	}
@@ -381,8 +386,6 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	case "u":
 		m.showNotifications = true
 		m.notificationIndex = 0
-	case "f":
-		m.openFavorites(false)
 	case "[":
 		m.resizeSidebar(m.sidebarWidth - 2)
 	case "]":
@@ -458,9 +461,6 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 		case "/new":
 			chat.Draft, chat.Cursor = "", 0
 			m.openForm()
-		case "/fav":
-			chat.Draft, chat.Cursor = "", 0
-			m.toggleFavorite()
 		default:
 			m.send()
 		}
@@ -545,30 +545,6 @@ func (m *model) handleNotificationsKey(key tea.KeyPressMsg) bool {
 	return false
 }
 
-func (m *model) handleFavoritesKey(key tea.KeyPressMsg) bool {
-	switch key.String() {
-	case "ctrl+c":
-		return true
-	case "esc", "f":
-		m.showFavorites = false
-	case "j", "down":
-		m.favoriteIndex = min(max(0, len(m.favorites)-1), m.favoriteIndex+1)
-	case "k", "up":
-		m.favoriteIndex = max(0, m.favoriteIndex-1)
-	case "d":
-		if len(m.favorites) > 0 {
-			f := m.favorites[m.favoriteIndex]
-			m.queue(session.Command{Kind: session.Star, Agent: f.Agent, Model: f.Model})
-			m.notice = "Removed from favorites"
-		}
-	case "enter":
-		if len(m.favorites) > 0 {
-			m.applyFavorite(m.favorites[m.favoriteIndex])
-		}
-	}
-	return false
-}
-
 func (m *model) send() {
 	c := m.chat()
 	if strings.TrimSpace(c.Draft) == "" {
@@ -589,54 +565,6 @@ func (m *model) send() {
 func (m *model) cancelAgent() {
 	m.queue(session.Command{Kind: session.Cancel, ID: m.chat().ID, RunID: m.chat().RunID})
 	m.notice = "Cancelling run…"
-}
-
-func (m *model) toggleFavorite() {
-	c := m.chat()
-	m.queue(session.Command{Kind: session.Star, Agent: c.Agent, Model: c.Model, Enabled: !m.isFavorite(c.Agent, c.Model)})
-}
-
-func (m *model) openFavorites(fromForm bool) {
-	m.showFavorites = true
-
-	m.favoriteIndex = 0
-	var agentIndex int
-	var modelName string
-	if fromForm {
-		agentIndex = m.form.agent
-		modelName = m.models[m.form.agent][m.form.model]
-	} else {
-		agentIndex, modelName = m.chat().Agent, m.chat().Model
-	}
-	for i, favorite := range m.favorites {
-		if favorite.Agent == agentIndex && favorite.Model == modelName {
-			m.favoriteIndex = i
-			break
-		}
-	}
-}
-
-func (m *model) applyFavorite(f session.Favorite) {
-	m.showFavorites = false
-	if !m.form.open && m.chat().Status == "working" {
-		m.notice = "Wait for this run to finish before changing models"
-		return
-	}
-	if !m.form.open && f.Agent != m.chat().Agent && (len(m.chat().Messages) > 0 || m.chat().SessionID != "") {
-		// A native conversation belongs to one harness.
-		m.openForm()
-	}
-	if m.form.open {
-		if !m.installed[f.Agent] {
-			m.notice = session.Agents[f.Agent].Name + " not found on PATH"
-			return
-		}
-		m.form.agent = f.Agent
-		m.form.model = max(0, slices.Index(m.models[f.Agent], f.Model))
-	} else {
-		m.queue(session.Command{Kind: session.Choose, ID: m.chat().ID, Agent: f.Agent, Model: f.Model})
-	}
-	m.notice = "Applied " + modelLabel(f.Agent, f.Model)
 }
 
 func (m *model) openSearch() {
@@ -703,7 +631,6 @@ func (m *model) removeChat(index int) {
 		m.focus, m.searchQuery = focusSidebar, ""
 		m.showNotifications = false
 		if !m.form.open {
-			m.showFavorites = false
 			m.openForm()
 		}
 	}
@@ -920,16 +847,6 @@ func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 		if !r.contains(mouse.X, mouse.Y) {
 			m.showHelp = false
 		}
-	case m.showFavorites:
-		r := m.favoritesRect()
-		if !r.contains(mouse.X, mouse.Y) {
-			m.showFavorites = false
-			return true
-		}
-		if index := mouse.Y - r.y - 2; index >= 0 && index < len(m.favorites) && 2+index < r.height-3 {
-			m.favoriteIndex = index
-			m.applyFavorite(m.favorites[index])
-		}
 	case m.showDelete:
 		if !m.deleteRect().contains(mouse.X, mouse.Y) {
 			m.showDelete = false
@@ -958,7 +875,7 @@ func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 }
 
 func (m *model) handleMouseWheel(mouse tea.Mouse) {
-	if m.form.creating || m.showFavorites || m.showNotifications || m.showQuit || m.showDelete {
+	if m.form.creating || m.showNotifications || m.showQuit || m.showDelete {
 		return
 	}
 	direction := 0
@@ -983,18 +900,7 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 		return
 	}
 	if m.form.open && mouse.X >= m.conversationX() {
-		layout := m.welcomeLayout()
-		switch {
-		case mouse.Y >= layout.project && mouse.Y < layout.harness:
-			m.form.field = projectField
-		case mouse.Y >= layout.harness && mouse.Y < layout.model:
-			m.form.field = agentField
-		case mouse.Y == layout.model:
-			m.form.field = modelField
-		default:
-			return
-		}
-		m.changeForm(direction)
+		m.form.move(direction, false)
 		return
 	}
 	if m.showConversation() && mouse.X >= m.conversationX() {

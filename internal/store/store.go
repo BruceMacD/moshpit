@@ -141,6 +141,8 @@ func (s *Store) migrate(ctx context.Context) error {
         ALTER TABLE chats DROP COLUMN branch;
         ALTER TABLE chats DROP COLUMN changes;
         ALTER TABLE chats DROP COLUMN age;
+	`, `
+		ALTER TABLE chats ADD COLUMN thinking TEXT NOT NULL DEFAULT '';
 	`}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -183,9 +185,6 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM favorites`); err != nil {
-		return err
-	}
 	for _, project := range state.Projects {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(name, path) VALUES (?, ?)
 			ON CONFLICT(name) DO UPDATE SET path = excluded.path`, project.Name, project.Path); err != nil {
@@ -197,14 +196,14 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 		c := &state.Chats[i]
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chats(
 			id, title, agent, model, worktree, status, draft, cursor, scroll, project, project_path,
-			pinned, unread, run_id, session_id, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pinned, unread, run_id, session_id, thinking, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent=excluded.agent, model=excluded.model,
 			worktree=excluded.worktree, status=excluded.status, draft=excluded.draft, cursor=excluded.cursor,
 			scroll=excluded.scroll, pinned=excluded.pinned, unread=excluded.unread, run_id=excluded.run_id,
-			session_id=excluded.session_id, updated_at=excluded.updated_at`,
+			session_id=excluded.session_id, thinking=excluded.thinking, updated_at=excluded.updated_at`,
 			c.ID, c.Title, c.Agent, c.Model, c.Worktree, c.Status, c.Draft, c.Cursor, c.Scroll, c.Project, c.ProjectPath,
-			c.Pinned, c.Unread, c.RunID, c.SessionID, now); err != nil {
+			c.Pinned, c.Unread, c.RunID, c.SessionID, c.Thinking, now); err != nil {
 			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
 		saved := s.saved[c.ID]
@@ -219,11 +218,6 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 				c.ID, pos, msg.Role, msg.Text); err != nil {
 				return fmt.Errorf("save messages for %q: %w", c.Title, err)
 			}
-		}
-	}
-	for _, favorite := range state.Favorites {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO favorites(agent, model) VALUES (?, ?)`, favorite.Agent, favorite.Model); err != nil {
-			return err
 		}
 	}
 	if state.SelectedID != 0 {
@@ -298,7 +292,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
-		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id
+		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking
 		FROM chats ORDER BY id`)
 	if err != nil {
 		return err
@@ -308,7 +302,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		var chat session.Chat
 		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
 			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
-			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID); err != nil {
+			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking); err != nil {
 			return err
 		}
 		state.LastChatID = max(chat.ID, state.LastChatID)
@@ -359,29 +353,6 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 				c.Title = session.PromptTitle(c.Messages[0].Text)
 			}
 		}
-	}
-	favorites, err := tx.QueryContext(ctx, `SELECT agent, model FROM favorites ORDER BY created_at, agent, model`)
-	if err != nil {
-		return err
-	}
-	defer favorites.Close()
-	for favorites.Next() {
-		var favorite session.Favorite
-		if err := favorites.Scan(&favorite.Agent, &favorite.Model); err != nil {
-			return err
-		}
-		if favorite.Agent < 0 || favorite.Agent >= session.AgentCount {
-			continue
-		}
-		if favorite.Agent == session.Claude {
-			favorite.Model = harness.LegacyClaudeLabel(favorite.Model)
-		}
-		if !slices.Contains(state.Favorites, favorite) {
-			state.Favorites = append(state.Favorites, favorite)
-		}
-	}
-	if err := favorites.Err(); err != nil {
-		return err
 	}
 	if len(state.Chats) > 0 {
 		var selected int

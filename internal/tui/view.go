@@ -166,7 +166,7 @@ func (m model) conversationX() int {
 }
 
 func (m model) dialogOpen() bool {
-	return m.form.open || m.showHelp || m.showFavorites || m.showNotifications || m.showQuit || m.showDelete
+	return m.form.open || m.showHelp || m.showNotifications || m.showQuit || m.showDelete
 }
 
 func (m model) View() tea.View {
@@ -197,9 +197,6 @@ func (m model) View() tea.View {
 	}
 	if m.showHelp {
 		m.helpView(c)
-	}
-	if m.showFavorites {
-		m.favoritesView(c)
 	}
 	if m.showNotifications {
 		m.notificationsView(c)
@@ -520,7 +517,7 @@ func (m model) mobileHeaderHeight() int {
 	if m.form.open {
 		// The form keeps padding below its two header rows when space allows.
 		const formHeader = 2 + 2*panePadding
-		return max(1, min(formHeader, m.height-9)) // Reserve eight controls and a notice.
+		return max(1, min(formHeader, m.height-6)) // Reserve five controls and a notice.
 	}
 	return transcriptTop
 }
@@ -529,7 +526,7 @@ func (m model) mobileHeaderHeight() int {
 func (m model) mobileHeader(c *canvas, title string) rect {
 	height := m.mobileHeaderHeight()
 	back := " ← Chats "
-	if m.form.open && (m.focus == focusComposer || m.focus == focusChat) {
+	if m.form.open && (m.form.previous != nil || m.focus == focusComposer || m.focus == focusChat) {
 		back = " ← Back "
 	}
 	y := min(panePadding, max(0, height-2))
@@ -548,10 +545,12 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	chat := m.chats[m.selected]
 	agent := session.Agents[chat.Agent]
 	modelName := chat.Model
-	if m.isFavorite(chat.Agent, chat.Model) {
-		modelName += "  ★"
+	modelLabel := agent.Name
+	if namedModel(modelName) {
+		modelLabel += "  /  " + modelName
+	} else {
+		modelName = agent.Name
 	}
-	modelLabel := agent.Name + "  /  " + modelName
 	markWidth := ansi.StringWidth(agent.Mark) + 1
 	y := 2
 	if m.narrow() {
@@ -647,14 +646,17 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 
 func modelLabel(agentIndex int, modelName string) string {
 	agent := session.Agents[agentIndex]
+	if !namedModel(modelName) {
+		return agent.Mark + " " + agent.Name
+	}
 	return agent.Mark + " " + agent.Name + " · " + modelName
 }
 
-func (m model) composerHeader(c *canvas, y, left, x, width int, favorite bool) {
+func (m model) composerHeader(c *canvas, y, left, x, width int) {
 	chat := m.chat()
 	label := modelLabel(chat.Agent, chat.Model)
-	if favorite {
-		label = "★ " + label
+	if chat.Thinking != "" {
+		label += " · " + thinkingLabel(chat.Thinking)
 	}
 	workspace := chat.Project
 	if chat.Worktree != "" && chat.Worktree != "Current directory" {
@@ -675,18 +677,6 @@ func (m model) composerHeader(c *canvas, y, left, x, width int, favorite bool) {
 	}
 }
 
-// Drop whole shortcuts rather than cutting off the action after /fav.
-func composerHint(width int, favorite bool) string {
-	const message = "Message…"
-	const newChat = message + "   /new chat"
-	const add = "   /fav Add to favorites"
-	const remove = "   /fav Remove from favorites"
-	if favorite {
-		return fittingHint(width, newChat+remove, message+remove, newChat, message)
-	}
-	return fittingHint(width, newChat+add, message+add, newChat, message)
-}
-
 func (m model) composer(c *canvas) {
 	chat := m.chat()
 	x := m.conversationX()
@@ -700,9 +690,8 @@ func (m model) composer(c *canvas) {
 	}
 	available := max(1, inner-2*composerInset)
 	inputX := m.composerInputX()
-	favorite := m.isFavorite(chat.Agent, chat.Model)
 	if headerY >= transcriptTop && headerY <= m.paneBottom() {
-		m.composerHeader(c, headerY, x, inputX, available, favorite)
+		m.composerHeader(c, headerY, x, inputX, available)
 	}
 	inputY := headerY + composerInputOffset
 	if m.focus == focusComposer && inputY-1 >= transcriptTop && inputY-1 <= m.paneBottom() {
@@ -716,7 +705,7 @@ func (m model) composer(c *canvas) {
 	if placeholder == "" {
 		placeholder = "Message…"
 		if chat.Status != "working" {
-			placeholder = composerHint(available, favorite)
+			placeholder = fittingHint(available, "Message…   /new chat", "Message…")
 		}
 		role = "muted"
 	}
@@ -862,44 +851,6 @@ func (m model) dialogRect(height int) rect {
 	return rect{left, (m.height - height) / 2, m.width - left, height}
 }
 
-func (m model) favoritesRect() rect {
-	return m.dialogRect(max(9, len(m.favorites)+6))
-}
-
-func (m model) favoritesView(c *canvas) {
-	r := m.favoritesRect()
-	if r.width < 8 || r.height < 4 {
-		return
-	}
-	x, y, width, height := r.x, r.y, r.width, r.height
-	m.dialogBackground(c, r)
-	if len(m.favorites) == 0 {
-		c.put(y+2, x+3, fit("No favorites yet.", width-6, true), "muted", width-6, 0)
-		hint := "Use /fav in a chat to add a model."
-		if len(hint) > width-6 {
-			hint = "In chat, type /fav"
-		}
-		c.put(y+3, x+3, fit(hint, width-6, true), "muted", width-6, 0)
-	}
-	for i, favorite := range m.favorites {
-		if 2+i >= height-3 {
-			break
-		}
-		role := "text"
-		if i == m.favoriteIndex {
-			role = "focus"
-		}
-		label := " " + modelLabel(favorite.Agent, favorite.Model)
-		c.band(y+2+i, x, x+2, fit(label, width-4, true), role)
-	}
-	hint := "Esc Close"
-	if len(m.favorites) > 0 {
-		hint = fittingHint(width-6, "Enter Apply   d Remove   Esc Close", "↵ Apply  d Remove  Esc", "↵ Apply  d Remove")
-	}
-	c.put(y+height-2, x+3, fit(hint, width-6, true), "muted", width-6, 0)
-	m.dialogFrame(c, r, " Favorites ")
-}
-
 func (m model) notificationsRect() rect {
 	return m.dialogRect(max(9, len(m.unreadChats())+6))
 }
@@ -1035,11 +986,12 @@ func (m model) dialogFooter(c *canvas, r rect, hints ...string) {
 type helpEntry struct{ key, description string }
 
 var helpEntries = []helpEntry{
-	{"/new", "New session"}, {"/fav", "Add model to favorites or remove it"},
-	{"f", "Open Favorites"}, {"/", "Search chats and messages"},
+	{"/new", "New session"}, {"/", "Search chats and messages"},
 	{"n (sidebar)", "New chat"}, {"n / u", "Open agent updates"},
 	{"Tab (new chat)", "Next setting"}, {"← / →", "Change setting"},
-	{"Enter (setting)", "Choose a project or model"}, {"Enter (Start)", "Start session"},
+	{"Enter (row)", "Next setting, then Apply or Start"},
+	{"Space (setting)", "Open choices or toggle worktree"}, {"Enter (Start)", "Start session"},
+	{"+ (new chat)", "Set harness, model and thinking level"},
 	{"Esc (new chat)", "Back to chats"},
 	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
 	{"Tab", "Switch chats and conversation"}, {"j / k / arrows", "Select a chat"},
@@ -1099,15 +1051,6 @@ func (m model) helpView(c *canvas) {
 	}
 	c.put(r.y+r.height-2, r.x+2, fit(footer, r.width-4, true), "muted", r.width-4, 0)
 	m.dialogFrame(c, r, "")
-}
-
-func (m model) isFavorite(agentIndex int, modelName string) bool {
-	for _, favorite := range m.favorites {
-		if favorite.Agent == agentIndex && favorite.Model == modelName {
-			return true
-		}
-	}
-	return false
 }
 
 func (m model) conversationLayout() (int, int) {
