@@ -74,7 +74,7 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			}
 		}
 		screen := strings.Join(rows, "\n")
-		for _, want := range []string{"Pit", "Claude", "Not found", "Codex", "Pi", "Installed", "Project", "score", "Model", "Default", "Worktree", "Start"} {
+		for _, want := range []string{"Pit", "Claude", "Not found", "Codex", "Pi", "Installed", "Project", "score", "Model", "Default", "Worktree", "f Favorites", "Start"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("missing %q at %v\n%s", want, size, screen)
 			}

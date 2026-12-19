@@ -454,7 +454,7 @@ func (m model) welcomeView(c *canvas) {
 			role = "accent"
 			if m.welcomeFocus(startField) {
 				role = "focus"
-				if l.width >= 18 {
+				if a.x >= len(favoritesAction)+3 {
 					c.put(l.footer, l.x+a.x-2, "❯", role, 2, 0)
 				}
 			}
@@ -493,15 +493,17 @@ type welcomeAction struct {
 	label, key string
 }
 
+const favoritesAction = "f Favorites"
+
 func (f sessionForm) welcomeActions(width int) []welcomeAction {
-	fav, start := "f Favorites", "[ Start ]"
-	if width < 26 {
-		fav = "f Stars"
+	start := "[ Start ]"
+	if width < len(favoritesAction)+len(start)+1 {
+		start = "Start"
 	}
 	if f.field == startField && width >= 30 {
 		start = "[ Enter Start ]"
 	}
-	actions := []welcomeAction{{0, fav, "f"}, {width - len(start), start, "start"}}
+	actions := []welcomeAction{{0, favoritesAction, "f"}, {width - len(start), start, "start"}}
 	if width >= 50 {
 		actions = append(actions, welcomeAction{14, "Tab Next", "tab"})
 		if f.field != startField {

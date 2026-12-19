@@ -384,20 +384,23 @@ func TestSearchFiltersAndSelectsChats(t *testing.T) {
 	}
 }
 
-func TestFavoritePairingCanBeAddedAndApplied(t *testing.T) {
+func TestFavoriteCanBeAddedAndApplied(t *testing.T) {
 	m := testModel()
 	m.chat().Status = "ready"
 	m.chat().Messages = nil
 	m.chat().Agent, m.chat().Model = session.Pi, "test/model"
 	m.focus = focusComposer
+	if row := plainRows(m)[m.composerInputY()]; !strings.Contains(row, "/fav Add to favorites") {
+		t.Fatalf("missing add hint: %q", row)
+	}
 	m.chat().insert("/fav")
 	press(&m, "enter")
 	if !sent(m, session.Star, 0) {
 		t.Fatal("missing favorite request")
 	}
 	m.apply(session.Event{Kind: session.Starred, Favorites: []session.Favorite{{Agent: session.Pi, Model: "test/model"}}})
-	if !m.isFavorite(session.Pi, "test/model") {
-		t.Fatal("/fav did not star current harness/model")
+	if row := plainRows(m)[m.composerInputY()]; !strings.Contains(row, "/fav Remove from favorites") {
+		t.Fatalf("missing remove hint after adding a favorite: %q", row)
 	}
 	m.chat().Agent, m.chat().Model = 0, "Haiku 4.5"
 	m.focus = focusChat
@@ -930,7 +933,7 @@ func TestViewShowsActivityFeatures(t *testing.T) {
 	m.closeSearch()
 	m.openFavorites(false)
 	plain = ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "Starred pairings") || !strings.Contains(plain, "gpt-test") {
+	if !strings.Contains(plain, "Favorites") || !strings.Contains(plain, "✺ Codex · gpt-test") {
 		t.Error("favorite picker is not visible")
 	}
 }

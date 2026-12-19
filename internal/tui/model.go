@@ -559,7 +559,7 @@ func (m *model) handleFavoritesKey(key tea.KeyPressMsg) bool {
 		if len(m.favorites) > 0 {
 			f := m.favorites[m.favoriteIndex]
 			m.queue(session.Command{Kind: session.Star, Agent: f.Agent, Model: f.Model})
-			m.notice = "Removed starred pairing"
+			m.notice = "Removed from favorites"
 		}
 	case "enter":
 		if len(m.favorites) > 0 {
@@ -636,7 +636,7 @@ func (m *model) applyFavorite(f session.Favorite) {
 	} else {
 		m.queue(session.Command{Kind: session.Choose, ID: m.chat().ID, Agent: f.Agent, Model: f.Model})
 	}
-	m.notice = "Applied ★ " + session.Agents[f.Agent].Name + " · " + f.Model
+	m.notice = "Applied " + modelLabel(f.Agent, f.Model)
 }
 
 func (m *model) openSearch() {
