@@ -16,7 +16,7 @@ type piFrame struct {
 	Data                                                          struct {
 		SessionFile, SessionID, Disposition string
 		IsStreaming, IsCompacting           bool
-		Model                               struct{ Provider string }
+		Model                               struct{ Provider, ID string }
 		Models                              []struct{ Provider, ID string }
 	}
 	AssistantMessageEvent struct {
@@ -65,6 +65,9 @@ func runPi(ctx context.Context, req Request, emit func(Event)) error {
 	}
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
+	}
+	if req.Thinking != "" {
+		args = append(args, "--thinking", req.Thinking)
 	}
 	return runCLI(ctx, req.Directory, "pi", args, func(w wire) error {
 		w.approve = req.Approve
@@ -185,7 +188,15 @@ func piModels(ctx context.Context, dir string) ([]string, error) {
 			return err
 		}
 		for _, entry := range f.Data.Models {
-			models = append(models, entry.Provider+"/"+entry.ID)
+			if entry.Provider != "" && entry.ID != "" {
+				models = append(models, entry.Provider+"/"+entry.ID)
+			}
+		}
+		if len(models) > 1 {
+			if state, err := w.piCall(object{"type": "get_state"}); err == nil {
+				active := state.Data.Model
+				preferModel(models, active.Provider+"/"+active.ID)
+			}
 		}
 		return nil
 	})

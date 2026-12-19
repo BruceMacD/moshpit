@@ -2,28 +2,57 @@ package tui
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"pit/internal/session"
 )
 
-func (f sessionForm) canPick() bool {
-	return f.field == projectField || f.field == modelField
+func (m model) choiceCount() int {
+	switch m.form.field {
+	case projectField:
+		return len(m.projects)
+	case agentField:
+		return len(m.harnesses())
+	case thinkingField:
+		return len(session.ThinkingLevels[m.form.agent])
+	default:
+		return len(m.models[m.form.agent])
+	}
 }
 
-func (m model) choiceCount() int {
-	if m.form.field == projectField {
-		return len(m.projects)
+func thinkingLabel(level string) string {
+	switch level {
+	case "":
+		return "Auto"
+	case "xhigh":
+		return "XHigh"
+	default:
+		return strings.ToUpper(level[:1]) + level[1:]
 	}
-	return len(m.models[m.form.agent])
 }
 
 func (m *model) openPicker() {
 	f := &m.form
-	f.picking = true
-	f.choice = f.model
-	if f.field == projectField {
+	switch f.field {
+	case projectField:
 		f.choice = f.project
+	case agentField:
+		if !m.installed[f.agent] {
+			return
+		}
+		f.choice = slices.Index(m.harnesses(), f.agent)
+	case modelField:
+		if m.choiceCount() == 0 {
+			m.requestModels(f.agent)
+			return
+		}
+		f.choice = f.model
+	case thinkingField:
+		f.choice = f.thinking
 	}
+	f.picking = true
 }
 
 func (m *model) choose(index int) {
@@ -34,6 +63,10 @@ func (m *model) choose(index int) {
 			return
 		}
 		m.form.project = index
+	} else if m.form.field == agentField {
+		m.selectAgent(m.harnesses()[index])
+	} else if m.form.field == thinkingField {
+		m.form.thinking = index
 	} else {
 		m.form.model = index
 	}
@@ -119,7 +152,13 @@ func (m model) pickerView(c *canvas) {
 	width := l.width - 4
 	f := m.form
 	title := " Choose model "
-	if f.field == projectField {
+	var agents []int
+	if f.field == agentField {
+		title = " Choose harness "
+		agents = m.harnesses()
+	} else if f.field == thinkingField {
+		title = " Thinking level "
+	} else if f.field == projectField {
 		title = " Choose project "
 		role := "accent"
 		if f.choice == -1 {
@@ -139,11 +178,12 @@ func (m model) pickerView(c *canvas) {
 		var label string
 		if f.field == projectField {
 			label = m.projects[i].Name
+		} else if f.field == agentField {
+			label = harnessLabel(agents[i], l.width)
+		} else if f.field == thinkingField {
+			label = thinkingLabel(session.ThinkingLevels[f.agent][i])
 		} else {
 			label = m.models[f.agent][i]
-			if m.isFavorite(f.agent, label) {
-				label = "★ " + label
-			}
 		}
 		prefix, role := "  ", "text"
 		if i == f.choice {
@@ -157,8 +197,10 @@ func (m model) pickerView(c *canvas) {
 		if f.choice >= 0 {
 			detail = m.projects[f.choice].Path
 		}
-	} else if name := m.models[f.agent][f.choice]; ansi.StringWidth(name) > width-4 {
-		detail = name
+	} else if f.field == modelField {
+		if name := m.models[f.agent][f.choice]; ansi.StringWidth(name) > width-4 {
+			detail = name
+		}
 	}
 	if n := ansi.StringWidth(detail); n > width {
 		detail = ansi.TruncateLeft(detail, n-width+1, "…")

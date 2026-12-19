@@ -53,10 +53,10 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	state.Chats[0].Unread = true
 	state.Chats[0].Status = "done"
 	state.Chats[0].SessionID = "claude-session-123"
+	state.Chats[0].Thinking = "high"
 	state.Chats[0].Draft = "unfinished résumé"
 	state.Chats[0].Cursor = len(state.Chats[0].Draft)
 	state.Chats[0].Messages = []session.Message{{Role: "user", Text: "Save me"}}
-	state.Favorites = []session.Favorite{{Agent: session.Pi, Model: "provider/model"}}
 	state.SidebarWidth = 42
 	if err := s.Save(ctx, &state, 0); err != nil {
 		t.Fatal(err)
@@ -78,14 +78,14 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	if chat.Title != "Persist this session" || !chat.Pinned || !chat.Unread || chat.Status != "done" || chat.SessionID != "claude-session-123" {
 		t.Errorf("wrong chat state: %+v", chat)
 	}
+	if chat.Thinking != "high" {
+		t.Errorf("restored thinking = %q, want high", chat.Thinking)
+	}
 	if chat.Draft != "unfinished résumé" || chat.Cursor != len(chat.Draft) {
 		t.Errorf("wrong draft: %q at %d", chat.Draft, chat.Cursor)
 	}
 	if !slices.Equal(chat.Messages, state.Chats[0].Messages) {
 		t.Errorf("messages were not restored: %+v", chat.Messages)
-	}
-	if !slices.Equal(got.Favorites, state.Favorites) {
-		t.Errorf("favorites were not restored: %+v", got.Favorites)
 	}
 	if !slices.Equal(got.Projects, state.Projects) {
 		t.Errorf("projects were not restored: %+v", got.Projects)
@@ -101,10 +101,10 @@ func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 4 {
-		t.Fatalf("schema version = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("schema version = %d, want 5", version)
 	}
-	for _, table := range []string{"projects", "chats", "messages", "favorites", "app_state"} {
+	for _, table := range []string{"projects", "chats", "messages", "app_state"} {
 		var name string
 		if err := s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
 			t.Errorf("missing %s: %v", table, err)
@@ -165,11 +165,11 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 4 {
-		t.Fatalf("schema version = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("schema version = %d, want 5", version)
 	}
 	state := loadState(t, s)
-	if len(state.Chats) != 2 || len(state.Projects) != 1 || len(state.Favorites) != 0 || state.SelectedID != 3 ||
+	if len(state.Chats) != 2 || len(state.Projects) != 1 || state.SelectedID != 3 ||
 		state.Chats[1].ID != 3 || state.Chats[1].Draft != "draft" || len(state.Chats[1].Messages) != 0 {
 		t.Fatalf("seed removal damaged real state: %+v", state)
 	}
@@ -177,6 +177,10 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	if c.Title != "Keep this prompt" || len(c.Messages) != 1 || c.ProjectPath != "/repo" || c.SessionID != "" || c.Model != session.DefaultModel {
 		t.Fatalf("migration: %+v", c)
 	}
+	if c.Thinking != "" {
+		t.Fatalf("migrated thinking = %q, want Auto", c.Thinking)
+	}
+	c.Thinking = "medium"
 	c.Messages = append(c.Messages, session.Message{Role: "agent", Text: "First"})
 	if err := s.Save(t.Context(), &state, 0); err != nil {
 		t.Fatal(err)
@@ -187,6 +191,9 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := loadState(t, s)
+	if restored.Chats[0].Thinking != "medium" || restored.Chats[1].Thinking != "" {
+		t.Fatalf("wrong per-chat thinking after update: %+v", restored.Chats)
+	}
 	if got := restored.Chats[0].Messages; len(got) != 3 || got[0].Text != "Keep this prompt" || got[1].Text != "First reply" || got[2].Role != "tool" {
 		t.Fatalf("saved history: %+v", got)
 	}
@@ -262,12 +269,16 @@ func TestFailedSaveDoesNotSkipTranscriptOnRetry(t *testing.T) {
 	c.Messages[1].Text += " reply"
 	c.Messages = append(c.Messages, session.Message{Role: "tool", Text: "Read"})
 	// Fail after writing the changed tail and the new block.
-	fav := session.Favorite{Agent: session.Claude, Model: "Sonnet"}
-	state.Favorites = []session.Favorite{fav, fav}
-	if err := s.Save(t.Context(), &state, 0); err == nil {
-		t.Fatal("duplicate favorites unexpectedly saved")
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_save BEFORE INSERT ON app_state
+		BEGIN SELECT RAISE(ABORT, 'write failed'); END`); err != nil {
+		t.Fatal(err)
 	}
-	state.Favorites = state.Favorites[:1]
+	if err := s.Save(t.Context(), &state, 0); err == nil {
+		t.Fatal("save unexpectedly succeeded")
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER reject_save`); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Save(t.Context(), &state, 0); err != nil {
 		t.Fatal(err)
 	}

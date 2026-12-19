@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strings"
 	"time"
 
 	"pit/internal/session"
@@ -104,12 +105,9 @@ func localChat(c *session.Chat, previous *chat) chat {
 
 func newModel(project string, initial session.Event, colors palette) model {
 	state := initial.State
-	m := model{projects: state.Projects, favorites: state.Favorites, installed: initial.Installed,
+	m := model{projects: state.Projects, installed: initial.Installed,
 		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, spinnerTime: time.Now(), theme: newTheme(colors),
-		models: [session.AgentCount][]string{
-			session.Claude: {session.DefaultModel, "Sonnet", "Opus", "Haiku"},
-			session.Codex:  {session.DefaultModel}, session.Pi: {session.DefaultModel},
-		},
+		models: [session.AgentCount][]string{session.Claude: {"Sonnet", "Opus", "Haiku"}},
 	}
 	for i, p := range m.projects {
 		if p.Path == project {
@@ -135,17 +133,20 @@ func newModel(project string, initial session.Event, colors palette) model {
 		m.welcomeTicking = true
 	}
 	m.ticking = m.runningCount() > 0
-	m.includeFavorites()
 	return m
 }
 
 func (m *model) queue(req session.Command) { m.outbox = append(m.outbox, req) }
 
-func (m *model) includeFavorites() {
-	for _, f := range m.favorites {
-		if !slices.Contains(m.models[f.Agent], f.Model) {
-			m.models[f.Agent] = append(m.models[f.Agent], f.Model)
-		}
+// Older servers and saved workspaces can still refer to the CLI's implicit
+// choice. It is not a model name and must never become a selectable option.
+func namedModel(name string) bool {
+	return name != "" && !strings.EqualFold(name, session.DefaultModel)
+}
+
+func (m *model) addModel(agent int, name string) {
+	if namedModel(name) && !slices.Contains(m.models[agent], name) {
+		m.models[agent] = append(m.models[agent], name)
 	}
 }
 
@@ -187,6 +188,8 @@ func (m *model) apply(e session.Event) {
 			return
 		}
 		switch e.Failed.Kind {
+		case session.Discover:
+			m.catalogRequested[e.Failed.Agent] = false
 		case session.Create:
 			m.form.creating = false
 		case session.Prompt:
@@ -200,15 +203,10 @@ func (m *model) apply(e session.Event) {
 			}
 		}
 	case session.Catalog:
-		if e.Notice != "" {
-			m.catalogRequested[e.Agent] = false
-			return
-		}
 		for _, name := range e.Models {
-			if !slices.Contains(m.models[e.Agent], name) {
-				m.models[e.Agent] = append(m.models[e.Agent], name)
-			}
+			m.addModel(e.Agent, name)
 		}
+		m.catalogRequested[e.Agent] = e.Notice == "" && len(m.models[e.Agent]) > 0
 	case session.Created:
 		if !e.Self && e.Chat.Empty() {
 			return
@@ -236,10 +234,6 @@ func (m *model) apply(e session.Event) {
 				m.selected = previous
 			}
 		}
-	case session.Starred:
-		m.favorites = e.Favorites
-		m.favoriteIndex = min(m.favoriteIndex, max(0, len(m.favorites)-1))
-		m.includeFavorites()
 	case session.Changed:
 		if m.submitting == e.Chat.ID && len(e.Chat.Messages) > 0 {
 			m.submitting = 0

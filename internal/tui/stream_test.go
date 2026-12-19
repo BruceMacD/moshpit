@@ -25,22 +25,54 @@ func BenchmarkStreamingView(b *testing.B) {
 }
 
 func TestEmptyWorkspaceAndModelChoices(t *testing.T) {
-	m := resized(welcome("/workspace/score"), 80, 24)
-	if len(m.chats) != 0 || len(m.projects) != 1 || len(m.favorites) != 0 || m.projects[0].Name != "score" || m.Init() == nil {
+	m := resized(loadingWelcome("/workspace/score"), 80, 24)
+	if len(m.chats) != 0 || len(m.projects) != 1 || m.projects[0].Name != "score" || m.Init() == nil {
 		t.Fatal("unexpected initial state")
 	}
 
-	press(&m, "down")
+	press(&m, "c")
 	press(&m, "right")
-	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"a/b", "a/b", "c/d"}})
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"c/d", "a/b", "a/b"}})
 	press(&m, "tab")
 	press(&m, "right")
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"c/d", "e/f"}})
+	pressApply(&m)
 	pressStart(&m)
 	acceptCreation(t, &m, session.Pi, "a/b", "/workspace/score")
-	if m.chat().Model != "a/b" || len(m.models[session.Pi]) != 4 || m.chat().ProjectPath != "/workspace/score" {
+	if m.chat().Model != "a/b" || len(m.models[session.Pi]) != 3 || m.chat().ProjectPath != "/workspace/score" {
 		t.Fatalf("wrong model: %+v", m.chat())
 	}
+}
+
+func TestUnnamedModelsCannotStartAChat(t *testing.T) {
+	m := resized(loadingWelcome("/repo"), 80, 24)
+	press(&m, "+")
+	press(&m, "tab")
+	press(&m, "right")
+	press(&m, "space")
+	pressApply(&m)
+	if m.form.picking || sent(m, session.Create, 0) || !strings.Contains(plainRows(m)[m.welcomeLayout().model], "Loading") {
+		t.Fatal("loading a catalog must not offer or start an unnamed model")
+	}
+	for _, reply := range []session.Event{
+		{Kind: session.Catalog, Agent: session.Codex, Notice: "offline"},
+		{Kind: session.Catalog, Agent: session.Codex, Models: []string{"", "default"}},
+	} {
+		m.apply(reply)
+		m.outbox = nil
+		l := m.welcomeLayout()
+		if !strings.Contains(plainRows(m)[l.footer], "Retry") {
+			t.Fatal("no retry control after an unavailable catalog")
+		}
+		click(&m, l.x+l.width-2, l.footer)
+		if !sent(m, session.Discover, 0) || sent(m, session.Create, 0) {
+			t.Fatal("retry should reload the catalog without starting a chat")
+		}
+	}
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Codex, Models: []string{session.DefaultModel, "gpt-test"}})
+	pressApply(&m)
+	pressStart(&m)
+	acceptCreation(t, &m, session.Codex, "gpt-test", "/repo")
 }
 
 func TestStreamPreservesScrollAndLayout(t *testing.T) {

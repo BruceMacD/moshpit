@@ -10,9 +10,9 @@ Install and sign in to the CLIs you want to use. Pit finds `claude`, `codex`, an
 ./run.sh
 ```
 
-The welcome screen doubles as the **New session** screen. Choose a project, harness, model and optional worktree, then select `Start`. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
+The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 
-The first nonblank line of your draft appears as a live title. Once the agent starts responding, Pit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt, including when you selected **Default**. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Pit uses up to seven words from the first line. Follow-ups don't rename the chat.
+The first nonblank line of your draft appears as a live title. Once the agent starts responding, Pit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Pit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
 The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run. The top row of the input shows the agent, model and workspace.
 
@@ -38,7 +38,7 @@ The sidebar, chat and footer use your terminal background. Sent messages are sli
 | [Codex](https://developers.openai.com/codex/app-server/) | `codex app-server` with JSON-RPC over stdio | Thread ID |
 | [Pi](https://pi.dev/docs/latest/rpc) | `pi --mode rpc` with newline-delimited JSON | Native session file |
 
-Each turn starts a local CLI in the selected project or worktree. **Default** uses the CLI's model selection. Claude also offers Sonnet, Opus, and Haiku. Pit loads additional Codex and Pi models from the CLIs in the background.
+New chats use the CLI and model shown in **Harness**. Claude offers Sonnet, Opus, and Haiku. Pit loads Codex and Pi models from their CLIs as needed. If no models appear, check the CLI's setup and select **Retry**. Each turn starts a local CLI in the selected project or worktree.
 
 The CLI's own permissions apply. When Claude asks to use a tool, Codex requests a command or file change, or Pi asks for confirmation, open the chat and use `Ctrl+Y` to allow once or `Ctrl+N` to decline. Other interactive questions are declined or cancelled. Tools that the CLI already permits can run without a prompt.
 
@@ -50,7 +50,7 @@ Text fades at the top or bottom of the conversation when there’s more to scrol
 
 A blank chat is private to the terminal that opened it. Leave it empty and it disappears when you return to the list, start another session, or disconnect. Sending a prompt, keeping a nonblank draft, or pinning the chat saves it in history. Pit never removes a Git worktree when you leave a blank chat.
 
-The server saves messages, tool activity, native resume state, drafts, favorites, pins, unread status, and layout in SQLite. It saves prompts before starting an agent, records native session identifiers as they arrive, checkpoints streamed text, and flushes on completion and shutdown.
+The server saves messages, tool activity, native resume state, drafts, pins, unread status, and layout in SQLite. It saves prompts before starting an agent, records native session identifiers as they arrive, checkpoints streamed text, and flushes on completion and shutdown.
 
 The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy OMP chats and chats for placeholder projects stay out of the sidebar.
 
@@ -69,7 +69,6 @@ The footer briefly shows **Copied code** when the local clipboard tool succeeds.
 | `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
 | `n` in the sidebar | Open the welcome screen for a new session |
 | `n` in the conversation, or `u` | Open agent updates |
-| `f` | Open Favorites. Press `Enter` to apply a favorite or `d` to remove it. |
 | `Tab` | Move between the sidebar and the conversation |
 | `h` or left arrow in the conversation | Return to the chat list |
 | `j`, `k`, or arrows | Select a chat |
@@ -84,7 +83,6 @@ The footer briefly shows **Copied code** when the local clipboard tool succeeds.
 | `Esc` in the composer or conversation | Cancel this chat’s run, or leave the idle composer |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
-| `/fav`, then `Enter` | Add the current model to favorites or remove it. Each favorite includes the harness. |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |
 | `e` | Expand tool activity |
 | `g` | Show the newest message |
@@ -98,15 +96,23 @@ Deleting a chat stops its active run and removes the transcript, draft, and resu
 
 When you have chats, **New session** opens beside the chat list. On narrow screens, tap the header to return to the list or to the chat where you entered `/new`.
 
-Use `Tab` to move between settings and `←` or `→` to change them. `↑` and `↓` move row by row, selecting each installed harness and skipping unavailable ones. Press `Enter` on **Project** or **Model**, or click the field, to open the list. Move with `↑` or `↓` and press `Enter` to select, or `Esc` to cancel. You can also click a list item or an installed harness. Press `f` to open **Favorites** and choose a harness and model together. A `★` marks a favorite.
+Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. Press `Enter` on **Project** to open its choices.
+
+**Harness** shows your three most recent distinct harness and model pairs, newest first. Each uses the thinking level from its latest chat. Click a pair or use `←` and `→` to select it. Press `Enter` to move to **Worktree**.
+
+Select `[+]` or press `+` to open **Pit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
+
+**Auto** leaves the CLI's thinking settings alone. Switching harnesses resets the level to **Auto**. Available levels depend on the CLI, and not every model supports every level.
+
+Select **Apply** to return to the form. `Esc` discards the changes. Neither action changes your project or worktree.
 
 In **Project**, choose **+ Add project** or press `a`. Type or paste an existing directory. `Tab` completes the name and appends `/` for a unique match. For multiple matches, it completes the common prefix. Use `↑` or `↓` and `Tab` to enter a folder, or click a suggestion. `Enter` saves and selects the directory without starting a chat.
 
 Paths are read on the Pit server, including over SSH. `~` means the server user's home. Relative paths start in the directory where you launched this client.
 
-`Enter` on a harness moves to **Model**. On **Worktree**, it toggles the checkbox. To create the session, click **Start** at the bottom or focus it with `Tab` and press `Enter`. `Esc` returns to your previous chat.
+Press `Enter` or `Space` on **Worktree** to toggle the checkbox. To create the session, click **Start** or press `Enter` with **Start** focused. `Esc` returns to your previous chat.
 
-By default the agent runs in the project directory. To isolate changes, press `Space` on the worktree field. Pit creates a branch named `pit/session-N` at `HEAD` and a sibling worktree under `.<project>-worktrees/session-N`. It leaves that worktree in place for future turns.
+By default the agent runs in the project directory. With **Worktree** enabled, Pit creates a branch named `pit/session-N` at `HEAD` and a sibling worktree under `.<project>-worktrees/session-N`. It leaves that worktree in place for future turns.
 
 ## Verify
 

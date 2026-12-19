@@ -21,9 +21,8 @@ func testModel() model {
 	m.form = sessionForm{}
 	m.outbox = nil
 	m.welcomeTicking = false
-	m.models[session.Codex] = append(m.models[session.Codex], "gpt-test")
-	m.models[session.Pi] = append(m.models[session.Pi], "test/model")
-	m.favorites = []session.Favorite{{Agent: session.Codex, Model: "gpt-test"}}
+	m.models[session.Codex] = []string{"gpt-first", "gpt-test"}
+	m.models[session.Pi] = []string{"test/model"}
 	m.chats = []chat{
 		{ID: 1, Agent: session.Codex, Model: "gpt-test", Title: "Trace the auth regression", Status: "working", Pinned: true, RunID: 1, RunStartedAt: m.spinnerTime,
 			Messages: []session.Message{
@@ -81,8 +80,18 @@ func press(m *model, key string) tea.Cmd {
 }
 
 func pressStart(m *model) {
-	for range fieldCount {
+	for range startField {
 		if m.form.field == startField {
+			break
+		}
+		press(m, "tab")
+	}
+	press(m, "enter")
+}
+
+func pressApply(m *model) {
+	for range applyField - agentField {
+		if m.form.field == applyField {
 			break
 		}
 		press(m, "tab")
@@ -172,11 +181,8 @@ func TestSlashCommandCreatesSession(t *testing.T) {
 	if !m.form.open {
 		t.Fatal("/new did not open the session form")
 	}
-	for range 4 {
-		press(&m, "tab")
-	}
-	press(&m, "enter")
-	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	pressStart(&m)
+	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
 	if m.form.open || len(m.chats) != 5 || m.chat().Title != "New chat" {
 		t.Fatalf("session form did not create a chat: %+v", m.chat())
 	}
@@ -203,12 +209,12 @@ func TestNewChatAppearsImmediatelyAndStaysThroughSubmit(t *testing.T) {
 	m := testModel()
 	press(&m, "n")
 	pressStart(&m)
-	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
 	first := m.sidebarRows()[1].y
 	check := func(want string) {
 		t.Helper()
 		rows := plainRows(m)
-		if m.chat().Title != want || !strings.Contains(rows[first], want) || !strings.Contains(rows[first+1], "Claude") || !strings.Contains(rows[first+2], "Normalize CLI events") {
+		if m.chat().Title != want || !strings.Contains(rows[first], want) || !strings.Contains(rows[first+1], "Pi") || !strings.Contains(rows[first+2], "Normalize CLI events") {
 			t.Fatalf("expected complete new chat %q above the previous one:\n%s", want, strings.Join(rows, "\n"))
 		}
 	}
@@ -296,7 +302,7 @@ func TestNewChatGlowFadesInPlace(t *testing.T) {
 	m := testModel()
 	press(&m, "n")
 	pressStart(&m)
-	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
 	first := m.sidebarRows()[1].y
 	press(&m, "a")
 	glow := m.glow
@@ -384,49 +390,6 @@ func TestSearchFiltersAndSelectsChats(t *testing.T) {
 	}
 }
 
-func TestFavoriteCanBeAddedAndApplied(t *testing.T) {
-	m := testModel()
-	m.chat().Status = "ready"
-	m.chat().Messages = nil
-	m.chat().Agent, m.chat().Model = session.Pi, "test/model"
-	m.focus = focusComposer
-	if row := plainRows(m)[m.composerInputY()]; !strings.Contains(row, "/fav Add to favorites") {
-		t.Fatalf("missing add hint: %q", row)
-	}
-	m.chat().insert("/fav")
-	press(&m, "enter")
-	if !sent(m, session.Star, 0) {
-		t.Fatal("missing favorite request")
-	}
-	m.apply(session.Event{Kind: session.Starred, Favorites: []session.Favorite{{Agent: session.Pi, Model: "test/model"}}})
-	if row := plainRows(m)[m.composerInputY()]; !strings.Contains(row, "/fav Remove from favorites") {
-		t.Fatalf("missing remove hint after adding a favorite: %q", row)
-	}
-	m.chat().Agent, m.chat().Model = 0, "Haiku 4.5"
-	m.focus = focusChat
-	press(&m, "f")
-	if !m.showFavorites {
-		t.Fatal("f did not open favorites")
-	}
-	for m.favorites[m.favoriteIndex].Agent != session.Pi {
-		press(&m, "down")
-	}
-	press(&m, "enter")
-	if m.showFavorites || !sent(m, session.Choose, m.chat().ID) {
-		t.Fatalf("favorite was not requested: %+v", m.outbox)
-	}
-}
-
-func TestFavoriteCanBeAppliedInNewSessionForm(t *testing.T) {
-	m := testModel()
-	m.openForm()
-	press(&m, "f")
-	press(&m, "enter")
-	if m.form.agent != 1 || m.models[m.form.agent][m.form.model] != "gpt-test" {
-		t.Fatalf("form did not use favorite: %+v", m.form)
-	}
-}
-
 func TestRunNotifiesWhenAnotherChatFinishes(t *testing.T) {
 	m := testModel()
 	m.selected = 1
@@ -464,9 +427,8 @@ func TestWorkingRunCannotBeSubmittedTwice(t *testing.T) {
 func TestNewFormCreatesPiSessionWithoutWorktree(t *testing.T) {
 	m := testModel()
 	m.openForm()
-	for _, key := range []string{"right", "tab", "right", "right", "tab", "right", "tab", "tab", "enter"} {
-		press(&m, key)
-	}
+	press(&m, "right")
+	pressStart(&m)
 	acceptCreation(t, &m, session.Pi, "test/model", "/git/website")
 	if len(m.chats) != 5 {
 		t.Fatalf("got %d chats, want 5", len(m.chats))
@@ -486,11 +448,10 @@ func TestNewFormCreatesPiSessionWithoutWorktree(t *testing.T) {
 func TestDirectCreateStartsClaudeComposer(t *testing.T) {
 	m := testModel()
 	m.openForm()
-	for range 4 {
-		press(&m, "tab")
-	}
-	press(&m, "enter")
-	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	press(&m, "tab")
+	press(&m, "right")
+	pressStart(&m)
+	acceptCreation(t, &m, session.Claude, "Sonnet", "/repo")
 	if m.form.open || m.focus != focusComposer || len(m.chats) != 5 || m.chat().Agent != 0 {
 		t.Fatalf("form state = %+v, focus = %v, chat = %+v", m.form, m.focus, m.chat())
 	}
@@ -509,22 +470,21 @@ func TestDirectCreateStartsClaudeComposer(t *testing.T) {
 func TestOnlyStartCreatesSelectedHarness(t *testing.T) {
 	m := testModel()
 	m.openForm()
-	press(&m, "tab")
-	press(&m, "left")
+	press(&m, "+")
 	press(&m, "ctrl+enter")
-	press(&m, "enter")
-	if m.form.field != modelField || m.form.agent != session.Pi || sent(m, session.Create, 0) {
-		t.Fatal("confirming a harness should move to Model without creating a session")
-	}
-	press(&m, "tab")
-	press(&m, "enter")
-	if !m.form.worktree || sent(m, session.Create, 0) {
-		t.Fatal("Enter on Worktree should only toggle it")
+	selected := m.form.combo
+	for _, next := range []int{modelField, thinkingField, applyField} {
+		press(&m, "enter")
+		if m.form.field != next || m.form.picking || m.form.combo != selected || sent(m, session.Create, 0) {
+			t.Fatalf("Enter should focus field %d without changing the selection: %+v", next, m.form)
+		}
 	}
 	press(&m, "enter")
-	press(&m, "tab")
-	press(&m, "enter")
-	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/repo")
+	if m.form.previous != nil || m.form.agent != session.Pi || sent(m, session.Create, 0) {
+		t.Fatal("Apply should return to the form with Pi selected")
+	}
+	pressStart(&m)
+	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
 	if got := m.chat(); got.Title != "New chat" || got.Agent != session.Pi || got.Worktree != "Current directory" {
 		t.Fatalf("wrong directly created session: %+v", got)
 	}
@@ -722,7 +682,7 @@ func TestGenerationStatusAboveComposer(t *testing.T) {
 	rows := plainRows(m)
 	header := rows[input-2]
 	activity := input - 3
-	if !strings.Contains(header, "★ ✺ Codex · gpt-test") || !strings.Contains(header, "repo") || strings.TrimSpace(rows[input-1]) != "" || !strings.Contains(rows[input], "follow up") {
+	if !strings.Contains(header, "✺ Codex · gpt-test") || !strings.Contains(header, "repo") || strings.TrimSpace(rows[input-1]) != "" || !strings.Contains(rows[input], "follow up") {
 		t.Fatalf("expected session details, blank row and draft: %q", rows[input-2:input+1])
 	}
 	for _, tc := range []struct {
@@ -931,11 +891,6 @@ func TestViewShowsActivityFeatures(t *testing.T) {
 		}
 	}
 	m.closeSearch()
-	m.openFavorites(false)
-	plain = ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "Favorites") || !strings.Contains(plain, "✺ Codex · gpt-test") {
-		t.Error("favorite picker is not visible")
-	}
 }
 
 func TestViewPreservesWideCharactersAndBoundaries(t *testing.T) {
@@ -1057,13 +1012,21 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 		if m.narrow() {
 			back = "← Chats"
 		}
-		for _, want := range []string{"New session", back, "Project", "Harness", "Model", "Worktree", "Start"} {
+		for _, want := range []string{"New session", back, "Project", "Harness", "[+]", "Worktree", "Start"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("%dx%d missing %s on new session screen:\n%s", m.width, m.height, want, screen)
 			}
 		}
 		if strings.Contains(screen, "Search chats") == m.narrow() || strings.Contains(screen, "Message…") || m.View().Cursor != nil {
 			t.Fatalf("unexpected panes on the new session screen:\n%s", screen)
+		}
+		press(&m, "+")
+		check("harness details")
+		screen = strings.Join(plainRows(m), "\n")
+		for _, want := range []string{"Pit / Harness", "Harness", "Model", "Thinking", "Auto", "Cancel", "Apply"} {
+			if !strings.Contains(screen, want) {
+				t.Fatalf("%dx%d missing %s on custom combo screen:\n%s", m.width, m.height, want, screen)
+			}
 		}
 	}
 }

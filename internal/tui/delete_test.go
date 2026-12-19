@@ -11,7 +11,7 @@ func TestLeaveEmptyComposer(t *testing.T) {
 	m.selected = 1
 	press(&m, "n")
 	pressStart(&m)
-	acceptCreation(t, &m, session.Claude, session.DefaultModel, "/repo")
+	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
 	if len(m.visibleChats()) != 4 || m.View().Cursor == nil {
 		t.Fatal("blank composer should be editable but absent from history")
 	}
@@ -31,7 +31,7 @@ func TestLeaveEmptyComposer(t *testing.T) {
 
 	m = resized(welcome("/repo"), 80, 24)
 	pressStart(&m)
-	acceptCreation(t, &m, session.Codex, session.DefaultModel, "/repo")
+	acceptCreation(t, &m, session.Codex, "gpt-test", "/repo")
 	press(&m, "tab")
 	if !sent(m, session.Discard, 99) {
 		t.Fatal("Tab left an empty chat in history")

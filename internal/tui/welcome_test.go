@@ -5,12 +5,20 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"pit/internal/session"
 )
 
-func welcome(path string) model {
+func loadingWelcome(path string) model {
 	return newModel(path, session.Event{State: &session.State{Projects: []session.Project{{Name: "score", Path: path}}, SidebarWidth: 34}, Installed: [session.AgentCount]bool{session.Codex: true, session.Pi: true}}, defaultPalette)
+}
+
+func welcome(path string) model {
+	m := loadingWelcome(path)
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Codex, Models: []string{"gpt-test"}})
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"test/model"}})
+	return m
 }
 
 func TestStartupUsesNonemptyHistory(t *testing.T) {
@@ -59,7 +67,7 @@ func TestWelcomeDoesNotCreateSessions(t *testing.T) {
 		m = updated.(model)
 		m.View()
 	}
-	if len(m.chats) != 0 || !m.form.open || m.showQuit || m.showFavorites || sent(m, session.Create, 0) {
+	if len(m.chats) != 0 || !m.form.open || m.showQuit || sent(m, session.Create, 0) {
 		t.Fatal("expected clean return to welcome without requesting a chat")
 	}
 }
@@ -74,16 +82,13 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			}
 		}
 		screen := strings.Join(rows, "\n")
-		for _, want := range []string{"Pit", "Claude", "Not found", "Codex", "Pi", "Installed", "Project", "score", "Model", "Default", "Worktree", "f Favorites", "Start"} {
+		for _, want := range []string{"Pit", "Project", "score", "Harness", "gpt-test", "Worktree", "[+]", "Start"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("missing %q at %v\n%s", want, size, screen)
 			}
 		}
-		if size[1] >= 18 && (!strings.Contains(screen, "Manage your agents") || !strings.Contains(screen, "projects.")) {
-			t.Fatalf("missing product description at %v\n%s", size, screen)
-		}
 		position := -1
-		for _, label := range []string{"New session", "Project", "Harness", "Claude", "Codex", "Pi ", "Model", "Worktree", "Start"} {
+		for _, label := range []string{"New session", "Project", "Harness", "gpt-test", "Worktree", "Start"} {
 			if next := strings.Index(screen, label); next <= position {
 				t.Fatalf("%q missing or out of order at %v\n%s", label, size, screen)
 			} else {
@@ -94,6 +99,8 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			t.Fatal("expected initial focus on Project")
 		}
 		press(&m, "tab")
+		press(&m, "right")
+		press(&m, "enter")
 		press(&m, "left")
 		if m.form.agent != session.Pi {
 			t.Fatal("selection did not wrap past a missing agent")
@@ -102,45 +109,236 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 		if m.form.field != modelField || m.form.agent != session.Pi {
 			t.Fatal("moving to Model lost the harness selection")
 		}
+		pressApply(&m)
 		press(&m, "tab")
 		if m.form.field != worktreeField {
-			t.Fatal("Worktree must follow Model")
+			t.Fatal("Worktree must follow Harness")
 		}
 		press(&m, "tab")
 		press(&m, "enter")
-		acceptCreation(t, &m, session.Pi, session.DefaultModel, "/work/score")
+		acceptCreation(t, &m, session.Pi, "test/model", "/work/score")
 		if len(m.chats) != 1 || m.chat().Agent != session.Pi || m.chat().ProjectPath != "/work/score" || m.focus != focusComposer || m.View().Cursor == nil {
 			t.Fatalf("missing Pi composer at %v", size)
 		}
 	}
 }
 
-func TestArrowsSelectInstalledHarnessRows(t *testing.T) {
+func TestRecentHarnessPairs(t *testing.T) {
 	m := testModel()
+	m.installed[session.Pi] = false
+	m.chats = []chat{
+		{ID: 1, Agent: session.Claude, Model: "Haiku", Pinned: true},
+		{ID: 3, Agent: session.Claude, Model: "Opus"},
+		{ID: 6, Agent: session.Codex, Model: "gpt-test", Thinking: "high"},
+		{ID: 4, Agent: session.Claude, Model: "Sonnet"},
+		{ID: 5, Agent: session.Codex, Model: "gpt-test", Thinking: "low"},
+		{ID: 7, Agent: session.Pi, Model: "unavailable"},
+		{ID: 8, Agent: session.Codex, Model: session.DefaultModel},
+	}
+	m.openForm()
+	l := m.welcomeLayout()
+	line := ansi.Cut(plainRows(m)[l.combo], l.x, l.x+l.width)
+	if !strings.Contains(line, "✺ gpt-test · High  ✳ Sonnet  ✳ Opus") || !strings.HasSuffix(line, "[+]") {
+		t.Fatalf("expected newest distinct pairs with latest thinking level: %q", line)
+	}
+	press(&m, "tab")
+	press(&m, "right")
+	if m.selectedModel() != "Sonnet" || m.form.thinkingLevel() != "" {
+		t.Fatal("first arrow should select Sonnet without changing its level")
+	}
+	press(&m, "right")
+	if m.selectedModel() != "Opus" {
+		t.Fatal("third most recent model was not available")
+	}
+	press(&m, "right")
+	press(&m, "enter")
+	if !strings.Contains(plainRows(m)[l.title], "Pit / Harness") {
+		t.Fatal("the last button must open the harness editor")
+	}
+	press(&m, "tab")
+	press(&m, "right")
+	press(&m, "esc")
+	if m.selectedModel() != "Opus" || sent(m, session.Create, 0) {
+		t.Fatal("cancel did not restore the selected pair")
+	}
+	press(&m, "+")
+	press(&m, "tab")
+	press(&m, "right")
+	pressApply(&m)
+	if m.selectedModel() != "Haiku" || sent(m, session.Create, 0) {
+		t.Fatal("Apply should select the new pair without creating a session")
+	}
+	pressStart(&m)
+	acceptCreation(t, &m, session.Claude, "Haiku", "/repo")
+	m.openForm()
+	if m.selectedModel() != "Haiku" {
+		t.Fatal("the newly created pair should lead the next form")
+	}
+}
+
+func TestCompactRecentHarnessSelection(t *testing.T) {
+	m := resized(testModel(), 26, 10)
+	m.openForm()
+	l := m.welcomeLayout()
+	for _, want := range []string{"Sonnet", "gpt-test"} {
+		line := plainRows(m)[l.combo]
+		before, _, found := strings.Cut(line, "›")
+		if !found || !strings.Contains(line, "[+]") {
+			t.Fatalf("missing overflow or detail button: %q", line)
+		}
+		click(&m, ansi.StringWidth(before), l.combo)
+		if m.selectedModel() != want {
+			t.Fatalf("expected %s, got %s", want, m.selectedModel())
+		}
+	}
+	click(&m, l.x+l.width-2, l.combo)
+	if m.form.previous == nil {
+		t.Fatal("detail button was not clickable beside the last pair")
+	}
+	press(&m, "esc")
+	pressStart(&m)
+	acceptCreation(t, &m, session.Codex, "gpt-test", "/repo")
+}
+
+func TestHarnessStrip(t *testing.T) {
+	m := resized(testModel(), 110, 24)
+	m.chats = m.chats[:1]
+	m.openForm()
+	press(&m, "c")
+	row := func() string {
+		l := m.welcomeLayout()
+		return ansi.Cut(plainRows(m)[l.harness], l.x, l.x+l.width)
+	}
+	check := func(want string, before, after bool) {
+		t.Helper()
+		line := row()
+		if !strings.Contains(line, want) || strings.Contains(line, "‹") != before || strings.Contains(line, "›") != after {
+			t.Fatalf("expected %q with overflow left=%t right=%t, got %q", want, before, after, line)
+		}
+		screen := uv.NewScreenBuffer(m.width, m.height)
+		uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+		for _, a := range session.Agents {
+			if prefix, _, ok := strings.Cut(line, a.Name); ok {
+				l := m.welcomeLayout()
+				cell := screen.CellAt(l.x+ansi.StringWidth(prefix), l.harness)
+				if highlighted := cell.Style.Attrs&uv.AttrReverse != 0; highlighted != (a.Name == want) {
+					t.Fatalf("wrong highlight for %s, expected %s: %q", a.Name, want, line)
+				}
+			}
+		}
+	}
+	if !strings.Contains(row(), "✳ Claude  ✺ Codex  π Pi") {
+		t.Fatalf("missing installed harnesses: %q", row())
+	}
+	check("Codex", false, false)
+	press(&m, "tab")
+	check("Codex", false, false)
+	m = resized(m, 24, 10)
+	check("Codex", true, true)
+	press(&m, "up")
+	press(&m, "left")
+	check("Claude", false, true)
+	press(&m, "right")
+	press(&m, "right")
+	check("Pi", true, false)
+	press(&m, "right")
+	check("Claude", false, true)
+	m = resized(m, 110, 24)
+	check("Claude", false, false)
+}
+
+func TestModelStrip(t *testing.T) {
+	m := resized(testModel(), 100, 24)
+	m.chats = m.chats[:1]
+	m.openForm()
+	press(&m, "c")
+	row := func() string {
+		l := m.welcomeLayout()
+		return ansi.Cut(plainRows(m)[l.model], l.x, l.x+l.width)
+	}
+	check := func(want string, before, after bool) {
+		t.Helper()
+		line := row()
+		prefix, _, found := strings.Cut(line, want)
+		if !found || strings.Contains(line, "‹") != before || strings.Contains(line, "›") != after {
+			t.Fatalf("expected %q with overflow left=%t right=%t, got %q", want, before, after, line)
+		}
+		l := m.welcomeLayout()
+		screen := uv.NewScreenBuffer(m.width, m.height)
+		uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+		if screen.CellAt(l.x+ansi.StringWidth(prefix), l.model).Style.Attrs&uv.AttrReverse == 0 {
+			t.Fatalf("missing highlight for %q in %q", want, line)
+		}
+	}
+	if !strings.Contains(row(), "gpt-first  gpt-test") {
+		t.Fatalf("expected both models: %q", row())
+	}
+	check("gpt-test", false, false)
+	press(&m, "tab")
+	press(&m, "left")
+	check("gpt-first", false, false)
+
+	const long = "provider/family/very-long-model-2026"
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Codex, Models: []string{long}})
+	m = resized(m, 26, 10)
+	check("gpt-first", false, true)
+	press(&m, "right")
+	check("gpt-test", true, true)
+	press(&m, "right")
+	check("…", true, false)
+	if !strings.Contains(row(), "model-2026") {
+		t.Fatalf("expected model suffix in %q", row())
+	}
+	press(&m, "right")
+	check("gpt-first", false, true)
+	press(&m, "left")
+	pressApply(&m)
+	pressStart(&m)
+	acceptCreation(t, &m, session.Codex, long, "/repo")
+}
+
+func TestHarnessChangesOnlyOnExplicitSelection(t *testing.T) {
+	m := testModel()
+	m.chats = m.chats[:2]
 	m.installed[session.Codex] = false
 	press(&m, "n")
+	press(&m, "c")
 	press(&m, "down")
-	press(&m, "down")
-	if m.form.field != agentField || m.form.agent != session.Pi {
-		t.Fatal("Down should select Pi past unavailable Codex")
+	press(&m, "right")
+	press(&m, "up")
+	if m.form.field != agentField || m.selectedModel() != "Opus" {
+		t.Fatal("vertical navigation changed the selected harness or model")
+	}
+	l := m.welcomeLayout()
+	updated, _ := m.Update(tea.MouseWheelMsg{X: l.x + 3, Y: l.harness, Button: tea.MouseWheelDown})
+	m = updated.(model)
+	if m.form.field != modelField || m.form.agent != session.Claude || m.selectedModel() != "Opus" {
+		t.Fatal("scrolling over Harness changed the settings")
 	}
 	press(&m, "up")
-	if m.form.field != agentField || m.form.agent != session.Claude {
-		t.Fatal("Up should select Claude past unavailable Codex")
-	}
-	press(&m, "up")
-	if m.form.field != projectField {
-		t.Fatal("Up from the first harness should return to Project")
-	}
-	press(&m, "tab")
-	press(&m, "tab")
-	if m.form.field != modelField || m.form.agent != session.Claude {
-		t.Fatal("Tab should leave the harness selection unchanged")
-	}
-	press(&m, "up")
+	press(&m, "space")
 	press(&m, "down")
+	if screen := strings.Join(plainRows(m), "\n"); !strings.Contains(screen, "Choose harness") || !strings.Contains(screen, "› π Pi") || strings.Contains(screen, "✺ Codex") {
+		t.Fatalf("expected only installed harnesses in the picker:\n%s", screen)
+	}
+	press(&m, "esc")
+	if m.selectedModel() != "Opus" {
+		t.Fatal("cancelling the picker reset the model")
+	}
+	press(&m, "right")
+	if m.form.agent != session.Pi || m.selectedModel() != "test/model" {
+		t.Fatal("Right should skip unavailable Codex and select Pi's model")
+	}
+	press(&m, "left")
+	if m.form.agent != session.Claude {
+		t.Fatal("Left should skip unavailable Codex")
+	}
+	press(&m, "space")
+	press(&m, "down")
+	press(&m, "enter")
+	pressApply(&m)
 	pressStart(&m)
-	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/repo")
+	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
 }
 
 func TestWelcomeMosh(t *testing.T) {
@@ -211,7 +409,7 @@ func TestWelcomeMosh(t *testing.T) {
 		t.Fatal("dots did not move")
 	}
 	pressStart(&m)
-	acceptCreation(t, &m, session.Codex, session.DefaultModel, "/project")
+	acceptCreation(t, &m, session.Codex, "gpt-test", "/project")
 	updated, tick = m.Update(welcomeFrameMsg{})
 	m = updated.(model)
 	if tick != nil || m.welcomeTicking {
@@ -248,16 +446,22 @@ func TestWelcomeMouseAndNoAgents(t *testing.T) {
 	}
 	m = resized(welcome("/project"), 80, 24)
 	l := m.welcomeLayout()
-	click(&m, l.x+5, l.first)
-	if m.form.agent != session.Codex || sent(m, session.Create, 0) {
-		t.Fatal("selected an unavailable agent")
+	click(&m, l.x+l.width-2, l.combo)
+	click(&m, l.x+5, l.harness)
+	if !m.form.picking || m.choiceCount() != 2 {
+		t.Fatal("clicking Harness should list just the installed agents")
 	}
-	click(&m, l.x+5, l.first+session.Pi*l.step)
+	picker := m.pickerLayout()
+	click(&m, picker.x+3, picker.y+3)
 	if m.form.agent != session.Pi || sent(m, session.Create, 0) {
 		t.Fatal("agent selection must allow model changes before starting")
 	}
 	click(&m, l.x+l.width-3, l.footer)
-	acceptCreation(t, &m, session.Pi, session.DefaultModel, "/project")
+	if sent(m, session.Create, 0) {
+		t.Fatal("Apply should not start a session")
+	}
+	click(&m, l.x+l.width-3, l.footer)
+	acceptCreation(t, &m, session.Pi, "test/model", "/project")
 }
 
 func TestNewSessionSidebar(t *testing.T) {
@@ -316,21 +520,34 @@ func TestNewSessionMouseOptions(t *testing.T) {
 		click(&m, 4, m.paneBottom())
 		l := m.welcomeLayout()
 		right := l.x + l.width - 1
-		click(&m, l.x+1, l.footer)
-		if !m.showFavorites {
-			t.Fatal("missing favorites action")
-		}
-		r := m.favoritesRect()
-		click(&m, r.x+3, r.y+2)
-		if m.form.agent != session.Codex || m.form.model != 1 {
-			t.Fatalf("favorite not applied: %+v", m.form)
-		}
 		click(&m, right, l.project)
-		click(&m, right-3, l.model)
-		if m.form.model != 0 {
-			t.Fatal("previous model did not select Default")
+		click(&m, right-1, l.combo)
+		selectChoice := func(y int, name, arrow string) {
+			t.Helper()
+			row := ansi.Cut(plainRows(m)[y], l.x, l.x+l.width)
+			prefix, _, ok := strings.Cut(row, name)
+			if !ok {
+				prefix, _, ok = strings.Cut(row, arrow)
+			}
+			if !ok {
+				t.Fatalf("can't reach %s at %v: %q", name, size, row)
+			}
+			click(&m, l.x+ansi.StringWidth(prefix), y)
+			selected := m.selectedModel()
+			if y == l.harness {
+				selected = session.Agents[m.form.agent].Name
+			}
+			if selected != name || m.form.picking {
+				t.Fatalf("could not select %s at %v: %q", name, size, row)
+			}
 		}
-		click(&m, right, l.model)
+		selectChoice(l.harness, "Codex", "‹")
+		selectChoice(l.harness, "Pi", "›")
+		selectChoice(l.harness, "Codex", "‹")
+		selectChoice(l.model, "gpt-test", "›")
+		selectChoice(l.model, "gpt-first", "‹")
+		selectChoice(l.model, "gpt-test", "›")
+		click(&m, right, l.footer)
 		click(&m, right, l.worktree)
 		if !strings.Contains(plainRows(m)[l.worktree], "[x]") {
 			t.Fatal("worktree not checked")
@@ -352,10 +569,86 @@ func TestNewSessionMouseOptions(t *testing.T) {
 	}
 }
 
-func TestEnterPicksProjectAndModelBeforeCreating(t *testing.T) {
+func TestEnterActivatesSessionSettings(t *testing.T) {
 	m := testModel()
-	press(&m, "n")
+	m.openForm()
 	press(&m, "enter")
+	if m.form.field != projectField || !m.form.picking {
+		t.Fatal("Enter on Project should open the picker")
+	}
+	press(&m, "esc")
+	press(&m, "tab")
+	press(&m, "enter")
+	if m.form.field != worktreeField || m.form.worktree {
+		t.Fatal("Enter on a recent pair should advance to Worktree")
+	}
+	press(&m, "enter")
+	if m.form.field != worktreeField || !m.form.worktree || sent(m, session.Create, 0) {
+		t.Fatal("Enter should toggle Worktree without advancing or starting")
+	}
+	press(&m, "tab")
+	press(&m, "enter")
+	req := m.outbox[len(m.outbox)-1]
+	if req.Kind != session.Create || req.Thinking != "" || !req.Worktree || req.Model != "test/model" {
+		t.Fatalf("wrong settings after Enter navigation: %+v", req)
+	}
+}
+
+func TestThinkingLevelForOneSession(t *testing.T) {
+	m := resized(testModel(), 110, 24)
+	m.chats = m.chats[:1]
+	m.openForm()
+	press(&m, "c")
+	press(&m, "tab")
+	press(&m, "tab")
+	l := m.welcomeLayout()
+	row := plainRows(m)[l.thinking]
+	before, _, ok := strings.Cut(row, " High ")
+	if !ok {
+		t.Fatalf("missing High choice: %q", row)
+	}
+	click(&m, ansi.StringWidth(before)+1, l.thinking)
+	pressApply(&m)
+	if !strings.Contains(plainRows(m)[l.combo], "gpt-test · High") {
+		t.Fatalf("missing selected thinking level: %s", plainRows(m)[l.combo])
+	}
+	press(&m, "c")
+	press(&m, "right")
+	press(&m, "tab")
+	press(&m, "tab")
+	if m.form.thinkingLevel() != "" {
+		t.Fatal("a different harness should start on Auto")
+	}
+	press(&m, "right")
+	if m.form.thinkingLevel() != "off" {
+		t.Fatal("Pi should offer explicit Off separately from Auto")
+	}
+	press(&m, "space")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "Thinking level") {
+		t.Fatal("missing thinking picker")
+	}
+	press(&m, "down")
+	press(&m, "enter")
+	if m.form.thinkingLevel() != "minimal" {
+		t.Fatal("thinking picker did not select Minimal")
+	}
+	press(&m, "esc")
+	pressStart(&m)
+	req := m.outbox[len(m.outbox)-1]
+	if req.Kind != session.Create || req.Agent != session.Codex || req.Thinking != "high" {
+		t.Fatalf("Cancel should restore the applied level: %+v", req)
+	}
+	m.openForm()
+	if m.form.thinkingLevel() != "" {
+		t.Fatal("custom level leaked to the next session")
+	}
+}
+
+func TestSpacePicksProjectAndModelBeforeCreating(t *testing.T) {
+	m := testModel()
+	m.chats = m.chats[:2]
+	press(&m, "n")
+	press(&m, "space")
 	screen := strings.Join(plainRows(m), "\n")
 	for _, want := range []string{"Choose project", "› repo", "website", "/repo"} {
 		if !strings.Contains(screen, want) {
@@ -367,12 +660,12 @@ func TestEnterPicksProjectAndModelBeforeCreating(t *testing.T) {
 	if !m.form.open || m.form.project != 0 || m.form.picking || sent(m, session.Create, 0) {
 		t.Fatal("cancelling the project picker changed the session")
 	}
-	press(&m, "enter")
+	press(&m, "space")
 	press(&m, "down")
 	press(&m, "enter")
+	press(&m, "c")
 	press(&m, "tab")
-	press(&m, "tab")
-	press(&m, "enter")
+	press(&m, "space")
 	if screen := strings.Join(plainRows(m), "\n"); !strings.Contains(screen, "Choose model") || !strings.Contains(screen, "Sonnet") {
 		t.Fatalf("model choices not visible:\n%s", screen)
 	}
@@ -381,18 +674,20 @@ func TestEnterPicksProjectAndModelBeforeCreating(t *testing.T) {
 	if m.form.picking || m.form.field != modelField || sent(m, session.Create, 0) {
 		t.Fatal("choosing a model should return to the form without starting")
 	}
-	press(&m, "enter")
-	if !strings.Contains(strings.Join(plainRows(m), "\n"), "› Sonnet") {
+	press(&m, "space")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "› Opus") {
 		t.Fatal("picker lost the current model")
 	}
 	press(&m, "down")
 	press(&m, "esc")
+	pressApply(&m)
 	pressStart(&m)
-	acceptCreation(t, &m, session.Claude, "Sonnet", "/git/website")
+	acceptCreation(t, &m, session.Claude, "Opus", "/git/website")
 }
 
 func TestCompactPickerMouseAndScroll(t *testing.T) {
 	m := resized(testModel(), 26, 10)
+	m.chats = m.chats[:2]
 	press(&m, "n")
 	l := m.welcomeLayout()
 	click(&m, l.x+3, l.project)
@@ -401,6 +696,7 @@ func TestCompactPickerMouseAndScroll(t *testing.T) {
 	if m.form.project != 1 || m.form.picking {
 		t.Fatal("could not click second project")
 	}
+	click(&m, l.x+l.width-2, l.combo)
 	click(&m, l.x+3, l.model)
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Claude, Models: []string{"provider/fifth", "provider/last"}})
 	for range 5 {
@@ -419,21 +715,22 @@ func TestCompactPickerMouseAndScroll(t *testing.T) {
 		t.Fatal("outside click should only dismiss the picker")
 	}
 	click(&m, l.x+l.width-2, l.footer)
+	click(&m, l.x+l.width-2, l.footer)
 	acceptCreation(t, &m, session.Claude, "provider/last", "/git/website")
 }
 
 func TestOnlyProjectStillOpensPicker(t *testing.T) {
 	m := resized(welcome("/project"), 80, 24)
-	press(&m, "enter")
+	press(&m, "space")
 	if !strings.Contains(strings.Join(plainRows(m), "\n"), "Choose project") || sent(m, session.Create, 0) {
-		t.Fatal("Enter skipped the single-project picker")
+		t.Fatal("Space skipped the single-project picker")
 	}
 	press(&m, "enter")
+	press(&m, "c")
 	press(&m, "tab")
-	press(&m, "tab")
-	press(&m, "enter")
+	press(&m, "space")
 	if !strings.Contains(strings.Join(plainRows(m), "\n"), "Choose model") || sent(m, session.Create, 0) {
-		t.Fatal("Enter skipped the single-model picker")
+		t.Fatal("Space skipped the single-model picker")
 	}
 }
 
@@ -447,7 +744,7 @@ func TestWelcomeReturnsToComposer(t *testing.T) {
 	if m.welcomeFrame == 0 || !m.form.open {
 		t.Fatal("missing animated welcome after /new")
 	}
-	for _, key := range []string{"tab", "tab", "tab", "space"} {
+	for _, key := range []string{"tab", "tab", "space"} {
 		press(&m, key)
 	}
 	if !m.form.worktree {

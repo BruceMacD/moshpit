@@ -25,14 +25,16 @@ var Agents = [AgentCount]struct{ Name, Mark string }{
 	Pi:     {"Pi", "π"},
 }
 
+// ThinkingLevels uses the CLI's native values. Empty leaves its settings alone.
+var ThinkingLevels = [AgentCount][]string{
+	Claude: {"", "low", "medium", "high", "xhigh", "max"},
+	Codex:  {"", "low", "medium", "high", "xhigh", "max"},
+	Pi:     {"", "off", "minimal", "low", "medium", "high", "xhigh", "max"},
+}
+
 type Project struct {
 	Name string
 	Path string
-}
-
-type Favorite struct {
-	Agent int
-	Model string
 }
 
 type Message struct {
@@ -83,6 +85,7 @@ type Chat struct {
 	Title        string
 	Agent        int
 	Model        string
+	Thinking     string `json:",omitempty"`
 	Worktree     string
 	Status       string
 	Messages     []Message
@@ -109,7 +112,6 @@ func (c *Chat) Empty() bool {
 type State struct {
 	Chats        []Chat
 	Projects     []Project
-	Favorites    []Favorite
 	SelectedID   int
 	SidebarWidth int
 	LastChatID   int
