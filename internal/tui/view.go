@@ -645,11 +645,15 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 	}
 }
 
-func (m model) composerHeader(c *canvas, y, left, x, width int) {
+func modelLabel(agentIndex int, modelName string) string {
+	agent := session.Agents[agentIndex]
+	return agent.Mark + " " + agent.Name + " · " + modelName
+}
+
+func (m model) composerHeader(c *canvas, y, left, x, width int, favorite bool) {
 	chat := m.chat()
-	agent := session.Agents[chat.Agent]
-	label := agent.Mark + " " + agent.Name + " · " + chat.Model
-	if m.isFavorite(chat.Agent, chat.Model) {
+	label := modelLabel(chat.Agent, chat.Model)
+	if favorite {
 		label = "★ " + label
 	}
 	workspace := chat.Project
@@ -671,6 +675,18 @@ func (m model) composerHeader(c *canvas, y, left, x, width int) {
 	}
 }
 
+// Drop whole shortcuts rather than cutting off the action after /fav.
+func composerHint(width int, favorite bool) string {
+	const message = "Message…"
+	const newChat = message + "   /new chat"
+	const add = "   /fav Add to favorites"
+	const remove = "   /fav Remove from favorites"
+	if favorite {
+		return fittingHint(width, newChat+remove, message+remove, newChat, message)
+	}
+	return fittingHint(width, newChat+add, message+add, newChat, message)
+}
+
 func (m model) composer(c *canvas) {
 	chat := m.chat()
 	x := m.conversationX()
@@ -684,8 +700,9 @@ func (m model) composer(c *canvas) {
 	}
 	available := max(1, inner-2*composerInset)
 	inputX := m.composerInputX()
+	favorite := m.isFavorite(chat.Agent, chat.Model)
 	if headerY >= transcriptTop && headerY <= m.paneBottom() {
-		m.composerHeader(c, headerY, x, inputX, available)
+		m.composerHeader(c, headerY, x, inputX, available, favorite)
 	}
 	inputY := headerY + composerInputOffset
 	if m.focus == focusComposer && inputY-1 >= transcriptTop && inputY-1 <= m.paneBottom() {
@@ -697,9 +714,9 @@ func (m model) composer(c *canvas) {
 	placeholder := chat.Draft
 	role := "text"
 	if placeholder == "" {
-		placeholder = "Message…   /new chat   /fav pairing"
-		if chat.Status == "working" {
-			placeholder = "Message…"
+		placeholder = "Message…"
+		if chat.Status != "working" {
+			placeholder = composerHint(available, favorite)
 		}
 		role = "muted"
 	}
@@ -802,13 +819,7 @@ func (m model) statusBar(c *canvas) {
 		case focusSearch:
 			hints = []string{"Enter Open   Esc Cancel", "↵ Open   Esc Cancel"}
 		}
-		hint = hints[len(hints)-1]
-		for _, candidate := range hints {
-			if runewidth.StringWidth(candidate) <= available {
-				hint = candidate
-				break
-			}
-		}
+		hint = fittingHint(available, hints...)
 		if m.notice != "" {
 			hint = m.notice
 		}
@@ -863,8 +874,12 @@ func (m model) favoritesView(c *canvas) {
 	x, y, width, height := r.x, r.y, r.width, r.height
 	m.dialogBackground(c, r)
 	if len(m.favorites) == 0 {
-		c.put(y+2, x+3, fit("No starred pairings.", width-6, true), "muted", width-6, 0)
-		c.put(y+3, x+3, fit("Use /fav in a chat to add one.", width-6, true), "muted", width-6, 0)
+		c.put(y+2, x+3, fit("No favorites yet.", width-6, true), "muted", width-6, 0)
+		hint := "Use /fav in a chat to add a model."
+		if len(hint) > width-6 {
+			hint = "In chat, type /fav"
+		}
+		c.put(y+3, x+3, fit(hint, width-6, true), "muted", width-6, 0)
 	}
 	for i, favorite := range m.favorites {
 		if 2+i >= height-3 {
@@ -874,15 +889,15 @@ func (m model) favoritesView(c *canvas) {
 		if i == m.favoriteIndex {
 			role = "focus"
 		}
-		label := " " + session.Agents[favorite.Agent].Mark + "  " + session.Agents[favorite.Agent].Name + "  /  " + favorite.Model
+		label := " " + modelLabel(favorite.Agent, favorite.Model)
 		c.band(y+2+i, x, x+2, fit(label, width-4, true), role)
 	}
-	hint := "Enter Apply   d Remove   Esc Close"
-	if runewidth.StringWidth(hint) > width-6 {
-		hint = "↵ Apply  d Remove  Esc"
+	hint := "Esc Close"
+	if len(m.favorites) > 0 {
+		hint = fittingHint(width-6, "Enter Apply   d Remove   Esc Close", "↵ Apply  d Remove  Esc", "↵ Apply  d Remove")
 	}
 	c.put(y+height-2, x+3, fit(hint, width-6, true), "muted", width-6, 0)
-	m.dialogFrame(c, r, " Starred pairings ")
+	m.dialogFrame(c, r, " Favorites ")
 }
 
 func (m model) notificationsRect() rect {
@@ -1001,16 +1016,18 @@ func (m model) dialogFrame(c *canvas, r rect, title string) {
 	}
 }
 
-// dialogFooter draws the first hint that fits in the dialog's bottom border.
-func (m model) dialogFooter(c *canvas, r rect, hints ...string) {
-	hint := hints[len(hints)-1]
-	for _, candidate := range hints {
-		if runewidth.StringWidth(candidate) <= r.width-4 {
-			hint = candidate
-			break
+func fittingHint(width int, hints ...string) string {
+	for _, hint := range hints {
+		if runewidth.StringWidth(hint) <= width {
+			return hint
 		}
 	}
-	hint = fit(hint, max(0, r.width-4), true)
+	return hints[len(hints)-1]
+}
+
+// dialogFooter draws the first hint that fits in the dialog's bottom border.
+func (m model) dialogFooter(c *canvas, r rect, hints ...string) {
+	hint := fit(fittingHint(r.width-4, hints...), max(0, r.width-4), true)
 	hintWidth := runewidth.StringWidth(hint)
 	c.put(r.y+r.height-1, r.x+max(2, (r.width-hintWidth)/2), hint, "muted", hintWidth, 0)
 }
@@ -1018,8 +1035,8 @@ func (m model) dialogFooter(c *canvas, r rect, hints ...string) {
 type helpEntry struct{ key, description string }
 
 var helpEntries = []helpEntry{
-	{"/new", "New session"}, {"/fav", "Star harness/model pairing"},
-	{"f", "Open starred pairings"}, {"/", "Search chats and messages"},
+	{"/new", "New session"}, {"/fav", "Add model to favorites or remove it"},
+	{"f", "Open Favorites"}, {"/", "Search chats and messages"},
 	{"n (sidebar)", "New chat"}, {"n / u", "Open agent updates"},
 	{"Tab (new chat)", "Next setting"}, {"← / →", "Change setting"},
 	{"Enter (setting)", "Choose a project or model"}, {"Enter (Start)", "Start session"},

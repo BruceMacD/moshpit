@@ -69,7 +69,7 @@ The footer briefly shows **Copied code** when the local clipboard tool succeeds.
 | `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
 | `n` in the sidebar | Open the welcome screen for a new session |
 | `n` in the conversation, or `u` | Open agent updates |
-| `f` | Choose a starred harness/model pairing |
+| `f` | Open Favorites. Press `Enter` to apply a favorite or `d` to remove it. |
 | `Tab` | Move between the sidebar and the conversation |
 | `h` or left arrow in the conversation | Return to the chat list |
 | `j`, `k`, or arrows | Select a chat |
@@ -84,7 +84,7 @@ The footer briefly shows **Copied code** when the local clipboard tool succeeds.
 | `Esc` in the composer or conversation | Cancel this chat’s run, or leave the idle composer |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
-| `/fav`, then `Enter` | Star or unstar the current harness/model pairing |
+| `/fav`, then `Enter` | Add the current model to favorites or remove it. Each favorite includes the harness. |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |
 | `e` | Expand tool activity |
 | `g` | Show the newest message |
@@ -98,7 +98,7 @@ Deleting a chat stops its active run and removes the transcript, draft, and resu
 
 When you have chats, **New session** opens beside the chat list. On narrow screens, tap the header to return to the list or to the chat where you entered `/new`.
 
-Use `Tab` to move between settings and `←` or `→` to change them. `↑` and `↓` move row by row, selecting each installed harness and skipping unavailable ones. Press `Enter` on **Project** or **Model**, or click the field, to open the list. Move with `↑` or `↓` and press `Enter` to select, or `Esc` to cancel. You can also click a list item, click an installed harness or press `f` for favorite harness/model pairings.
+Use `Tab` to move between settings and `←` or `→` to change them. `↑` and `↓` move row by row, selecting each installed harness and skipping unavailable ones. Press `Enter` on **Project** or **Model**, or click the field, to open the list. Move with `↑` or `↓` and press `Enter` to select, or `Esc` to cancel. You can also click a list item or an installed harness. Press `f` to open **Favorites** and choose a harness and model together. A `★` marks a favorite.
 
 In **Project**, choose **+ Add project** or press `a`. Type or paste an existing directory. `Tab` completes the name and appends `/` for a unique match. For multiple matches, it completes the common prefix. Use `↑` or `↓` and `Tab` to enter a folder, or click a suggestion. `Enter` saves and selects the directory without starting a chat.
 
