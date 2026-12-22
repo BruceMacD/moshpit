@@ -16,6 +16,13 @@ import (
 )
 
 func (s *server) handle(p *peer, cmd session.Command) error {
+	if cmd.Kind == session.QuitAll {
+		// A restart needs the final Stopped event without registering a
+		// project or downloading the workspace first.
+		p.attached = true
+		s.stop()
+		return nil
+	}
 	if !p.attached {
 		if cmd.Kind != session.Attach || !filepath.IsAbs(cmd.Path) {
 			return errors.New("attach with an absolute project path first")
@@ -41,9 +48,6 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		if p.pending != nil && p.pending.ID == cmd.ID {
 			s.discard(p)
 		}
-		return nil
-	case session.QuitAll:
-		s.stop()
 		return nil
 	case session.Create, session.Discover:
 		project, ok := s.project(cmd.Path)
