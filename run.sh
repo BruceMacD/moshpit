@@ -47,6 +47,7 @@ while :; do
   fi
   reload=0
   stop "$pit"
-  "$tmp/pit" "$@" <&0 &
+  # A detached server can outlive the UI and still be running the old build.
+  "$tmp/pit" --restart-server "$@" <&0 &
   pit=$!
 done

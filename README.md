@@ -12,9 +12,9 @@ With [Air](https://github.com/air-verse/air) on `PATH`, run:
 ./run.sh
 ```
 
-Air rebuilds Pit when Go sources, module files or the embedded color palette change. A successful build restarts the UI, discarding unsent drafts. The background server and active runs stay up. Quit the UI to stop watching.
+Air rebuilds Pit when Go sources, module files or the embedded color palette change. On startup and after each successful build, `./run.sh` restarts both the server and the UI. **Restarting cancels active runs and disconnects all clients using the same data directory.** Use a separate `PIT_DATA_DIR` for development to keep your regular chats running.
 
-To reload server code, run `./run.sh serve` in a separate terminal before opening the UI. Restarting that foreground server interrupts active runs and disconnects clients. Use a separate `PIT_DATA_DIR` for development to keep your regular chats running.
+Quit the UI to stop watching and leave the server running. To watch only the foreground server, run `./run.sh serve` and connect with `pit` in another terminal.
 
 The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 

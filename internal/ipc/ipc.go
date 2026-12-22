@@ -2,6 +2,7 @@
 package ipc
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"pit/internal/session"
 )
 
 func DataDir() (string, error) {
@@ -113,6 +116,59 @@ func bind(dir string) (net.Listener, error) {
 		return nil, err
 	}
 	return ln, nil
+}
+
+// Stop asks only the server for this data directory to shut down. Stopped
+// arrives after the server has checkpointed its state and released its lock.
+func Stop(dir string) error {
+	path, err := socketPath(dir)
+	if err != nil {
+		return err
+	}
+	conn, err := net.DialTimeout("unix", path, 5*time.Second)
+	if offline(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return err
+	}
+	out := json.NewEncoder(conn)
+	quit := session.Command{Kind: session.QuitAll}
+	if err := out.Encode(quit); err != nil {
+		return err
+	}
+	in := json.NewDecoder(conn)
+	attached := false
+	for {
+		var event struct{ Kind, Notice string }
+		if err := in.Decode(&event); err != nil {
+			return err
+		}
+		switch event.Kind {
+		case session.Stopped:
+			return nil
+		case session.Failure:
+			// Servers built before --restart-server require a UI handshake.
+			if attached || event.Notice != "attach with an absolute project path first" {
+				return errors.New(event.Notice)
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if err := out.Encode(session.Command{Kind: session.Attach, Path: cwd}); err != nil {
+				return err
+			}
+			attached = true
+			if err := out.Encode(quit); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // Connect starts a detached server only when the endpoint is absent or stale.
