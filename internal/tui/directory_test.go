@@ -59,8 +59,8 @@ func TestEnterOpensHighlightedDirectoryBeforeAdding(t *testing.T) {
 	press(&m, ".")
 	press(&m, "down")
 	press(&m, "down")
-	l := m.pathLayout()
-	if !strings.Contains(plainRows(m)[l.y+l.height-2], "Enter Open") {
+	footer := m.welcomeLayout().footer
+	if !strings.Contains(plainRows(m)[footer], "Enter Open") {
 		t.Fatal("expected Enter to open the highlighted directory")
 	}
 	press(&m, "enter")
@@ -71,7 +71,7 @@ func TestEnterOpensHighlightedDirectoryBeforeAdding(t *testing.T) {
 		t.Fatalf("expected to browse the highlighted folder, got %+v", req)
 	}
 	m.apply(session.Event{Kind: session.Directories, Path: "~/.work/", Dirs: []string{"child/"}})
-	if !strings.Contains(plainRows(m)[l.y+l.height-2], "Enter Add") {
+	if !strings.Contains(plainRows(m)[footer], "Enter Add") {
 		t.Fatal("expected Enter to add the current directory")
 	}
 	press(&m, "enter")
@@ -130,7 +130,7 @@ func TestAddProjectPasteAndClick(t *testing.T) {
 		t.Fatal("paste did not filter directory choices")
 	}
 	click(&m, l.x+3, l.y+4)
-	click(&m, l.x+l.width-3, l.y+l.height-2)
+	click(&m, l.x+l.width-3, m.welcomeLayout().footer)
 	req := m.outbox[len(m.outbox)-1]
 	if req.Kind != session.AddProject || req.Path != "/srv/projects/études/" {
 		t.Fatalf("wrong selection: %+v", req)

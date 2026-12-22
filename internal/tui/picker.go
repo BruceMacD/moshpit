@@ -64,6 +64,10 @@ func (f *sessionForm) closePicker() {
 	f.picking, f.query, f.matches = false, "", nil
 }
 
+func (f *sessionForm) choosingProject() bool {
+	return f.picking && f.field == projectField
+}
+
 func thinkingLabel(level string) string {
 	switch level {
 	case "":
@@ -193,37 +197,88 @@ type pickerLayout struct {
 	first, rows int
 }
 
+// A picker's first control is one row below its top. Line it up with
+// the Harness field and keep the same footer on both project screens.
+func (m model) projectLayout(count, choice int) pickerLayout {
+	l := m.welcomeLayout()
+	top := l.project - 1
+	return layoutPicker(rect{l.x, top, l.width, l.footer - top + 1}, count, choice)
+}
+
 // The catalog may grow while open. Keep the highlighted index in view
 // without keeping a second copy of the projects or model names.
+func layoutPicker(r rect, count, choice int) pickerLayout {
+	rows := min(count, max(1, r.height-5))
+	first := max(0, min(count-rows, choice-rows/2))
+	return pickerLayout{r, first, rows}
+}
+
 func (m model) pickerLayout() pickerLayout {
 	count := m.choiceCount()
+	if m.form.field == projectField {
+		return m.projectLayout(count, m.form.choice)
+	}
 	height := count + 5
 	if m.form.field == modelField {
 		// Filtering shouldn't move the search box or the mouse targets.
 		height = len(m.models[m.form.agent]) + 5
 	}
-	r := m.dialogRect(min(19, max(8, height)))
-	rows := min(count, max(1, r.height-5))
-	first := max(0, min(count-rows, m.form.choice-rows/2))
-	return pickerLayout{r, first, rows}
+	return layoutPicker(m.dialogRect(min(19, max(8, height))), count, m.form.choice)
 }
 
 func (m *model) clickPicker(x, y int) {
 	l := m.pickerLayout()
 	if !l.contains(x, y) {
-		m.form.closePicker()
+		if !m.form.choosingProject() {
+			m.form.closePicker()
+		}
 		return
 	}
 	if y == l.y+1 && m.form.field == projectField {
 		m.choose(-1)
 	} else if row := y - l.y - 2; row >= 0 && row < l.rows {
 		m.choose(l.first + row)
-	} else if y == l.y+l.height-2 && m.choiceCount() > l.rows {
+	} else if y == l.y+l.height-2 && m.choiceCount() > l.rows && m.form.choice >= 0 {
 		if x < l.x+l.width/2 {
 			m.moveChoice(-l.rows)
 		} else {
 			m.moveChoice(l.rows)
 		}
+	}
+}
+
+func (l pickerLayout) choiceRow(c *canvas, y int, label, role string, focused bool) {
+	prefix := "  "
+	if focused {
+		prefix, role = "› ", "focus"
+	}
+	c.put(y, l.x, fit(prefix+label, l.width, true), role, l.width, 0)
+}
+
+func (m model) projectView(c *canvas) {
+	l := m.pickerLayout()
+	choice := m.form.choice
+	label := "+ Add project"
+	if l.width >= 20 {
+		label += strings.Repeat(" ", l.width-len(label)-3) + "a"
+	}
+	l.choiceRow(c, l.y+1, label, "accent", choice == -1)
+	for row := range l.rows {
+		i := l.first + row
+		l.choiceRow(c, l.y+2+row, m.projects[i].Name, "text", i == choice)
+	}
+	if choice >= 0 {
+		path := m.projects[choice].Path
+		y := min(l.y+3+l.rows, l.y+l.height-3)
+		c.put(y, l.x+2, fitEnd(path, l.width-2), "muted", l.width-2, 0)
+	}
+	m.pickerStatus(c, l)
+}
+
+func (m model) pickerStatus(c *canvas, l pickerLayout) {
+	if count := m.choiceCount(); count > l.rows && m.form.choice >= 0 {
+		status := fmt.Sprintf("‹  %d / %d  ›", m.form.choice+1, count)
+		c.put(l.y+l.height-2, l.x+max(2, (l.width-ansi.StringWidth(status))/2), status, "accent", l.width-4, 0)
 	}
 }
 
@@ -262,27 +317,11 @@ func (m model) pickerView(c *canvas) {
 		agents = m.harnesses()
 	} else if f.field == thinkingField {
 		title = " Thinking level "
-	} else if f.field == projectField {
-		title = " Choose project "
-		role := "accent"
-		if f.choice == -1 {
-			role = "focus"
-		}
-		label := "  + Add project"
-		if f.choice == -1 {
-			label = "› + Add project"
-		}
-		c.band(l.y+1, l.x, l.x+2, fit(label, width, true), role)
-		if width >= 24 {
-			c.put(l.y+1, l.x+l.width-4, "a", role, 2, 0)
-		}
 	}
 	for row := range l.rows {
 		i := l.first + row
 		var label string
-		if f.field == projectField {
-			label = m.projects[i].Name
-		} else if f.field == agentField {
+		if f.field == agentField {
 			label = harnessLabel(agents[i], l.width)
 		} else if f.field == thinkingField {
 			label = thinkingLabel(session.ThinkingLevels[f.agent][i])
@@ -295,25 +334,13 @@ func (m model) pickerView(c *canvas) {
 		}
 		c.band(l.y+2+row, l.x, l.x+2, fit(prefix+label, width, true), role)
 	}
-	// Keep the distinguishing end of long paths and provider/model IDs.
-	var detail string
-	if f.field == projectField {
-		if f.choice >= 0 {
-			detail = m.projects[f.choice].Path
-		}
-	} else if f.field == modelField && l.rows > 0 {
+	// Keep the distinguishing end of long provider/model IDs.
+	if f.field == modelField && l.rows > 0 {
 		if name := m.models[f.agent][f.modelIndex(f.choice)]; ansi.StringWidth(name) > width-4 {
-			detail = name
+			c.put(l.y+l.height-3, l.x+2, fitEnd(name, width), "muted", width, 0)
 		}
 	}
-	if n := ansi.StringWidth(detail); n > width {
-		detail = ansi.TruncateLeft(detail, n-width+1, "…")
-	}
-	c.put(l.y+l.height-3, l.x+2, detail, "muted", width, 0)
-	if count := m.choiceCount(); count > l.rows && f.choice >= 0 {
-		status := fmt.Sprintf("‹  %d / %d  ›", f.choice+1, count)
-		c.put(l.y+l.height-2, l.x+max(2, (l.width-ansi.StringWidth(status))/2), status, "accent", width, 0)
-	}
+	m.pickerStatus(c, l)
 	m.dialogFrame(c, l.rect, title)
 	m.dialogFooter(c, l.rect, " ↑↓ Move   Enter Select   Esc Cancel ", " ↵ Select  Esc Back ", " ↵ Pick  Esc ")
 }

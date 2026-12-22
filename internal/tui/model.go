@@ -794,7 +794,7 @@ func (m *model) resizeSidebar(width int) {
 }
 
 func (m *model) handleMouseClick(mouse tea.Mouse) {
-	if m.form.creating || mouse.Button != tea.MouseLeft {
+	if m.form.creating || (m.form.dir != nil && m.form.dir.saving) || mouse.Button != tea.MouseLeft {
 		return
 	}
 	if m.handleDialogClick(mouse) {
@@ -835,14 +835,14 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 
 func (m *model) handleSidebarClick(mouse tea.Mouse) {
 	if mouse.Y == sidebarSearchY {
-		m.form.open, m.notice = false, ""
+		m.form, m.notice = sessionForm{}, ""
 		m.focus = focusSidebar
 		m.openSearch()
 		return
 	}
 	for _, row := range m.sidebarRows() {
 		if mouse.Y == row.y || mouse.Y == row.y+1 {
-			m.form.open, m.notice = false, ""
+			m.form, m.notice = sessionForm{}, ""
 			m.selected = row.chatIndex
 			m.searchQuery = ""
 			m.openSelectedChat()
@@ -880,9 +880,7 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 // handleDialogClick handles a click while a dialog is open and reports whether one was.
 func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 	switch {
-	case m.form.dir != nil:
-		m.clickPath(mouse.X, mouse.Y)
-	case m.form.picking:
+	case m.form.picking && m.form.field != projectField:
 		m.clickPicker(mouse.X, mouse.Y)
 	case m.showHelp:
 		r, _ := m.helpRect()

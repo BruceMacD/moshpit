@@ -428,7 +428,7 @@ func (m model) welcomeMosh(c *canvas, r rect) {
 
 func (m *model) clickWelcome(x, y int) {
 	if y < m.mobileHeaderHeight() {
-		m.handleWelcomeKey("esc")
+		m.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 		return
 	}
 	l := m.welcomeLayout()
@@ -437,17 +437,20 @@ func (m *model) clickWelcome(x, y int) {
 	}
 	m.notice = ""
 	f := &m.form
-	if !m.narrow() && y == l.title && len(m.chats) > 0 && f.previous == nil && x >= l.x+l.width-10 && x < l.x+l.width {
+	if !m.narrow() && y == l.title && len(m.chats) > 0 && f.previous == nil && !f.choosingProject() && x >= l.x+l.width-10 && x < l.x+l.width {
 		m.handleWelcomeKey("esc")
 		return
 	}
-	if y == l.footer && m.installed[f.agent] {
+	if y == l.footer && (f.choosingProject() || m.installed[f.agent]) {
 		for _, action := range m.welcomeActions(l.width) {
 			if x >= l.x+action.x && x < l.x+action.x+runewidth.StringWidth(action.label) {
-				if action.key == "confirm" {
+				switch action.key {
+				case "confirm":
 					m.confirmForm()
-				} else {
-					m.handleWelcomeKey(action.key)
+				case "enter":
+					m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+				case "esc":
+					m.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 				}
 				return
 			}
@@ -455,6 +458,12 @@ func (m *model) clickWelcome(x, y int) {
 		return
 	}
 	switch {
+	case f.dir != nil:
+		m.clickPath(x, y)
+		return
+	case f.choosingProject():
+		m.clickPicker(x, y)
+		return
 	case f.previous != nil:
 		switch y {
 		case l.harness:
@@ -534,12 +543,18 @@ func (m model) welcomeView(c *canvas) {
 	}
 	f := m.form
 	title := "New session"
-	if f.previous != nil {
+	if f.choosingProject() {
+		title = "Choose project"
+		if f.dir != nil {
+			title = "Add project"
+		}
+		title = fittingHint(min(l.width, m.width-4), "Moshpit / "+title, title)
+	} else if f.previous != nil {
 		title = "Moshpit / Harness"
 	}
 	if m.mobileHeaderHeight() > 0 {
 		m.mobileHeader(c, title)
-	} else if f.previous != nil {
+	} else if f.previous != nil || f.choosingProject() {
 		put(l.title, title, "title")
 	} else {
 		width := l.width
@@ -558,7 +573,11 @@ func (m model) welcomeView(c *canvas) {
 		}
 	}
 
-	if f.previous != nil {
+	if f.dir != nil {
+		m.pathView(c)
+	} else if f.choosingProject() {
+		m.projectView(c)
+	} else if f.previous != nil {
 		m.welcomeStrip(c, l, l.harness, agentField, "Harness")
 		m.welcomeStrip(c, l, l.model, modelField, "Model")
 		m.welcomeStrip(c, l, l.thinking, thinkingField, "Thinking")
@@ -586,7 +605,7 @@ func (m model) welcomeView(c *canvas) {
 		}
 		m.welcomeOption(c, l, l.worktree, worktreeField, "Worktree", check)
 	}
-	if !m.installed[f.agent] {
+	if !m.installed[f.agent] && !f.choosingProject() {
 		put(l.footer, "Add an agent to PATH.", "notice")
 		return
 	}
@@ -600,7 +619,7 @@ func (m model) welcomeView(c *canvas) {
 	}
 	for _, a := range m.welcomeActions(l.width) {
 		role := "muted"
-		if a.key == "confirm" {
+		if a.key == "confirm" || a.key == "enter" {
 			role = "accent"
 			if m.welcomeFocus(startField) || m.welcomeFocus(applyField) {
 				role = "focus"
@@ -917,6 +936,19 @@ type welcomeAction struct {
 
 func (m model) welcomeActions(width int) []welcomeAction {
 	f := m.form
+	if f.choosingProject() {
+		back, action := "Esc Cancel", "Select"
+		if f.dir != nil {
+			back, action = "Esc Back", "Add"
+			if f.dir.selected >= 0 {
+				action = "Open"
+			}
+		} else if f.choice == -1 {
+			action = "Add"
+		}
+		label := fittingHint(width-len(back)-1, "[ Enter "+action+" ]", "Enter "+action, action)
+		return []welcomeAction{{0, back, "esc"}, {width - len(label), label, "enter"}}
+	}
 	primary := "Start"
 	var actions []welcomeAction
 	if f.previous != nil {

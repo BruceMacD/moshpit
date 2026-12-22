@@ -188,28 +188,13 @@ func (m *model) handlePathKey(key tea.KeyPressMsg) bool {
 
 func (m model) pathLayout() pickerLayout {
 	d := m.form.dir
-	r := m.dialogRect(15)
-	rows := min(len(d.matches), max(0, r.height-5))
-	first := max(0, min(len(d.matches)-rows, d.selected-rows/2))
-	return pickerLayout{r, first, rows}
+	return m.projectLayout(len(d.matches), d.selected)
 }
 
 func (m *model) clickPath(x, y int) {
 	d := m.form.dir
-	if d.saving {
-		return
-	}
 	l := m.pathLayout()
-	switch {
-	case !l.contains(x, y):
-		m.form.dir = nil
-	case y == l.y+l.height-2:
-		if x < l.x+l.width/2 {
-			m.form.dir = nil
-		} else {
-			m.confirmPath()
-		}
-	case y >= l.y+3 && y < l.y+3+l.rows:
+	if l.contains(x, y) && y >= l.y+3 && y < l.y+3+l.rows {
 		d.selected = l.first + y - l.y - 3
 		m.completeDir()
 	}
@@ -220,15 +205,14 @@ func (m model) pathView(c *canvas) {
 	if l.width < 8 || l.height < 6 {
 		return
 	}
-	m.dialogBackground(c, l.rect)
 	d := m.form.dir
-	x, w := l.x+2, l.width-4
+	x, w := l.x, l.width
 	start := byteOffsetForCell(d.path, max(0, ansi.StringWidth(d.path[:d.cursor])-w+1))
 	text, role := d.path[start:], "input"
 	if d.path == "" {
 		text, role = "Type or paste a path…", "inputMuted"
 	}
-	c.band(l.y+1, l.x, x, fit(text, w, false), role)
+	c.put(l.y+1, x, fit(text, w, false), role, w, 0)
 	c.hasInput, c.inputX, c.inputY = !d.saving, x+ansi.StringWidth(d.path[start:d.cursor]), l.y+1
 	status, role := "Directories", "muted"
 	switch {
@@ -243,25 +227,11 @@ func (m model) pathView(c *canvas) {
 	case len(d.matches) == 0:
 		status = "No matching folders"
 	}
-	if n := ansi.StringWidth(status); n > w {
-		status = ansi.TruncateLeft(status, n-w+1, "…")
-	}
-	c.put(l.y+2, x, status, role, w, 0)
+	c.put(l.y+2, x, fitEnd(status, w), role, w, 0)
 	for row := range l.rows {
 		i := l.first + row
-		prefix, role := "  ", "text"
-		if i == d.selected {
-			prefix, role = "› ", "focus"
-		}
-		c.band(l.y+3+row, l.x, x, fit(prefix+d.matches[i], w, true), role)
+		l.choiceRow(c, l.y+3+row, d.matches[i], "text", i == d.selected)
 	}
-	bottom := l.y + l.height - 2
-	c.put(bottom, x, "Esc Back", "muted", 8, 0)
-	action := "Enter Add"
-	if d.selected >= 0 {
-		action = "Enter Open"
-	}
-	c.put(bottom, x+w-len(action), action, "accent", len(action), 0)
-	m.dialogFrame(c, l.rect, " Add project ")
-	m.dialogFooter(c, l.rect, " ↑↓ Select   Tab Complete   ~ Home ", " Tab Complete ")
+	hint := fittingHint(w, "↑↓ Select   Tab Complete   ~ Home", "Tab Complete")
+	c.put(l.y+l.height-2, x, hint, "muted", w, 0)
 }
