@@ -80,8 +80,18 @@ type Approval struct {
 	Text string
 }
 
+// A receipt identifies the exact transcript interval of a prompt from
+// another session, even after a later turn starts. End is exclusive.
+type Receipt struct {
+	RunID, SenderID int
+	Start, End      int
+	Status          string
+}
+
 type Chat struct {
 	ID           int
+	ParentID     int       `json:",omitempty"`
+	Receipts     []Receipt `json:"-"`
 	Title        string
 	Agent        int
 	Model        string
@@ -101,6 +111,15 @@ type Chat struct {
 	RunStep      string    `json:",omitempty"`
 	SessionID    string
 	Approval     *Approval
+}
+
+func (c *Chat) FinishReceipt(status string) {
+	if n := len(c.Receipts); n > 0 {
+		r := &c.Receipts[n-1]
+		if r.RunID == c.RunID && r.Status == "working" {
+			r.Status, r.End = status, len(c.Messages)
+		}
+	}
 }
 
 func (c *Chat) Directory() string {

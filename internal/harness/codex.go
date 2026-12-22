@@ -93,6 +93,13 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 		w.approve = req.Approve
 		method := "thread/start"
 		params := object{"cwd": req.Directory}
+		if req.MCP != nil {
+			config, err := req.MCP.config()
+			if err != nil {
+				return err
+			}
+			params["config"] = object{"mcp_servers.moshpit": config}
+		}
 		if req.Model != "" {
 			params["model"] = req.Model
 		}

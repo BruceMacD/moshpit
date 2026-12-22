@@ -56,6 +56,14 @@ func (w wire) nextPi() (piFrame, error) {
 
 func runPi(ctx context.Context, req Request, emit func(Event)) error {
 	args := []string{"--mode", "rpc"}
+	if req.MCP != nil {
+		path, err := req.MCP.file(true)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(path)
+		args = append(args, "--extension", path)
+	}
 	if req.SessionID != "" {
 		// Pi can create an empty file at a missing path. Never silently lose context.
 		if _, err := os.Stat(req.SessionID); err != nil {

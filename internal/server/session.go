@@ -89,18 +89,12 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		})
 	case session.Prompt:
 		return s.prompt(p, c, cmd)
-	case session.Cancel, session.Decide:
+	case session.Cancel:
+		return s.cancelRun(c, cmd.RunID)
+	case session.Decide:
 		r := s.runs[c.RunID]
 		if r == nil || cmd.RunID != c.RunID {
 			return errStale
-		}
-		if cmd.Kind == session.Cancel {
-			r.needsTitle = false
-			r.cancel()
-			if job := s.titles[c.ID]; job.runID == c.RunID {
-				s.cancelTitle(c.ID)
-			}
-			return nil
 		}
 		if c.Approval == nil || c.Approval.ID != cmd.ApprovalID {
 			return errors.New("this request has already been answered")
@@ -170,6 +164,19 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 	return nil
 }
 
+func (s *server) cancelRun(c *session.Chat, runID int) error {
+	r := s.runs[c.RunID]
+	if r == nil || c.RunID != runID {
+		return errStale
+	}
+	r.needsTitle = false
+	r.cancel()
+	if job := s.titles[c.ID]; job.runID == c.RunID {
+		s.cancelTitle(c.ID)
+	}
+	return nil
+}
+
 func (s *server) project(path string) (session.Project, bool) {
 	for _, project := range s.state.Projects {
 		if project.Path == path {
@@ -225,24 +232,35 @@ func (s *server) syncHistory(p *peer, c *session.Chat) error {
 }
 
 func (s *server) create(p *peer, project session.Project, cmd session.Command) error {
+	return s.prepareChat(s.ctx, project, cmd, "", func(c *session.Chat, err error) {
+		if !s.clients[p] {
+			return
+		}
+		if err != nil {
+			s.fail(p, cmd, err)
+			return
+		}
+		if p.pending != nil {
+			s.discard(p)
+		}
+		p.pending = c
+		s.send(p, session.Event{Kind: session.Created, Chat: c, Self: true})
+	})
+}
+
+// Reserve the ID on the engine loop. Only Git runs off-loop.
+func (s *server) prepareChat(ctx context.Context, project session.Project, cmd session.Command, branch string, ready func(*session.Chat, error)) error {
 	if !slices.Contains(session.ThinkingLevels[cmd.Agent], cmd.Thinking) {
 		return errors.New("unsupported thinking level for this harness")
 	}
 	s.state.LastChatID++
 	id := s.state.LastChatID
 	commit := func(worktree string) {
-		if !s.clients[p] {
-			return
-		}
-		if p.pending != nil {
-			s.discard(p)
-		}
-		p.pending = &session.Chat{
+		ready(&session.Chat{
 			ID: id, Agent: cmd.Agent, Model: cmd.Model, Thinking: cmd.Thinking,
 			Title: "New chat", Status: "ready", Scroll: session.Latest,
 			Worktree: worktree, Project: project.Name, ProjectPath: project.Path,
-		}
-		s.send(p, session.Event{Kind: session.Created, Chat: p.pending, Self: true})
+		}, nil)
 	}
 	if !cmd.Worktree {
 		commit("Current directory")
@@ -256,12 +274,15 @@ func (s *server) create(p *peer, project session.Project, cmd session.Command) e
 		dir := project.Path
 		slug := fmt.Sprintf("session-%d", id)
 		path := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+"-worktrees", slug)
-		git := exec.CommandContext(s.ctx, "git", "worktree", "add", "-b", "moshpit/"+slug, path, "HEAD")
+		if branch == "" {
+			branch = "moshpit/" + slug
+		}
+		git := exec.CommandContext(ctx, "git", "worktree", "add", "-b", branch, path, "HEAD")
 		git.Dir = dir
 		output, err := git.CombinedOutput()
 		s.post(func() {
 			if err != nil {
-				s.fail(p, cmd, fmt.Errorf("Worktree: %w: %s", err, strings.TrimSpace(string(output))))
+				ready(nil, fmt.Errorf("Worktree: %w: %s", err, strings.TrimSpace(string(output))))
 			} else {
 				commit(path)
 			}
@@ -296,6 +317,7 @@ func (s *server) delete(c *session.Chat) error {
 	if r := s.runs[runID]; r != nil {
 		r.cancel()
 		delete(s.runs, runID)
+		close(r.changed)
 	}
 	s.broadcast(session.Event{Kind: session.Deleted, ID: id})
 	return nil

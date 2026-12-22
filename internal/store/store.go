@@ -24,8 +24,9 @@ type Store struct {
 }
 
 type checkpoint struct {
-	count int
-	last  session.Message
+	count    int
+	last     session.Message
+	receipts int
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
@@ -143,6 +144,17 @@ func (s *Store) migrate(ctx context.Context) error {
         ALTER TABLE chats DROP COLUMN age;
 	`, `
 		ALTER TABLE chats ADD COLUMN thinking TEXT NOT NULL DEFAULT '';
+	`, `
+		ALTER TABLE chats ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0;
+		CREATE TABLE receipts (
+			chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+			run_id INTEGER NOT NULL,
+			sender_id INTEGER NOT NULL,
+			start_pos INTEGER NOT NULL,
+			end_pos INTEGER NOT NULL,
+			status TEXT NOT NULL,
+			PRIMARY KEY (chat_id, run_id)
+		);
 	`}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -196,17 +208,24 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 		c := &state.Chats[i]
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chats(
 			id, title, agent, model, worktree, status, draft, cursor, scroll, project, project_path,
-			pinned, unread, run_id, session_id, thinking, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pinned, unread, run_id, session_id, thinking, parent_id, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent=excluded.agent, model=excluded.model,
 			worktree=excluded.worktree, status=excluded.status, draft=excluded.draft, cursor=excluded.cursor,
 			scroll=excluded.scroll, pinned=excluded.pinned, unread=excluded.unread, run_id=excluded.run_id,
 			session_id=excluded.session_id, thinking=excluded.thinking, updated_at=excluded.updated_at`,
 			c.ID, c.Title, c.Agent, c.Model, c.Worktree, c.Status, c.Draft, c.Cursor, c.Scroll, c.Project, c.ProjectPath,
-			c.Pinned, c.Unread, c.RunID, c.SessionID, c.Thinking, now); err != nil {
+			c.Pinned, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, now); err != nil {
 			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
 		saved := s.saved[c.ID]
+		for _, r := range c.Receipts[saved.receipts:] {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO receipts(chat_id,run_id,sender_id,start_pos,end_pos,status)
+				VALUES (?,?,?,?,?,?) ON CONFLICT(chat_id,run_id) DO UPDATE SET end_pos=excluded.end_pos, status=excluded.status`,
+				c.ID, r.RunID, r.SenderID, r.Start, r.End, r.Status); err != nil {
+				return fmt.Errorf("save turn receipt: %w", err)
+			}
+		}
 		start := saved.count
 		if start > 0 && c.Messages[start-1] != saved.last {
 			start--
@@ -247,7 +266,8 @@ func (s *Store) markSaved(chats []session.Chat) {
 	for i := range chats {
 		c := &chats[i]
 		if n := len(c.Messages); n > 0 {
-			s.saved[c.ID] = checkpoint{count: n, last: c.Messages[n-1]}
+			// Only the last receipt can still be in flight.
+			s.saved[c.ID] = checkpoint{count: n, last: c.Messages[n-1], receipts: max(0, len(c.Receipts)-1)}
 		}
 	}
 }
@@ -292,7 +312,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
-		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking
+		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id
 		FROM chats ORDER BY id`)
 	if err != nil {
 		return err
@@ -302,7 +322,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		var chat session.Chat
 		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
 			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
-			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking); err != nil {
+			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID); err != nil {
 			return err
 		}
 		state.LastChatID = max(chat.ID, state.LastChatID)
@@ -338,6 +358,22 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		if err := messages.Err(); err != nil {
 			return err
 		}
+		receipts, err := tx.QueryContext(ctx, `SELECT run_id,sender_id,start_pos,end_pos,status FROM receipts WHERE chat_id = ? ORDER BY run_id`, c.ID)
+		if err != nil {
+			return err
+		}
+		for receipts.Next() {
+			var r session.Receipt
+			if err := receipts.Scan(&r.RunID, &r.SenderID, &r.Start, &r.End, &r.Status); err != nil {
+				receipts.Close()
+				return err
+			}
+			c.Receipts = append(c.Receipts, r)
+		}
+		if err := receipts.Err(); err != nil {
+			return err
+		}
+		c.FinishReceipt("interrupted")
 	}
 	// Older servers saved blank composers. Preserve their ID high-water
 	// mark above, since their Git worktrees may still exist.

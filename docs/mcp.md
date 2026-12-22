@@ -1,8 +1,117 @@
 # Session messaging and delegation over MCP
 
-**Proposed design.** Moshpit does not ship an MCP server yet. Start by letting one existing session ask another a question. Add child sessions, background completion and live steering in stages.
+Moshpit connects Claude Code, Codex and Pi to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
 
-For example, a Codex session working on a client could ask the Claude Code session that implemented the API which fields changed. Claude would answer using its own conversation and working directory. Codex would receive the answer without importing Claude's entire transcript.
+## Try it
+
+Start a fresh turn in an updated Moshpit server. No global MCP configuration is needed. Ask an agent something like this.
+
+> List the sessions in this project. Find the one that implemented the API, ask which response fields changed, and wait for its answer.
+
+For parallel work, ask the agent to start independent child sessions first, record the IDs from each result, then wait for each turn. Request separate worktrees if they will edit the same files.
+
+**Scope.** Agents can see saved conversations in the same project, including its worktrees. Draft-only chats, unsent drafts, reasoning, tool output, credentials and provider resume IDs are excluded from the session tools. Each harness still runs with its own local settings and permissions. A delegated turn can use tools and incur provider charges like any other turn. Only a user can answer approvals in the terminal.
+
+## Tool reference
+
+Use numeric Moshpit session IDs from `list_sessions`. A **receipt** is the pair `session_id` and `run_id` returned by `send_message` or `create_session`. It identifies exactly one turn, even when the target has since answered another prompt.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `whoami` | None | Your session ID, parent ID, current run, title, project, working directory, harness, model, status and approval state. |
+| `list_sessions` | None | Sessions in this project, including your own. |
+| `get_session` | `session_id` | The same fields as `whoami` for a visible session. A parent ID of zero means a top-level session. |
+| `read_session` | `session_id`, optional `limit` and `offset` | Prompts and assistant messages in chronological order. Skip `offset` newest messages first. Default 10, maximum 50. Each entry is clipped at 8 KiB. Check `has_more` for older pages. |
+| `list_harnesses` | None | Locally installed harnesses, thinking levels, steering support and whether the caller can create a child. Installation does not guarantee sign-in. |
+| `list_models` | `harness` | Claude aliases or the Codex or Pi catalog in the caller's directory. |
+| `send_message` | `session_id` and `text`, optional `wait` and `timeout_secs` | Start another idle session's next turn. Return session metadata and a receipt. |
+| `create_session` | `prompt` and optional settings below | Start a child. Return its metadata, directory and first receipt. |
+| `wait_for_turn` | `session_id` and `run_id`, optional `timeout_secs` | Collect the status and final assistant message for a turn you sent. Replies are clipped at 64 KiB. |
+| `interrupt_session` | `session_id` and `run_id` | Request cancellation of the specific active turn you sent. Use `wait_for_turn` to confirm its outcome. |
+
+### Ask a peer
+
+Suppose `whoami` returned session 12. Call `send_message` with these arguments.
+
+```json
+{
+  "session_id": 27,
+  "text": "Which fields changed in the project response?",
+  "wait": false
+}
+```
+
+Session 27 sees a prompt labeled `[From Moshpit session 12]`. Its draft and working directory stay intact. The prompt in `read_session` also includes `sender_id` and `run_id`. The recipient can answer normally. It does not need to send a separate message back.
+
+If the response included `run_id` 93, call `wait_for_turn` with the following receipt.
+
+```json
+{"session_id": 27, "run_id": 93, "timeout_secs": 30}
+```
+
+The result contains `status` and, when available, `reply` or a failure `notice`. A completed reply remains available to the sending session across later turns and server restarts while the target is saved.
+
+- `wait` defaults to false. Set it to true on either sending tool to collect the result in the same call. A wait defaults to 30 seconds and accepts up to 300 seconds.
+- `timed_out` leaves the target running. Wait again with the same receipt. Sending the prompt again would request another turn.
+- `awaiting_approval` means the user needs to approve or decline in the target chat. Wait again after the decision.
+- Final outcomes are `done`, `error`, `cancelled` or `interrupted`. An engine crash interrupts unfinished work. Moshpit does not replay the prompt.
+- A prompt must be nonblank and at most 64 KiB. Self-sends and messages to busy targets fail immediately. No message is held for later. An old receipt cannot interrupt a newer run.
+
+### Delegate a new task
+
+A top-level Codex session in a Git project could call `create_session` with these arguments.
+
+```json
+{
+  "harness": "claude",
+  "model": "Sonnet",
+  "prompt": "Review the API tests and report any missing cases.",
+  "worktree": true,
+  "branch": "review/api-tests",
+  "wait": true
+}
+```
+
+- `prompt` is required. `harness` defaults to the caller's harness. Choose `claude`, `codex` or `pi`. The same harness inherits the model by default. Supply a model when switching harnesses. Optional `thinking` uses a level from `list_harnesses`.
+- `project` can be the current project's name or absolute path. `parent_id` defaults to the caller and must match it. Children cannot create further sessions.
+- By default the child shares the parent's checkout, including any worktree. With `worktree: true`, Moshpit creates a new worktree from the registered project's `HEAD`. The optional `branch` names a new branch. The default is `moshpit/session-N`. Moshpit leaves worktrees in place.
+- The child appears in the regular chat list. Closing the UI, ending the parent turn or interrupting a wait leaves accepted child work running. To stop a child turn, use its receipt or cancel it in the terminal. Global shutdown remains a user action.
+
+## Implementation
+
+`moshpit mcp` and `pit mcp` run the same stdio bridge. Moshpit registers it for each normal agent run. From a standalone shell the bridge advertises the tool schemas for inspection, but calls require an active run. There is no implicit choice of chat.
+
+```text
+Claude Code ── stdio ── pit mcp ──┐
+Codex ──────── stdio ── pit mcp ──┼── private Unix socket ── pit server ── SQLite
+Pi ─────────── stdio ── pit mcp ──┤                              │
+Terminal UI ──────────────────────┘                        harness runners
+```
+
+The [harness adapters](../internal/harness/mcp.go) supply a temporary Claude MCP config, Codex thread configuration on start and resume, or a temporary Pi extension using `registerMcpServer`. Existing external MCP settings stay with the harness. The bridge runs the same executable as the engine. Air retains its last development binary under `.moshpit-air.bin/` so detached servers can launch it after the watcher exits.
+
+The [server](../internal/server/mcp.go) binds the socket connection to a random grant valid for one live run. The engine derives the sender from this binding. The [read tools](../internal/server/mcp_read.go) use the project path for visibility. This is an application-level scope within one OS account. It does not sandbox other tools the CLI can run.
+
+The [turn tools](../internal/server/mcp_turn.go) reuse [session creation](../internal/server/session.go) and the [prompt handler](../internal/server/agent.go). The engine saves the prompt and receipt before launching the harness. A waiter listens for approval or completion outside the state loop. [SQLite](../internal/store/store.go) stores the parent link and each receipt's sender, run ID, status and transcript range. Replies come from that range, so later messages cannot replace an earlier result.
+
+Run `go test -race ./...` to exercise the real stdio bridge, local engine, Git worktrees, persistence and fixture harnesses without sending prompts to paid providers.
+
+## Future work
+
+Background wake-ups and live steering are separate from these ten tools. Today the sender explicitly collects results. A future engine could track undelivered results, resume an idle parent once and skip results already collected by a wait. Ordered mailboxes could handle busy sessions, with live steering only where a harness acknowledges it.
+
+## Shared MCP server management
+
+**Deferred.** Each harness currently manages its own configuration and credentials for external MCP servers.
+
+Later, a user could configure a server such as GitHub once in Moshpit and choose which harnesses can use it. Claude Code, Codex, Pi and eventually OMP could then discover and call the same tools through the local engine.
+
+Zeron's `list_mcp_servers` and `request_mcp_change` separate inspection from changes. A future Moshpit design could follow that approach.
+
+- Show configured servers, connection status and sign-in requirements without exposing credentials.
+- Let agents request that a server be added, removed, enabled or disabled. Apply changes only after the user approves them in the terminal.
+- Have the engine manage authentication and reuse connections across authorized sessions while preserving each session's tool permissions.
+- Handle servers already configured in a harness so users can opt in without duplicate tools or overwritten settings.
 
 ## What Zeron does
 
@@ -16,7 +125,7 @@ Zeron gives agents access to its engine through tools. The engine knows the call
 | Delegation | `create_chat`, `create_chats` | Start subagents, side conversations or standalone chats. Child chats cannot create further chats. |
 | Control | `respond_to_input`, `interrupt_chat`, `archive_chat` | Answer a pending question, stop a turn or archive a chat. Tool approvals stay with the user. |
 
-Zeron also offers remote commands, device monitoring, MCP server management, plugins, themes and templates. Those features are outside this local session design.
+Zeron also offers remote commands, device monitoring, plugins, themes and templates. Those features are outside this local session design. Moshpit may support [shared MCP server management](#shared-mcp-server-management) in the future.
 
 ### Two ways to get an answer
 
@@ -24,76 +133,6 @@ Zeron also offers remote commands, device monitoring, MCP server management, plu
 - **Delegated task.** The engine records the task before dispatch. A parent can end its turn and show as waiting. When the child finishes, the engine delivers its final answer to the parent and resumes it. The child need not send a second message. The engine tracks which results a blocking wait already returned. See [background delegation][delegation].
 
 For [automatic delivery][delivery], Zeron starts an idle chat or sends a working chat new input at the next point its harness supports. A pending question needs an answer. Explicit queue mode holds the message for later. [Zeron's MCP documentation][zeron-mcp] covers harness integration and the full tool set.
-
-## Proposed Moshpit architecture
-
-Expose `pit mcp` and `moshpit mcp` as two names for the same stdio bridge. Each harness starts its own bridge for the current run. All bridges connect to the existing engine for that `PIT_DATA_DIR`.
-
-```text
-Claude Code ── stdio ── pit mcp ──┐
-Codex ──────── stdio ── pit mcp ──┼── private Unix socket ── pit server ── SQLite
-Pi ─────────── stdio ── pit mcp ──┤                              │
-Terminal UI ──────────────────────┘                        harness runners
-```
-
-The bridge translates tool calls into [engine commands and events](../internal/session/protocol.go). Keep session lookup, permission checks, run scheduling and persistence in the [server](../internal/server/server.go). A wait must leave the server's event loop free to process the reply. Streaming output and status changes must remain visible in attached terminals.
-
-Use the server's numeric `Chat.ID` to address a session and `RunID` to identify one turn. The [chat record](../internal/session/session.go) also has a `SessionID`, which belongs to the underlying CLI and is only for resuming that provider's conversation.
-
-### Initial tool set
-
-| Tool | Contract |
-| --- | --- |
-| `whoami` | Return the calling session, run, project and harness. |
-| `list_sessions` | List visible sessions with IDs, titles, projects, harnesses and status. |
-| `get_session` | Return one session's metadata, parent, current run and pending approval state. |
-| `read_session` | Read a bounded page of transcript messages with sender attribution. |
-| `send_message` | Send text to a session ID. Return a receipt and optionally wait for the reply. |
-| `wait_for_turn` | Wait for a specific receipt. Return the associated reply or report pending input, failure, cancellation or timeout. |
-| `interrupt_session` | Cancel a specified run in an authorized session. Reject stale run IDs. |
-| `list_harnesses` | List installed local harnesses and their supported operations. |
-| `list_models` | Discover models for a harness and project using the existing catalog path. |
-| `create_session` | Start a session with an explicit prompt, project, harness, model and optional worktree, branch and parent. Return the session ID, title, directory, status and first receipt. |
-
-### 1. Message an existing session
-
-In this example, session 12 calls `send_message` to ask session 27 about an API change.
-
-```json
-{
-  "session_id": 27,
-  "text": "Which fields changed in the project response?",
-  "wait": false
-}
-```
-
-1. Bind the bridge to session 12 when its harness starts. Derive the sender from that binding. Reject self-sends and out-of-scope targets. Keep approvals and global shutdown under user control.
-2. Resolve session 27 in the engine. Record the sender and a unique message ID, and show the source in the recipient's transcript. Preserve any unsent draft. The [current prompt handler](../internal/server/agent.go) clears the draft for a UI submission, so split that UI behaviour from the shared run path.
-3. For an idle target, save the prompt before starting the target harness with its own project, model and resume state. Return a receipt linking the message to the resulting run. Initially report a busy target explicitly. If approval is pending, surface that state to the caller.
-4. Match `wait_for_turn` to the receipt even if the reply arrived before the wait began. Never substitute an older answer. A timeout ends the wait and leaves the target running. For parallel work, send all independent requests first, then collect their replies.
-
-### 2. Create and coordinate child sessions
-
-Reuse the [session and worktree creation path](../internal/server/session.go). Save the child, parent link and initial prompt in SQLite before launching the harness. Keep the sidebar flat initially. Show which session requested the work and whether the agents share a checkout. Use separate worktrees for independent edits.
-
-Start with one level of delegation. Require an explicit prompt, cap child access at the parent's permissions and keep the local CLI's own approval rules. Give the bridge only the operations permitted for that run. Do not expose `/quit-all` or an approval tool.
-
-### 3. Return results in the background
-
-Persist the parent run, child run, task status and delivery acknowledgement. Let the parent finish its turn while the engine waits. On completion, resume the parent once with each undelivered result. Skip results already collected by a blocking wait. Avoid automatic back-and-forth replies between peers.
-
-Closing the UI leaves work running. On server restart, reconcile saved tasks with completed or interrupted runs. Moshpit currently restores history without reattaching to running processes. Report interrupted work and avoid replaying its prompt. Define how stopping a parent affects outstanding children before enabling automatic wake-ups.
-
-### 4. Handle messages during a run
-
-Add a per-session mailbox. Start with ordered delivery between turns. Support live steering only where a harness can accept and acknowledge input during a turn. Report whether a message started a run, was queued or reached the active run. Preserve one active run per session and keep explicit holds separate from automatic delivery.
-
-## Verification
-
-- Exercise cross-harness messaging, a fast reply before the wait, parallel sends, stale results, retries, timeouts and cancellation.
-- Check that drafts survive incoming messages and that attached terminals show the correct sender, status and reply.
-- Test busy targets, pending approvals, unsupported steering, duplicate sends, self-sends, cyclic waits and unauthorized operations.
-- Test child creation with and without a worktree, failed startup, UI reconnect, server restart, parent cancellation and duplicate result delivery.
 
 [zeron-mcp]: https://github.com/zeronsh/zeron/blob/dc830ca17d9c3dd9954bbf3d1cbf334343c38574/docs/mcp.md
 [attribution]: https://github.com/zeronsh/zeron/blob/dc830ca17d9c3dd9954bbf3d1cbf334343c38574/crates/proto/src/agent_messages.rs#L3-L19

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -19,6 +20,14 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	}
 	if req.SessionID != "" {
 		args = append(args, "--resume", req.SessionID)
+	}
+	if req.MCP != nil {
+		path, err := req.MCP.file(false)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(path)
+		args = append(args, "--mcp-config", path)
 	}
 	return runCLI(ctx, req.Directory, "claude", args, func(w wire) error {
 		w.approve = req.Approve

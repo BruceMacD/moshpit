@@ -106,6 +106,7 @@ EVENTS
 	} {
 		var got []string
 		req := Request{Agent: session.Codex, Prompt: "-test\n界", Directory: dir, SessionID: tc.id, Model: "example", Thinking: tc.thinking}
+		req.MCP = &MCP{Socket: "test-socket", Token: "test-grant"}
 		err := (Local{}).Run(t.Context(), req, func(e Event) {
 			got = append(got, e.Kind+":"+e.Text+e.SessionID)
 			if e.Kind == "tool" && e.Step != "Reading main.go" {
@@ -134,6 +135,9 @@ EVENTS
 			t.Errorf("%s, thinking %q: turn params = %v", method, tc.thinking, turn.Params)
 		}
 		requests := readFixture(t, dir, "requests")
+		if !strings.Contains(requests, `"mcp_servers.moshpit"`) || !strings.Contains(requests, `"PIT_MCP_TOKEN":"test-grant"`) {
+			t.Fatalf("missing MCP configuration on %s", method)
+		}
 		for _, field := range []string{"initialize", "initialized", method, "turn/start", dir, `"model":"example"`, `"text":"-test\n界"`} {
 			if !strings.Contains(requests, field) {
 				t.Errorf("missing %s in %s", field, requests)

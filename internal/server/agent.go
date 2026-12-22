@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +14,10 @@ import (
 )
 
 type run struct {
+	ctx        context.Context
+	chatID     int
+	token      string
+	changed    chan struct{}
 	cancel     context.CancelFunc
 	reply      chan bool
 	tools      []activeTool
@@ -43,15 +49,20 @@ func (r *run) step(e harness.Event, msg session.Message) string {
 }
 
 func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
-	text := strings.TrimSpace(cmd.Text)
+	if cmd.RunID != c.RunID || cmd.Agent != c.Agent || cmd.Model != c.Model {
+		return errors.New("chat changed; review it before sending")
+	}
+	return s.startPrompt(p, c, cmd.Text, 0, c == p.pending)
+}
+
+// Only a terminal submission consumes a draft or changes the saved selection.
+func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, fresh bool) error {
+	text = strings.TrimSpace(text)
 	if text == "" {
 		return errors.New("empty prompt")
 	}
 	if c.Status == "working" {
 		return errors.New("this agent is already working")
-	}
-	if cmd.RunID != c.RunID || cmd.Agent != c.Agent || cmd.Model != c.Model {
-		return errors.New("chat changed; review it before sending")
 	}
 	prev := *c
 	if len(c.Messages) == 0 {
@@ -60,38 +71,51 @@ func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
 	s.state.LastRunID++
 	c.RunID, c.Status, c.Unread = s.state.LastRunID, "working", false
 	c.RunStartedAt = time.Now().UTC()
-	c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
+	if sender == 0 {
+		c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
+	} else {
+		c.Receipts = append(c.Receipts, session.Receipt{RunID: c.RunID, SenderID: sender, Start: len(c.Messages), Status: "working"})
+		text = fmt.Sprintf("[From Moshpit session %d]\n\n%s", sender, text)
+	}
 	prompt := session.Message{Role: "user", Text: text}
 	c.Append(prompt)
 	selected := s.state.SelectedID
-	if c == p.pending {
+	if fresh {
 		s.state.Chats = append(s.state.Chats, *c)
-		s.state.SelectedID = c.ID
+		if p != nil {
+			s.state.SelectedID = c.ID
+		}
 	}
 	if err := s.save(0); err != nil {
-		if c == p.pending {
+		if fresh {
 			s.state.Chats = s.state.Chats[:len(s.state.Chats)-1]
 			s.state.SelectedID = selected
 		}
 		*c = prev
 		return err
 	}
-	if c == p.pending {
+	if fresh {
 		// The first prompt can arrive without a preceding draft. Its
 		// one-message transcript is also the entire delta for its author.
-		p.pending = nil
 		s.notifyOthers(p, session.Event{Kind: session.Created, Chat: c})
-		s.send(p, session.Event{Kind: session.Changed, Chat: c})
+		if p != nil {
+			p.pending = nil
+			s.send(p, session.Event{Kind: session.Changed, Chat: c})
+		}
 	} else {
 		s.changed(c, "", prompt)
 	}
 	id, runID := c.ID, c.RunID
 	ctx, cancel := context.WithCancel(s.ctx)
-	r := &run{cancel: cancel, reply: make(chan bool, 1), needsTitle: len(prev.Messages) == 0}
+	r := &run{
+		ctx: ctx, cancel: cancel, chatID: id, token: rand.Text(),
+		changed: make(chan struct{}), reply: make(chan bool, 1), needsTitle: len(prev.Messages) == 0,
+	}
 	s.runs[runID] = r
 	req := harness.Request{
 		Agent: c.Agent, Prompt: text, Model: c.Model, Thinking: c.Thinking,
 		Directory: c.Directory(), SessionID: c.SessionID,
+		MCP: &harness.MCP{Socket: s.socket, Token: r.token},
 	}
 	s.workers.Go(func() {
 		defer cancel()
@@ -135,6 +159,7 @@ func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
 			}
 			delete(s.runs, runID)
 			s.finish(s.chat(id), result)
+			close(r.changed)
 		})
 	})
 	return nil
@@ -176,6 +201,8 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 			s.nextApproval++
 			c.Approval = &session.Approval{ID: s.nextApproval, Text: e.Text}
 			c.Unread = true
+			close(r.changed)
+			r.changed = make(chan struct{})
 		case "text", "thinking", "tool", "result":
 			role := e.Kind
 			if role == "text" {
@@ -215,6 +242,7 @@ func (s *server) finish(c *session.Chat, err error) {
 		delta = []session.Message{{Role: "notice", Text: text}}
 		c.Append(delta...)
 	}
+	c.FinishReceipt(c.Status)
 	s.changed(c, notice, delta...)
 	s.flush()
 }
