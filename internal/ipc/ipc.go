@@ -1,4 +1,4 @@
-// Package ipc connects Pit clients to the local server for a data directory.
+// Package ipc connects Moshpit clients to the local server for a data directory.
 package ipc
 
 import (
@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 func DataDir() (string, error) {
@@ -80,7 +80,7 @@ func Listen(dir string) (net.Listener, error) {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("a Pit server is already running for %s", dir)
+			return nil, fmt.Errorf("a Moshpit server is already running for %s", dir)
 		}
 		return nil, fmt.Errorf("lock %s: %w", dir, err)
 	}
@@ -211,7 +211,7 @@ func Connect(dir string) (net.Conn, error) {
 			return conn, err
 		}
 		if !time.Now().Before(deadline) {
-			return nil, fmt.Errorf("timed out starting Pit server: %w", err)
+			return nil, fmt.Errorf("timed out starting Moshpit server: %w", err)
 		}
 		if launch {
 			exited, err = start(dir)
@@ -240,7 +240,7 @@ func start(dir string) (<-chan error, error) {
 	cmd.Env = append(os.Environ(), "PIT_DATA_DIR="+dir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start Pit server: %w", err)
+		return nil, fmt.Errorf("start Moshpit server: %w", err)
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()

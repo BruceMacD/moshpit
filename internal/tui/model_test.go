@@ -10,7 +10,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 func testModel() model {
@@ -254,7 +254,7 @@ func TestSummaryTypesAcrossTitleSurfaces(t *testing.T) {
 		t.Helper()
 		rows := plainRows(m)
 		if !strings.Contains(rows[m.sidebarRows()[0].y], prefix) || !strings.Contains(rows[panePadding], prefix) ||
-			!strings.Contains(strings.Join(rows, "\n"), "PIT  /  "+prefix) || m.displayTitle(m.chat()) != prefix {
+			!strings.Contains(strings.Join(rows, "\n"), "MOSHPIT  /  "+prefix) || m.displayTitle(m.chat()) != prefix {
 			t.Fatalf("expected synchronized title %q:\n%s", prefix, strings.Join(rows, "\n"))
 		}
 	}
@@ -1025,7 +1025,7 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 		press(&m, "+")
 		check("harness details")
 		screen = strings.Join(plainRows(m), "\n")
-		for _, want := range []string{"Pit / Harness", "Harness", "Model", "Thinking", "Auto", "Cancel", "Apply"} {
+		for _, want := range []string{"Moshpit / Harness", "Harness", "Model", "Thinking", "Auto", "Cancel", "Apply"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("%dx%d missing %s on custom combo screen:\n%s", m.width, m.height, want, screen)
 			}

@@ -10,7 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 type cell struct {
@@ -210,7 +210,7 @@ func (m model) View() tea.View {
 	view := tea.NewView(c.String())
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
-	view.WindowTitle = "Pit"
+	view.WindowTitle = "Moshpit"
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
 		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), sidebarSearchY)
@@ -737,7 +737,7 @@ func (m model) statusBar(c *canvas) {
 			updates += "s"
 		}
 	}
-	title := "PIT  /  " + m.displayTitle(m.chat())
+	title := "MOSHPIT  /  " + m.displayTitle(m.chat())
 	label := ""
 	hint := "/ Search   p Pin   d Delete   u Updates   ? Help"
 	switch m.focus {
@@ -957,7 +957,7 @@ var helpEntries = []helpEntry{
 	{"Enter (row)", "Next setting, then Apply or Start"},
 	{"Space (setting)", "Open choices or toggle worktree"}, {"Enter (Start)", "Start session"},
 	{"+ (new chat)", "Set harness, model and thinking level"},
-	{"Type or /", "Search models in Pit / Harness"},
+	{"Type or /", "Search models in Moshpit / Harness"},
 	{"Esc (new chat)", "Back to chats"},
 	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
 	{"Tab", "Switch chats and conversation"}, {"j / k / arrows", "Select a chat"},

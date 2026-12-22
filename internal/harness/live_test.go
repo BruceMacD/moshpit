@@ -1,7 +1,7 @@
 package harness
 
 import (
-	"pit/internal/session"
+	"moshpit/internal/session"
 
 	"context"
 	"os"

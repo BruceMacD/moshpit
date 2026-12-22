@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 type codexFrame struct {
@@ -73,7 +73,7 @@ func (w wire) codexCall(id int, method string, params object, result any) error 
 
 func withCodex(ctx context.Context, dir string, isolated bool, fn func(wire) error) error {
 	return runCLI(ctx, dir, "codex", []string{"app-server"}, func(w wire) error {
-		init := object{"clientInfo": object{"name": "pit", "title": "Pit", "version": "0.1.0"}}
+		init := object{"clientInfo": object{"name": "moshpit", "title": "Moshpit", "version": "0.1.0"}}
 		if isolated {
 			// Only title threads need the experimental empty environment list.
 			init["capabilities"] = object{"experimentalApi": true}

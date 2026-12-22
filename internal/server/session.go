@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"pit/internal/harness"
-	"pit/internal/session"
+	"moshpit/internal/harness"
+	"moshpit/internal/session"
 )
 
 func (s *server) handle(p *peer, cmd session.Command) error {
@@ -256,7 +256,7 @@ func (s *server) create(p *peer, project session.Project, cmd session.Command) e
 		dir := project.Path
 		slug := fmt.Sprintf("session-%d", id)
 		path := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+"-worktrees", slug)
-		git := exec.CommandContext(s.ctx, "git", "worktree", "add", "-b", "pit/"+slug, path, "HEAD")
+		git := exec.CommandContext(s.ctx, "git", "worktree", "add", "-b", "moshpit/"+slug, path, "HEAD")
 		git.Dir = dir
 		output, err := git.CombinedOutput()
 		s.post(func() {

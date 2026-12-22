@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 func TestMarkdownTranscript(t *testing.T) {

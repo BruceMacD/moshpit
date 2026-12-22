@@ -6,7 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v2"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 type surface uint8

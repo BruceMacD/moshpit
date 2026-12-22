@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 func skillHome(t *testing.T) string {

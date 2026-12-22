@@ -7,7 +7,7 @@ if ! command -v air >/dev/null; then
   exit 1
 fi
 
-tmp=$(mktemp -d .pit-air.XXXXXX)
+tmp=$(mktemp -d .moshpit-air.XXXXXX)
 watcher=
 pit=
 reload=0
@@ -32,9 +32,9 @@ trap 'exit 129' HUP
 trap 'reload=1' USR1
 
 # Air runs its children outside the terminal's foreground process group.
-# Have it signal us after each successful build so Pit keeps the real TTY.
+# Have it signal us after each successful build so Moshpit keeps the real TTY.
 air -tmp_dir "$tmp" -log.silent true \
-  -build.cmd "go build -o $tmp/pit ./cmd/pit" \
+  -build.cmd "go build -o $tmp/moshpit ./cmd/moshpit" \
   -build.entrypoint /bin/kill -build.args_bin="-USR1,$$" \
   -build.include_ext go,mod,sum,json -build.delay 200 -build.stop_on_error true &
 watcher=$!
@@ -48,6 +48,6 @@ while :; do
   reload=0
   stop "$pit"
   # A detached server can outlive the UI and still be running the old build.
-  "$tmp/pit" --restart-server "$@" <&0 &
+  "$tmp/moshpit" --restart-server "$@" <&0 &
   pit=$!
 done

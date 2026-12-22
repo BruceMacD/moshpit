@@ -3,9 +3,9 @@ package server
 import (
 	"testing"
 
-	"pit/internal/harness"
-	"pit/internal/ipc"
-	"pit/internal/session"
+	"moshpit/internal/harness"
+	"moshpit/internal/ipc"
+	"moshpit/internal/session"
 )
 
 func TestStopForRestart(t *testing.T) {

@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"pit/internal/session"
+	"moshpit/internal/session"
 	"strings"
 	"testing"
 )

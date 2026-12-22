@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"pit/internal/harness"
-	"pit/internal/session"
+	"moshpit/internal/harness"
+	"moshpit/internal/session"
 )
 
 func TestProjectDirectoriesAndRegistration(t *testing.T) {

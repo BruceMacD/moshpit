@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 type welcomeFrameMsg struct{}
@@ -535,15 +535,24 @@ func (m model) welcomeView(c *canvas) {
 	f := m.form
 	title := "New session"
 	if f.previous != nil {
-		title = "Pit / Harness"
+		title = "Moshpit / Harness"
 	}
 	if m.mobileHeaderHeight() > 0 {
 		m.mobileHeader(c, title)
 	} else if f.previous != nil {
 		put(l.title, title, "title")
 	} else {
-		put(l.title, "◇  Pit  /  "+title, "title")
-		c.put(l.title, l.x, "◇", "accent", 1, 0)
+		width := l.width
+		if len(m.chats) > 0 {
+			width -= len(" Esc Back")
+		}
+		heading := "◇  Moshpit  /  " + title
+		if ansi.StringWidth(heading) <= width {
+			put(l.title, heading, "title")
+			c.put(l.title, l.x, "◇", "accent", 1, 0)
+		} else {
+			put(l.title, "Moshpit / "+title, "title")
+		}
 		if len(m.chats) > 0 {
 			c.put(l.title, l.x+l.width-8, "Esc Back", "muted", 8, 0)
 		}
