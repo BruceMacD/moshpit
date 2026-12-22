@@ -85,6 +85,7 @@ The footer briefly shows **Copied code** when the local clipboard tool succeeds.
 | Scroll wheel or swipe | Scroll the conversation |
 | Click outside a dialog | Close it |
 | `i` or `Enter` | Edit the composer |
+| `$` in the composer | Find a skill. Move with `↑` or `↓`, insert with `Tab` or `Enter`, or dismiss with `Esc`. |
 | `Enter` in the composer | Send the prompt to this chat’s harness |
 | `Esc` in the composer or conversation | Cancel this chat’s run, or leave the idle composer |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
@@ -97,6 +98,14 @@ The footer briefly shows **Copied code** when the local clipboard tool succeeds.
 | `/quit-all`, then `Enter` | Stop all runs, the server and every attached UI |
 
 Deleting a chat stops its active run and removes the transcript, draft, and resume link from Pit. Project files, Git worktrees, and the agent CLI’s own history stay in place. Deleting the last chat brings back the welcome screen.
+
+### Skills
+
+Type `$` at the start of a word in the composer and filter by name. For example, type `$rev`, select `$review`, and press `Tab` to insert it. You can also click a result. After inserting a skill, keep writing or press `Enter` to send. You can reference several skills in one prompt.
+
+Pit looks for `SKILL.md` files in the project or worktree and in your user directories on the server. It searches `.claude/skills`, `.codex/skills`, `.pi/skills`, `.omp/skills`, and the shared `.agents/skills` and `.agent/skills` directories up to the repository root. At home, Pi and OMP use `~/.pi/agent/skills` and `~/.omp/agent/skills`. Each name appears once. The closest project directory wins, then the active harness within that directory.
+
+Pit keeps `$name` in chat history. It uses native skill references when available and gives the agent the matching file path for skills from another tool. You can use OMP skills in any of the three chat harnesses.
 
 ### New session
 

@@ -70,6 +70,7 @@ type model struct {
 	lowColor          bool
 	theme             *theme
 	form              sessionForm
+	skills            *skillMenu
 	showHelp          bool
 	helpScroll        int
 	showNotifications bool
@@ -220,6 +221,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if len(m.chats) > 0 && m.focus == focusComposer && !m.dialogOpen() {
 			m.chat().insert(msg.Content)
 			m.chat().Scroll = session.Latest
+			m.matchSkills()
 		}
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+k" && !m.dialogOpen() && m.focus != focusSearch && m.showConversation() {
@@ -297,6 +299,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, m.glowChat(m.chat()))
 	}
 	m.syncPreferences(before)
+	if m.skills != nil && (m.focus != focusComposer || m.dialogOpen() || len(m.chats) == 0 || m.chat().ID != m.skills.id) {
+		m.skills = nil
+	}
 	leftComposer := m.focus == focusSidebar || m.focus == focusSearch || len(m.chats) == 0 || m.chat().ID != before.id
 	if wasEditing && before.id != 0 && leftComposer {
 		if i := m.index(before.id); i >= 0 && m.hiddenChat(&m.chats[i]) {
@@ -465,6 +470,9 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	}
 	chat := m.chat()
 	chat.Scroll = session.Latest
+	if m.skills != nil && m.handleSkillKey(key.String()) {
+		return false
+	}
 	switch key.String() {
 	case "esc", "tab":
 		if key.String() == "esc" && chat.Status == "working" {
@@ -483,6 +491,8 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 		default:
 			m.send()
 		}
+		m.skills = nil
+		return false
 	case "backspace":
 		chat.deleteBeforeCursor()
 	case "shift+backspace", "alt+backspace", "ctrl+backspace", "ctrl+w":
@@ -503,6 +513,9 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 		if key.Text != "" {
 			chat.insert(key.Text)
 		}
+	}
+	if m.focus == focusComposer {
+		m.matchSkills()
 	}
 	return false
 }
@@ -787,6 +800,14 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 	if m.handleDialogClick(mouse) {
 		return
 	}
+	if m.skills != nil {
+		l := m.skillLayout()
+		if l.contains(mouse.X, mouse.Y) {
+			m.insertSkill(l.first + mouse.Y - l.y)
+			return
+		}
+		m.skills = nil
+	}
 	if !m.narrow() && m.showSidebar() {
 		distance := mouse.X - m.sidebarWidth + 1
 		if distance >= -1 && distance <= 1 && mouse.Y < m.statusY() {
@@ -922,6 +943,10 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 	}
 	if m.form.open && mouse.X >= m.conversationX() {
 		m.form.move(direction, false)
+		return
+	}
+	if m.skills != nil && m.skillLayout().contains(mouse.X, mouse.Y) {
+		m.skills.move(direction)
 		return
 	}
 	if m.showConversation() && mouse.X >= m.conversationX() {

@@ -103,6 +103,13 @@ type Chat struct {
 	Approval     *Approval
 }
 
+func (c *Chat) Directory() string {
+	if filepath.IsAbs(c.Worktree) {
+		return c.Worktree
+	}
+	return c.ProjectPath
+}
+
 // Empty reports whether closing the composer would lose no saved work.
 func (c *Chat) Empty() bool {
 	return len(c.Messages) == 0 && c.SessionID == "" && !c.Pinned &&

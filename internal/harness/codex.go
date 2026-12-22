@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+
+	"pit/internal/session"
 )
 
 type codexFrame struct {
@@ -105,11 +108,29 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 		if req.Thinking != "" {
 			turn["effort"] = req.Thinking
 		}
-		return w.codexPrompt(method, params, turn, req.Prompt, emit)
+		return w.codexPrompt(method, params, turn, req.codexInput(), emit)
 	})
 }
 
-func (w wire) codexPrompt(method string, params, turn object, prompt string, emit func(Event)) error {
+func (req Request) codexInput() []object {
+	input := []object{{"type": "text"}}
+	var other []session.Skill
+	for _, s := range req.referencedSkills() {
+		if s.Native {
+			// Match the canonical SKILL.md path returned by skills/list.
+			path, err := filepath.EvalSymlinks(s.Path)
+			if err == nil {
+				input = append(input, object{"type": "skill", "name": s.Name, "path": path})
+			}
+		} else {
+			other = append(other, s)
+		}
+	}
+	input[0]["text"] = withSkillPaths(req.Prompt, other)
+	return input
+}
+
+func (w wire) codexPrompt(method string, params, turn object, input []object, emit func(Event)) error {
 	var result struct{ Thread struct{ ID string } }
 	if err := w.codexCall(1, method, params, &result); err != nil {
 		return err
@@ -120,7 +141,7 @@ func (w wire) codexPrompt(method string, params, turn object, prompt string, emi
 	}
 	emit(Event{Kind: "session", SessionID: thread})
 	turn["threadId"] = thread
-	turn["input"] = []object{{"type": "text", "text": prompt}}
+	turn["input"] = input
 	if err := w.Encode(object{"id": 2, "method": "turn/start", "params": turn}); err != nil {
 		return err
 	}

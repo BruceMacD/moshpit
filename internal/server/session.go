@@ -75,6 +75,14 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		return errors.New("chat no longer exists")
 	}
 	switch cmd.Kind {
+	case session.ListSkills:
+		agent, dir := c.Agent, c.Directory()
+		s.workers.Go(func() {
+			skills := harness.Skills(agent, dir)
+			s.post(func() {
+				s.send(p, session.Event{Kind: session.Skills, ID: cmd.ID, Skills: skills})
+			})
+		})
 	case session.Prompt:
 		return s.prompt(p, c, cmd)
 	case session.Cancel, session.Decide:
