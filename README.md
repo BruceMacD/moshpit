@@ -62,6 +62,8 @@ The server saves messages, tool activity, native resume state, drafts, pins, unr
 
 The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy OMP chats and chats for placeholder projects stay out of the sidebar.
 
+See the [MCP design](docs/mcp.md) for planned session messaging and delegation.
+
 Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap anywhere in the **← Chats** header or press `Tab` to return to the list.
 
 Prompts and replies render Markdown, including lists, tables and links. Code blocks show their original fences and language labels, with syntax highlighting for recognized languages. `Ctrl+K` copies only the code from the last block at or above your scroll position, preserving tabs and original line breaks.
