@@ -38,6 +38,8 @@ type sessionForm struct {
 	combo
 	recent []combo
 	more   bool
+	// Fixed until the layout, catalog or full-picker selection changes.
+	modelItems []stripItem
 	// A non-nil snapshot means we're editing a one-session combo.
 	previous *combo
 	open     bool
@@ -47,6 +49,8 @@ type sessionForm struct {
 	creating bool
 	picking  bool
 	choice   int
+	query    string
+	matches  []int
 	dir      *directoryInput
 }
 
@@ -206,6 +210,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !d.saving {
 				m.insertPath(strings.TrimRight(msg.Content, "\r\n"))
 			}
+		} else if m.form.open && m.form.previous != nil && !m.showHelp && (!m.form.picking || m.form.field == modelField) {
+			text := strings.Join(strings.Fields(msg.Content), " ")
+			if m.form.picking {
+				m.filterModels(m.form.query + text)
+			} else if text != "" {
+				m.openModelSearch(text)
+			}
 		} else if len(m.chats) > 0 && m.focus == focusComposer && !m.dialogOpen() {
 			m.chat().insert(msg.Content)
 			m.chat().Scroll = session.Latest
@@ -345,8 +356,16 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		}
 		return false
 	}
+	if m.form.picking {
+		return m.handlePickerKey(key)
+	}
 	if m.form.open {
-		return m.handleWelcomeKey(key.String())
+		k := key.String()
+		if m.form.previous != nil && key.Text != "" && k != "space" && k != "/" && k != "?" {
+			m.openModelSearch(key.Text)
+			return false
+		}
+		return m.handleWelcomeKey(k)
 	}
 	if m.focus == focusSearch {
 		return m.handleSearchKey(key)
@@ -752,11 +771,13 @@ func (m model) sidebarRows() []sidebarRow {
 func (m *model) chat() *chat { return &m.chats[m.selected] }
 
 func (m *model) resizeSidebar(width int) {
-	if m.narrow() {
-		// The sidebar fills the screen on narrow terminals; keep the saved width for wider ones.
-		return
+	// Narrow terminals use the full screen; preserve the saved sidebar width.
+	if !m.narrow() {
+		m.sidebarWidth = max(23, min(max(23, m.width-36), width))
 	}
-	m.sidebarWidth = max(23, min(max(23, m.width-36), width))
+	if m.form.previous != nil {
+		m.fitModels()
+	}
 }
 
 func (m *model) handleMouseClick(mouse tea.Mouse) {

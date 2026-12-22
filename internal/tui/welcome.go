@@ -104,6 +104,7 @@ func (m *model) customize() {
 	previous := f.combo
 	f.more = false
 	f.previous, f.field = &previous, agentField
+	m.fitModels()
 	m.requestModels(f.agent)
 }
 
@@ -138,6 +139,7 @@ func (m model) selectedModel() string {
 func (m *model) selectAgent(i int) {
 	if m.installed[i] && i != m.form.agent {
 		m.form.combo = combo{agent: i}
+		m.fitModels()
 		m.requestModels(i)
 	}
 }
@@ -152,16 +154,22 @@ func (m *model) harnesses() []int {
 	return agents
 }
 
+// The last stop is an action, not a value. Focusing it must not change
+// the selected pair or model.
+func (f *sessionForm) nextChoice(current, count, direction int) int {
+	if f.more {
+		current = count
+	}
+	next := wrapIndex(current+direction, count+1)
+	f.more = next == count
+	return next
+}
+
 func (m *model) changeForm(direction int) {
 	f := &m.form
 	switch f.field {
 	case comboField:
-		index := f.pairIndex(f.combo)
-		if f.more {
-			index = len(f.recent)
-		}
-		index = wrapIndex(index+direction, len(f.recent)+1)
-		f.more = index == len(f.recent)
+		index := f.nextChoice(f.pairIndex(f.combo), len(f.recent), direction)
 		if !f.more {
 			f.combo = f.recent[index]
 		}
@@ -174,10 +182,16 @@ func (m *model) changeForm(direction int) {
 	case projectField:
 		f.project = wrapIndex(f.project+direction, len(m.projects))
 	case modelField:
-		if count := len(m.models[f.agent]); count > 0 {
-			f.model = wrapIndex(f.model+direction, count)
-		} else {
+		if len(m.models[f.agent]) == 0 {
 			m.requestModels(f.agent)
+			return
+		}
+		current := slices.IndexFunc(f.modelItems, func(item stripItem) bool { return item.index == f.model })
+		if current < 0 {
+			current = len(f.modelItems)
+		}
+		if next := f.nextChoice(current, len(f.modelItems), direction); !f.more {
+			f.model = f.modelItems[next].index
 		}
 	case thinkingField:
 		f.thinking = wrapIndex(f.thinking+direction, len(session.ThinkingLevels[f.agent]))
@@ -202,7 +216,7 @@ func (m *model) confirmForm() {
 		} else {
 			f.recent = slices.Insert(f.recent[:min(len(f.recent), recentLimit-1)], 0, f.combo)
 		}
-		f.previous, f.field = nil, comboField
+		f.previous, f.field, f.more = nil, comboField, false
 		return
 	}
 	f.creating = true
@@ -213,9 +227,6 @@ func (m *model) confirmForm() {
 }
 
 func (m *model) handleWelcomeKey(key string) bool {
-	if m.form.picking {
-		return m.handlePickerKey(key)
-	}
 	m.notice = ""
 	switch key {
 	case "ctrl+c":
@@ -223,7 +234,7 @@ func (m *model) handleWelcomeKey(key string) bool {
 	case "esc", "q":
 		if m.form.previous != nil {
 			m.form.combo = *m.form.previous
-			m.form.previous, m.form.field = nil, comboField
+			m.form.previous, m.form.field, m.form.more = nil, comboField, false
 		} else if len(m.chats) > 0 {
 			m.form.open = false
 		} else if key == "q" {
@@ -236,6 +247,10 @@ func (m *model) handleWelcomeKey(key string) bool {
 		m.helpScroll = 0
 	case "+", "c":
 		m.customize()
+	case "/":
+		if m.form.previous != nil {
+			m.openModelSearch("")
+		}
 	case "n":
 		if m.form.previous == nil {
 			m.form.field, m.form.more = projectField, false
@@ -251,7 +266,9 @@ func (m *model) handleWelcomeKey(key string) bool {
 	case "enter", "space":
 		switch m.form.field {
 		case agentField, modelField, thinkingField:
-			if key == "enter" {
+			if m.form.field == modelField && m.form.more {
+				m.openModelSearch("")
+			} else if key == "enter" {
 				m.form.move(1, false)
 			} else {
 				m.openPicker()
@@ -301,7 +318,7 @@ func (m model) welcomeLayout() welcomeLayout {
 	if m.showSidebar() {
 		available-- // The footer spans both panes.
 	}
-	minimum := 5 + art
+	minimum := 7 + art
 	if header > 0 {
 		minimum-- // The title is already in the mobile header.
 	}
@@ -318,15 +335,15 @@ func (m model) welcomeLayout() welcomeLayout {
 		h++ // The title already has its own row in the header.
 	}
 	l.worktree = l.footer - 1
-	if h >= 7 {
+	if h >= 9 {
 		l.worktree--
 	}
-	l.combo = l.worktree - 1
+	l.combo = l.worktree - 2 // Harness name, then model.
 	if h >= 10 {
 		l.combo--
 	}
-	l.project = l.combo - 1
-	if h >= 6 {
+	l.project = l.combo - 2 // Leave a row for the Harness heading.
+	if h >= 8 {
 		l.project-- // Project path.
 	}
 	if h >= 11 {
@@ -444,12 +461,21 @@ func (m *model) clickWelcome(x, y int) {
 			f.field = agentField
 		case l.model:
 			f.field = modelField
+			left, right := l.modelBounds()
+			if x < left || (x > right && x < l.x+l.width) {
+				m.openModelSearch("")
+				return
+			}
 		case l.thinking:
 			f.field = thinkingField
 		default:
+			if l.stackModelLabel() && y == l.model-1 && x < l.x+stripInset {
+				m.openModelSearch("")
+			}
 			return
 		}
-		if x < l.x+stripInset || m.choiceCount() == 0 {
+		f.more = false
+		if f.field != modelField && x < l.x+stripInset {
 			m.openPicker()
 			return
 		}
@@ -460,11 +486,14 @@ func (m *model) clickWelcome(x, y int) {
 			}
 		}
 		return
-	case y >= l.project && y < l.combo:
+	case y >= l.project && y < l.combo-1:
 		f.field, f.more = projectField, false
-	case y == l.combo:
+	case y == l.combo-1:
 		f.field, f.more = comboField, false
-		if x >= l.x+l.width-len(moreButton) && x < l.x+l.width {
+		return
+	case y == l.combo || y == l.combo+1:
+		f.field, f.more = comboField, false
+		if x >= l.x+l.width-moreWidth && x < l.x+l.width {
 			m.customize()
 			return
 		}
@@ -524,25 +553,24 @@ func (m model) welcomeView(c *canvas) {
 		m.welcomeStrip(c, l, l.harness, agentField, "Harness")
 		m.welcomeStrip(c, l, l.model, modelField, "Model")
 		m.welcomeStrip(c, l, l.thinking, thinkingField, "Thinking")
+		left, right := l.modelBounds()
 		if len(m.models[f.agent]) == 0 {
 			name := m.modelStatus(f.agent)
-			w := min(runewidth.StringWidth(name), max(0, l.width-stripInset))
-			c.put(l.model, l.x+l.width-w, name, "muted", w, 0)
+			w := min(ansi.StringWidth(name), max(0, right-left))
+			c.put(l.model, right-w, name, "muted", w, 0)
 		}
+		role := "accent"
+		if f.more && m.welcomeFocus(modelField) {
+			role = "selected"
+		}
+		c.put(l.model, l.x+l.width-len(seeAll), seeAll, role, len(seeAll), 0)
 	} else {
 		project := m.projects[f.project]
 		m.welcomeOption(c, l, l.project, projectField, "Project", project.Name)
-		if l.combo-l.project >= 2 {
+		if l.combo-l.project >= 3 {
 			c.put(l.project+1, l.x+2, fit(project.Path, l.width-2, true), "muted", l.width-2, 0)
 		}
-		m.welcomeStrip(c, l, l.combo, comboField, "Harness")
-		if m.installed[f.agent] {
-			role := "accent"
-			if f.more && m.welcomeFocus(comboField) {
-				role = "selected"
-			}
-			c.put(l.combo, l.x+l.width-len(moreButton), moreButton, role, len(moreButton), 0)
-		}
+		m.welcomeRecents(c, l)
 		check := "[ ] Create"
 		if f.worktree {
 			check = "[x] Create"
@@ -591,8 +619,22 @@ func harnessLabel(agent, width int) string {
 
 const (
 	stripInset = len("  Thinking ")
-	moreButton = "[+]"
+	moreWidth  = len(" Add ")
+	seeAll     = "[see all]"
 )
+
+// Move the label up on small terminals to leave room for the model name.
+func (l welcomeLayout) stackModelLabel() bool {
+	return l.width-stripInset-len(seeAll)-1 < 12
+}
+
+func (l welcomeLayout) modelBounds() (left, right int) {
+	left = l.x + stripInset
+	if l.stackModelLabel() {
+		left = l.x
+	}
+	return left, l.x + l.width - len(seeAll) - 1
+}
 
 func (m *model) modelStatus(agent int) string {
 	if m.catalogRequested[agent] {
@@ -601,26 +643,55 @@ func (m *model) modelStatus(agent int) string {
 	return "No models"
 }
 
-func (m *model) recentLabel(pair combo, room int) string {
-	if len(m.models[pair.agent]) == 0 {
-		return m.modelStatus(pair.agent)
+func (m *model) welcomeRecents(c *canvas, l welcomeLayout) {
+	if m.welcomeFocus(comboField) {
+		c.put(l.combo-1, l.x, "❯ Harness", "title", 9, 0)
+	} else {
+		c.put(l.combo-1, l.x+2, "Harness", "muted", 7, 0)
 	}
-	name := m.models[pair.agent][pair.model]
-	label := session.Agents[pair.agent].Mark + " " + name
-	if len(m.form.recent) == 1 {
-		if full := modelLabel(pair.agent, name); ansi.StringWidth(full) <= room {
-			label = full
+	if !m.installed[m.form.agent] {
+		return
+	}
+	for _, item := range m.choiceStrip(l, comboField) {
+		if item.role == "accent" {
+			c.put(l.combo, item.x, item.label, item.role, 1, 0)
+			continue
 		}
-	}
-	if level := pair.thinkingLevel(); level != "" {
-		if detail := label + " · " + thinkingLabel(level); ansi.StringWidth(detail) <= room {
-			label = detail
+		pair := m.form.recent[item.index]
+		agent := session.Agents[pair.agent]
+		tile, nameRole, modelRole := c, "text", "muted"
+		if item.role == "selected" {
+			tile, nameRole, modelRole = c.on(selectionBG), "title", "accent"
 		}
+		// The final cell separates adjacent tiles, including the + button.
+		width := item.width - 1
+		if width < 1 {
+			continue
+		}
+		name := agent.Mark + " " + agent.Name
+		detail := m.modelStatus(pair.agent)
+		if models := m.models[pair.agent]; len(models) > 0 {
+			detail = models[pair.model]
+		}
+		if level := pair.thinkingLevel(); level != "" {
+			if text := detail + " · " + thinkingLabel(level); ansi.StringWidth(text) < width {
+				detail = text
+			}
+		}
+		if n := ansi.StringWidth(detail); n >= width {
+			detail = ansi.TruncateLeft(detail, n-width+2, "…")
+		}
+		tile.put(l.combo, item.x, " "+name, nameRole, width, 0)
+		tile.put(l.combo+1, item.x, " "+detail, modelRole, width, 0)
 	}
-	if ansi.StringWidth(label) > room && ansi.StringWidth(name) <= room {
-		return name
+
+	button, role := c.on(inputBG), "accent"
+	if m.form.more && m.welcomeFocus(comboField) {
+		button, role = c, "selected"
 	}
-	return label
+	x := l.x + l.width - moreWidth
+	button.put(l.combo, x, "  +  ", role, moreWidth, 0)
+	button.put(l.combo+1, x, " Add ", role, moreWidth, 0)
 }
 
 type stripItem struct {
@@ -628,20 +699,66 @@ type stripItem struct {
 	label, role     string
 }
 
-// Measure only the visible neighborhood, even for a large model catalog.
-// Arrow hit targets select the first hidden choice on their side.
+// Reserve room for a model chosen in the full picker, then fill the row
+// in catalog order. Inline navigation never changes the set of names.
+func (m *model) fitModels() {
+	f := &m.form
+	f.modelItems = f.modelItems[:0]
+	models := m.models[f.agent]
+	if len(models) == 0 {
+		return
+	}
+	left, right := m.welcomeLayout().modelBounds()
+	const gap = 2
+	room := right - left
+	selected := models[f.model]
+	width := ansi.StringWidth(selected)
+	if width <= room {
+		room -= width + gap
+	}
+	insert := 0
+	for i, name := range models {
+		if room <= 0 {
+			break
+		}
+		if i == f.model {
+			continue
+		}
+		w := ansi.StringWidth(name)
+		if w <= room {
+			f.modelItems = append(f.modelItems, stripItem{index: i, label: name, width: w})
+			room -= w + gap
+			if i < f.model {
+				insert++
+			}
+		}
+	}
+	if width <= right-left {
+		f.modelItems = slices.Insert(f.modelItems, insert, stripItem{index: f.model, label: selected, width: width})
+	}
+	for i := len(f.modelItems) - 1; i >= 0; i-- {
+		item := &f.modelItems[i]
+		item.x = right - item.width
+		right = item.x - gap
+	}
+}
+
+// Only the other rows scroll. Their arrows target the first hidden choice.
 func (m *model) choiceStrip(l welcomeLayout, field int) []stripItem {
+	if field == modelField {
+		return m.form.modelItems
+	}
 	left, right := l.x+stripInset, l.x+l.width
-	selected, count := m.form.model, len(m.models[m.form.agent])
+	var selected, count int
 	var agents []int
 	if field == comboField {
-		left = l.x + len("  Harness ")
-		right -= len(moreButton)
+		left = l.x + 2
+		right -= moreWidth
 		selected, count = m.form.pairIndex(m.form.combo), len(m.form.recent)
 	} else if field == agentField {
 		agents = m.harnesses()
 		selected, count = slices.Index(agents, m.form.agent), len(agents)
-	} else if field == thinkingField {
+	} else {
 		selected, count = m.form.thinking, len(session.ThinkingLevels[m.form.agent])
 	}
 	if count == 0 || right <= left {
@@ -650,14 +767,14 @@ func (m *model) choiceStrip(l welcomeLayout, field int) []stripItem {
 	itemAt := func(index int) stripItem {
 		var label string
 		if field == comboField {
-			label = m.recentLabel(m.form.recent[index], right-left)
+			// Equal columns until a name would no longer fit, then scroll.
+			width := min(right-left, max(13, (right-left)/count))
+			return stripItem{index: index, width: width, role: "muted"}
 		} else if field == agentField {
 			a := session.Agents[agents[index]]
 			label = a.Mark + " " + a.Name
-		} else if field == thinkingField {
-			label = thinkingLabel(session.ThinkingLevels[m.form.agent][index])
 		} else {
-			label = m.models[m.form.agent][index]
+			label = thinkingLabel(session.ThinkingLevels[m.form.agent][index])
 		}
 		return stripItem{index: index, label: label, width: ansi.StringWidth(label) + 2, role: "muted"}
 	}
@@ -665,7 +782,7 @@ func (m *model) choiceStrip(l welcomeLayout, field int) []stripItem {
 	// selection crosses its edge. Each hidden side needs one arrow cell.
 	items := make([]stripItem, 0, min(count, 6))
 	current := itemAt(selected)
-	if field != comboField || !m.form.more {
+	if field != m.form.field || !m.form.more {
 		current.role = "selected"
 	}
 	items = append(items, current)
@@ -721,11 +838,12 @@ func (m *model) choiceStrip(l welcomeLayout, field int) []stripItem {
 		}
 		item.x = x
 		available := max(0, right-x)
-		if item.width <= available {
-			item.label = " " + item.label
-		} else if excess := item.width - 2 - available; excess > 0 {
-			// Keep the distinguishing end of long provider/model IDs.
-			item.label = ansi.TruncateLeft(item.label, excess+1, "…")
+		if field != comboField {
+			if item.width <= available {
+				item.label = " " + item.label
+			} else if excess := item.width - 2 - available; excess > 0 {
+				item.label = ansi.TruncateLeft(item.label, excess+1, "…")
+			}
 		}
 		item.width = min(item.width, available)
 		x += item.width
@@ -734,12 +852,23 @@ func (m *model) choiceStrip(l welcomeLayout, field int) []stripItem {
 }
 
 func (m *model) welcomeStrip(c *canvas, l welcomeLayout, y, field int, label string) {
-	if m.welcomeFocus(field) {
-		c.put(y, l.x, "❯ "+label, "title", stripInset-1, 0)
-	} else {
-		c.put(y, l.x+2, label, "muted", stripInset-3, 0)
+	items := m.choiceStrip(l, field)
+	labelY := y
+	if field == modelField && l.stackModelLabel() {
+		labelY--
 	}
-	for _, item := range m.choiceStrip(l, field) {
+	if m.welcomeFocus(field) {
+		c.put(labelY, l.x, "❯ "+label, "title", stripInset-1, 0)
+	} else {
+		c.put(labelY, l.x+2, label, "muted", stripInset-3, 0)
+	}
+	for _, item := range items {
+		if field == modelField {
+			item.role = "muted"
+			if item.index == m.form.model && !m.form.more {
+				item.role = "selected"
+			}
+		}
 		c.put(y, item.x, item.label, item.role, item.width, 0)
 	}
 }

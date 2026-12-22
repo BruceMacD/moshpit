@@ -45,7 +45,8 @@ func TestPaletteOverrides(t *testing.T) {
 		}
 	}
 	x, y := m.composerInputX(), m.composerScreenY()
-	check(x, y, color.RGBA{0xB3, 0xDC, 0xAC, 0xFF})
+	margin, _ := m.conversationLayout()
+	check(m.conversationX()+margin+2, 2, color.RGBA{0xB3, 0xDC, 0xAC, 0xFF})
 	check(x, y-1, color.RGBA{0xFF, 0x90, 0x40, 0xFF})
 	check(x, m.composerInputY(), original.InputText)
 }
