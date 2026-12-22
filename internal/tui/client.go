@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"pit/internal/session"
+	"moshpit/internal/session"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -35,10 +35,10 @@ func Run(conn net.Conn, project string) error {
 	}
 	var initial session.Event
 	if err := c.in.Decode(&initial); err != nil {
-		return fmt.Errorf("attach to Pit server: %w", err)
+		return fmt.Errorf("attach to Moshpit server: %w", err)
 	}
 	if initial.Kind != session.Snapshot || initial.State == nil {
-		return fmt.Errorf("expected workspace from Pit server: %s", initial.Notice)
+		return fmt.Errorf("expected workspace from Moshpit server: %s", initial.Notice)
 	}
 	c.model = newModel(project, initial, colors)
 	_, err = tea.NewProgram(c).Run()
@@ -61,7 +61,7 @@ func (c *client) Init() tea.Cmd {
 
 func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if lost, ok := msg.(disconnected); ok {
-		c.err = fmt.Errorf("lost connection to Pit server; relaunch pit to reconnect: %w", lost.err)
+		c.err = fmt.Errorf("lost connection to Moshpit server; relaunch pit to reconnect: %w", lost.err)
 		return c, tea.Quit
 	}
 	updated, cmd := c.model.Update(msg)
@@ -71,7 +71,7 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	for _, req := range c.outbox {
 		c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if err := c.out.Encode(req); err != nil {
-			c.err = fmt.Errorf("send to Pit server: %w", err)
+			c.err = fmt.Errorf("send to Moshpit server: %w", err)
 			return c, tea.Quit
 		}
 		if req.Kind == session.ListDirs {
@@ -180,7 +180,7 @@ func (m *model) apply(e session.Event) {
 		if e.Failed != nil && e.Failed.Kind == session.ListSkills {
 			if m.skills != nil && m.skills.id == e.Failed.ID {
 				m.skills = nil
-				m.notice = "Restart Pit server for skill completion"
+				m.notice = "Restart Moshpit server for skill completion"
 			}
 			return
 		}
@@ -189,7 +189,7 @@ func (m *model) apply(e session.Event) {
 			// chat operations, then reject the missing chat ID.
 			notice := e.Notice
 			if notice == "chat no longer exists" {
-				notice = "Server out of date. Restart Pit server"
+				notice = "Server out of date. Restart Moshpit server"
 			}
 			if e.Failed.Kind == session.ListDirs {
 				m.receiveDirectories(session.Event{Path: e.Failed.Path, Notice: notice})

@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 // A chat is the terminal's local view of a server session, with editing methods.

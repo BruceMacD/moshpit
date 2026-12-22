@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"pit/internal/harness"
-	"pit/internal/session"
+	"moshpit/internal/harness"
+	"moshpit/internal/session"
 )
 
 type titleRunner struct {

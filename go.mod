@@ -1,4 +1,4 @@
-module pit
+module moshpit
 
 go 1.27.1
 

@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 // Keep the catalog for the current token. Edits while the server is reading

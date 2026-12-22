@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"pit/internal/session"
+	"moshpit/internal/session"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -90,7 +90,7 @@ func TestDirectoryRequestFailureAndRetry(t *testing.T) {
 	press(&m, "tab")
 	m.apply(session.Event{Kind: session.Failure, Failed: &req, Notice: "chat no longer exists"})
 	press(&m, "w")
-	if row := status(); !strings.Contains(row, "Restart Pit server") {
+	if row := status(); !strings.Contains(row, "Restart Moshpit server") {
 		t.Fatalf("legacy server rejection hidden: %q", row)
 	}
 	press(&m, "tab")

@@ -11,7 +11,7 @@ import (
 	"unicode"
 
 	"go.yaml.in/yaml/v3"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 // Skills returns one entry per name, even when several tools link to the

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"pit/internal/harness"
-	"pit/internal/session"
+	"moshpit/internal/harness"
+	"moshpit/internal/session"
 )
 
 type Storage interface {

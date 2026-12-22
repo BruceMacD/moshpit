@@ -7,7 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 func loadingWelcome(path string) model {
@@ -73,7 +73,7 @@ func TestWelcomeDoesNotCreateSessions(t *testing.T) {
 }
 
 func TestWelcomeSelectionAndLayout(t *testing.T) {
-	for _, size := range [][2]int{{120, 38}, {80, 24}, {44, 20}, {32, 14}, {26, 10}} {
+	for _, size := range [][2]int{{120, 38}, {80, 24}, {44, 20}, {32, 14}, {26, 10}, {24, 10}} {
 		m := resized(welcome("/work/score"), size[0], size[1])
 		rows := plainRows(m)
 		for _, row := range rows {
@@ -82,7 +82,7 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			}
 		}
 		screen := strings.Join(rows, "\n")
-		for _, want := range []string{"Pit", "Project", "score", "Harness", "Codex", "gpt-test", "Worktree", "Start"} {
+		for _, want := range []string{"Moshpit", "Project", "score", "Harness", "Codex", "gpt-test", "Worktree", "Start"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("missing %q at %v\n%s", want, size, screen)
 			}
@@ -96,6 +96,9 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			}
 		}
 		view := m.View()
+		if view.WindowTitle != "Moshpit" {
+			t.Fatalf("window title = %q", view.WindowTitle)
+		}
 		if view.Cursor != nil || m.form.field != projectField {
 			t.Fatal("expected initial focus on Project")
 		}
@@ -177,7 +180,7 @@ func TestRecentHarnessPairs(t *testing.T) {
 	}
 	press(&m, "right")
 	press(&m, "enter")
-	if !strings.Contains(plainRows(m)[l.title], "Pit / Harness") {
+	if !strings.Contains(plainRows(m)[l.title], "Moshpit / Harness") {
 		t.Fatal("the last button must open the harness editor")
 	}
 	press(&m, "tab")
@@ -411,7 +414,7 @@ func TestWelcomeMosh(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(rows[r.y+8], "Pit") {
+	if !strings.Contains(rows[r.y+8], "Moshpit") {
 		t.Fatalf("title should follow the visualization\n%s", first)
 	}
 	if m.Init() == nil {
@@ -474,7 +477,7 @@ func TestWelcomeVisualBounds(t *testing.T) {
 					t.Fatalf("visual crossed the welcome bounds at %d columns, frame %d: %q", width, frame, row)
 				}
 			}
-			if !strings.Contains(rows[r.y+8], "Pit") {
+			if !strings.Contains(rows[r.y+8], "Moshpit") {
 				t.Fatalf("visual covered the title at %d columns, frame %d", width, frame)
 			}
 		}

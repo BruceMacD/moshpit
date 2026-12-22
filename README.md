@@ -1,34 +1,36 @@
-# Pit
+# Moshpit
 
 A terminal workspace for Claude Code, Codex, and Pi. The Bubble Tea client connects to a local server that owns your chats and runs agents in the background.
 
 ## Run
 
-Install and sign in to the CLIs you want to use. Pit finds `claude`, `codex`, and `pi` on `PATH` and uses their existing settings and credentials.
+Install and sign in to the CLIs you want to use. Moshpit finds `claude`, `codex`, and `pi` on `PATH` and uses their existing settings and credentials.
 
-With [Air](https://github.com/air-verse/air) on `PATH`, run:
+Install both commands from the repository root with `go install ./cmd/...`. Run `moshpit` or its short alias `pit` from any project directory. Both commands use the same server, settings, and chat history.
+
+For development, install [Air](https://github.com/air-verse/air) on `PATH` and run the watcher.
 
 ```sh
 ./run.sh
 ```
 
-Air rebuilds Pit when Go sources, module files or the embedded color palette change. On startup and after each successful build, `./run.sh` restarts both the server and the UI. **Restarting cancels active runs and disconnects all clients using the same data directory.** Use a separate `PIT_DATA_DIR` for development to keep your regular chats running.
+Air rebuilds Moshpit when Go sources, module files or the embedded color palette change. On startup and after each successful build, `./run.sh` restarts both the server and the UI. **Restarting cancels active runs and disconnects all clients using the same data directory.** Use a separate `PIT_DATA_DIR` for development to keep your regular chats running.
 
 Quit the UI to stop watching and leave the server running. To watch only the foreground server, run `./run.sh serve` and connect with `pit` in another terminal.
 
 The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 
-The first nonblank line of your draft appears as a live title. Once the agent starts responding, Pit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Pit uses up to seven words from the first line. Follow-ups don't rename the chat.
+The first nonblank line of your draft appears as a live title. Once the agent starts responding, Moshpit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Moshpit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
 The chat header shows the harness and model. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
 
-To work in a different directory, build with `go build -o pit ./cmd/pit` and run the binary from that directory. The welcome screen lists the current project first, followed by previously opened projects.
+The welcome screen lists the current project first, followed by previously opened projects.
 
 ## Colors
 
-On first launch, Pit creates `~/.moshpit/colors.json` with a palette based on Rex’s **Merino Dark** theme. Edit the `#RRGGBB` values and reopen the UI to apply them. No server restart is needed. Omitted colors use the defaults.
+On first launch, Moshpit creates `~/.moshpit/colors.json` with a palette based on Rex’s **Merino Dark** theme. Edit the `#RRGGBB` values and reopen the UI to apply them. No server restart is needed. Omitted colors use the defaults.
 
-The sidebar, chat and footer use your terminal background. Sent messages are slightly lighter. If the terminal doesn't report its background, Pit uses `pane` to calculate that tint. `border` colors the thin outlines around the sidebar and chat. `metadata` colors the harness and model in the chat header, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
+The sidebar, chat and footer use your terminal background. Sent messages are slightly lighter. If the terminal doesn't report its background, Moshpit uses `pane` to calculate that tint. `border` colors the thin outlines around the sidebar and chat. `metadata` colors the harness and model in the chat header, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
 
 ## Background server
 
@@ -36,7 +38,7 @@ The sidebar, chat and footer use your terminal background. Sent messages are sli
 
 - Quit the UI or close the terminal to detach. Run `pit` again to see live output or answer pending approvals. Multiple terminals can follow the same chats.
 - Enter `/quit-all` in a composer to cancel active runs, stop the server and close every attached UI. Use this before upgrading or changing the server environment.
-- If the server crashes, relaunch Pit to restore the last checkpoint. Interrupted runs return to ready, not running. A new prompt uses the saved native resume ID if available; Pit does not replay a prompt or reattach to a surviving child process.
+- If the server crashes, relaunch Moshpit to restore the last checkpoint. Interrupted runs return to ready, not running. A new prompt uses the saved native resume ID if available; Moshpit does not replay a prompt or reattach to a surviving child process.
 
 | Harness | Transport | Resume state |
 | --- | --- | --- |
@@ -44,17 +46,17 @@ The sidebar, chat and footer use your terminal background. Sent messages are sli
 | [Codex](https://developers.openai.com/codex/app-server/) | `codex app-server` with JSON-RPC over stdio | Thread ID |
 | [Pi](https://pi.dev/docs/latest/rpc) | `pi --mode rpc` with newline-delimited JSON | Native session file |
 
-New chats use the CLI and model shown in **Harness**. Claude offers Sonnet, Opus, and Haiku. Pit loads Codex and Pi models from their CLIs as needed. If no models appear, check the CLI's setup and select **Retry**. Each turn starts a local CLI in the selected project or worktree.
+New chats use the CLI and model shown in **Harness**. Claude offers Sonnet, Opus, and Haiku. Moshpit loads Codex and Pi models from their CLIs as needed. If no models appear, check the CLI's setup and select **Retry**. Each turn starts a local CLI in the selected project or worktree.
 
 The CLI's own permissions apply. When Claude asks to use a tool, Codex requests a command or file change, or Pi asks for confirmation, open the chat and use `Ctrl+Y` to allow once or `Ctrl+N` to decline. Other interactive questions are declined or cancelled. Tools that the CLI already permits can run without a prompt.
 
 ## Local history
 
-The sidebar lists pinned chats first, followed by recent chats from newest to oldest. Pit opens **New session** when there are no saved chats to show.
+The sidebar lists pinned chats first, followed by recent chats from newest to oldest. Moshpit opens **New session** when there are no saved chats to show.
 
 Text fades at the top or bottom of the conversation when there’s more to scroll to. Long titles fade at the right edge of the sidebar. On terminals with fewer than 256 colors, titles use an ellipsis instead and the conversation stays at full brightness.
 
-A blank chat is private to the terminal that opened it. Leave it empty and it disappears when you return to the list, start another session, or disconnect. Sending a prompt, keeping a nonblank draft, or pinning the chat saves it in history. Pit never removes a Git worktree when you leave a blank chat.
+A blank chat is private to the terminal that opened it. Leave it empty and it disappears when you return to the list, start another session, or disconnect. Sending a prompt, keeping a nonblank draft, or pinning the chat saves it in history. Moshpit never removes a Git worktree when you leave a blank chat.
 
 The server saves messages, tool activity, native resume state, drafts, pins, unread status, and layout in SQLite. It saves prompts before starting an agent, records native session identifiers as they arrive, checkpoints streamed text, and flushes on completion and shutdown.
 
@@ -64,7 +66,7 @@ Terminals narrower than 70 columns show the chat list or the conversation at ful
 
 Prompts and replies render Markdown, including lists, tables and links. Code blocks show their original fences and language labels, with syntax highlighting for recognized languages. `Ctrl+K` copies only the code from the last block at or above your scroll position, preserving tabs and original line breaks.
 
-The footer briefly shows **Copied code** when the local clipboard tool succeeds. Over SSH or without a local tool, **Sent to terminal clipboard** means Pit asked the terminal to copy the code. Enable OSC 52 clipboard writes in your terminal for this to work.
+The footer briefly shows **Copied code** when the local clipboard tool succeeds. Over SSH or without a local tool, **Sent to terminal clipboard** means Moshpit asked the terminal to copy the code. Enable OSC 52 clipboard writes in your terminal for this to work.
 
 ## Controls
 
@@ -97,15 +99,15 @@ The footer briefly shows **Copied code** when the local clipboard tool succeeds.
 | `q` | Detach this UI |
 | `/quit-all`, then `Enter` | Stop all runs, the server and every attached UI |
 
-Deleting a chat stops its active run and removes the transcript, draft, and resume link from Pit. Project files, Git worktrees, and the agent CLI’s own history stay in place. Deleting the last chat brings back the welcome screen.
+Deleting a chat stops its active run and removes the transcript, draft, and resume link from Moshpit. Project files, Git worktrees, and the agent CLI’s own history stay in place. Deleting the last chat brings back the welcome screen.
 
 ### Skills
 
 Type `$` at the start of a word in the composer and filter by name. For example, type `$rev`, select `$review`, and press `Tab` to insert it. You can also click a result. After inserting a skill, keep writing or press `Enter` to send. You can reference several skills in one prompt.
 
-Pit looks for `SKILL.md` files in the project or worktree and in your user directories on the server. It searches `.claude/skills`, `.codex/skills`, `.pi/skills`, `.omp/skills`, and the shared `.agents/skills` and `.agent/skills` directories up to the repository root. At home, Pi and OMP use `~/.pi/agent/skills` and `~/.omp/agent/skills`. Each name appears once. The closest project directory wins, then the active harness within that directory.
+Moshpit looks for `SKILL.md` files in the project or worktree and in your user directories on the server. It searches `.claude/skills`, `.codex/skills`, `.pi/skills`, `.omp/skills`, and the shared `.agents/skills` and `.agent/skills` directories up to the repository root. At home, Pi and OMP use `~/.pi/agent/skills` and `~/.omp/agent/skills`. Each name appears once. The closest project directory wins, then the active harness within that directory.
 
-Pit keeps `$name` in chat history. It uses native skill references when available and gives the agent the matching file path for skills from another tool. You can use OMP skills in any of the three chat harnesses.
+Moshpit keeps `$name` in chat history. It uses native skill references when available and gives the agent the matching file path for skills from another tool. You can use OMP skills in any of the three chat harnesses.
 
 ### New session
 
@@ -115,7 +117,7 @@ Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. 
 
 **Harness** shows your three most recent distinct harness and model pairs, newest first. Each uses the thinking level from its latest chat. Click a pair or use `←` and `→` to select it. Press `Enter` to move to **Worktree**.
 
-Select **Add** at the end of the row or press `+` to open **Pit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
+Select **Add** at the end of the row or press `+` to open **Moshpit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
 
 The **Model** row shows only names that fit. Select **[see all]** to search the full list, or start typing a model or provider name. `/` also opens search. Use `↑` and `↓` to move through matches and `Enter` to select one. `Ctrl+U` clears the search. `Esc` keeps the current model.
 
@@ -127,11 +129,11 @@ In **Project**, choose **+ Add project** or press `a`. Type or paste an existing
 
 Use `↑` or `↓` to highlight a folder, then press `Enter` or `Tab` to open it and fill in the path. Clicking a folder does the same. Keep browsing or press `Enter` again to save and select the current directory. If no folder is highlighted, `Enter` saves and selects the path as typed.
 
-Paths are read on the Pit server, including over SSH. `~` means the server user's home. Relative paths start in the directory where you launched this client.
+Paths are read on the Moshpit server, including over SSH. `~` means the server user's home. Relative paths start in the directory where you launched this client.
 
 Press `Enter` or `Space` on **Worktree** to toggle the checkbox. To create the session, click **Start** or press `Enter` with **Start** focused. `Esc` returns to your previous chat.
 
-By default the agent runs in the project directory. With **Worktree** enabled, Pit creates a branch named `pit/session-N` at `HEAD` and a sibling worktree under `.<project>-worktrees/session-N`. It leaves that worktree in place for future turns.
+By default the agent runs in the project directory. With **Worktree** enabled, Moshpit creates a branch named `moshpit/session-N` at `HEAD` and a sibling worktree under `.<project>-worktrees/session-N`. It leaves that worktree in place for future turns.
 
 ## Verify
 

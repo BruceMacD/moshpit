@@ -1,4 +1,4 @@
-// Package store persists Pit sessions in SQLite.
+// Package store persists Moshpit sessions in SQLite.
 package store
 
 import (
@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"pit/internal/harness"
-	"pit/internal/session"
+	"moshpit/internal/harness"
+	"moshpit/internal/session"
 
 	_ "modernc.org/sqlite"
 )

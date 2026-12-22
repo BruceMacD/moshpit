@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 func TestFencedCodeInTranscript(t *testing.T) {

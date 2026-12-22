@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"pit/internal/harness"
-	"pit/internal/ipc"
-	"pit/internal/session"
-	"pit/internal/store"
+	"moshpit/internal/harness"
+	"moshpit/internal/ipc"
+	"moshpit/internal/session"
+	"moshpit/internal/store"
 )
 
 type testRunner func(context.Context, harness.Request, func(harness.Event)) error

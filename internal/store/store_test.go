@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 func openTestStore(t *testing.T) *Store {

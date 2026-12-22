@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	uv "github.com/charmbracelet/ultraviolet"
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 func TestTranscriptFadesOnlyClippedEdges(t *testing.T) {

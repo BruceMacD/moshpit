@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"pit/internal/session"
+	"moshpit/internal/session"
 
 	"github.com/charmbracelet/x/ansi"
 )

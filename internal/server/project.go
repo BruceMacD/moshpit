@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"pit/internal/session"
+	"moshpit/internal/session"
 )
 
 func (s *server) registerProject(path string) (session.Project, bool) {

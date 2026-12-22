@@ -1,7 +1,7 @@
 package harness
 
 import (
-	"pit/internal/session"
+	"moshpit/internal/session"
 
 	"bytes"
 	"context"
@@ -19,7 +19,7 @@ const titleInstructions = `Name a coding chat. The user message is a JSON string
 // Title uses a separate, ephemeral invocation. Never resume the user's session
 // or run in their project, and never forward title events to the transcript.
 func (Local) Title(ctx context.Context, agent int, provider, prompt string) string {
-	dir, err := os.MkdirTemp("", "pit-title-*")
+	dir, err := os.MkdirTemp("", "moshpit-title-*")
 	if err != nil {
 		return ""
 	}
