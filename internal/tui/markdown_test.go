@@ -117,7 +117,7 @@ func TestLocalCopyFeedback(t *testing.T) {
 		err  error
 		want string
 	}{{nil, "Copied code"}, {errors.New("unavailable"), "Copy failed: unavailable"}} {
-		m.copyFeedback = &copyFeedback{chatID: m.chat().ID}
+		m.copyFeedback = &copyFeedback{chatID: m.chat().ID, success: "Copied code"}
 		updated, _ := m.Update(copyResult{m.copyFeedback, tc.err})
 		if got := plainRows(updated.(model))[m.statusY()]; !strings.Contains(got, tc.want) {
 			t.Fatalf("expected %q in the footer: %q", tc.want, got)

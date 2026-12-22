@@ -83,6 +83,7 @@ type model struct {
 	searchReturn     focus
 	expanded         bool
 	draggingSidebar  bool
+	selection        textSelection
 	notice           string
 	copyFeedback     *copyFeedback
 	outbox           []session.Command
@@ -207,6 +208,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.ColorProfileMsg:
 		m.lowColor = msg.Profile < colorprofile.ANSI256
 	case tea.WindowSizeMsg:
+		m.selection = textSelection{}
+		m.draggingSidebar = false
 		m.width, m.height = msg.Width, msg.Height
 		m.resizeSidebar(m.sidebarWidth)
 	case tea.PasteMsg:
@@ -222,11 +225,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.openModelSearch(text)
 			}
 		} else if len(m.chats) > 0 && m.focus == focusComposer && !m.dialogOpen() {
+			m.selection.deleteDraft(m.chat())
 			m.chat().insert(msg.Content)
 			m.chat().Scroll = session.Latest
 			m.matchSkills()
 		}
+		m.selection = textSelection{}
 	case tea.KeyPressMsg:
+		if m.selection.down || m.selection.active() {
+			var handled bool
+			if handled, cmd = m.handleSelectionKey(msg); handled {
+				break
+			}
+		}
 		if msg.String() == "ctrl+k" && !m.dialogOpen() && m.focus != focusSearch && m.showConversation() {
 			cmd = m.copyCode()
 			return m, cmd
@@ -268,6 +279,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		typing := m.typingTitles != nil
 		m.apply(msg)
+		if after := m.preferences(); before.id != after.id || before.draft != after.draft {
+			m.selection = textSelection{}
+		}
 		if !typing && m.typingTitles != nil {
 			cmd = tickTitles()
 		}
@@ -276,7 +290,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.err != nil {
 				cmd = f.finish("Copy failed: " + msg.err.Error())
 			} else {
-				cmd = f.finish("Copied code")
+				cmd = f.finish(f.success)
 			}
 		}
 	case copyExpired:
@@ -284,14 +298,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.copyFeedback = nil
 		}
 	case tea.MouseClickMsg:
-		m.handleMouseClick(msg.Mouse())
+		m.mouseDown(msg.Mouse())
 	case tea.MouseMotionMsg:
-		if m.draggingSidebar && msg.Button == tea.MouseLeft {
-			m.resizeSidebar(msg.X + 1)
+		if msg.Button == tea.MouseLeft {
+			if m.draggingSidebar {
+				m.resizeSidebar(msg.X + 1)
+			} else {
+				m.extendSelection(msg.Mouse())
+			}
 		}
 	case tea.MouseReleaseMsg:
-		m.draggingSidebar = false
+		m.mouseUp(msg.Mouse())
 	case tea.MouseWheelMsg:
+		m.selection = textSelection{}
 		m.handleMouseWheel(msg.Mouse())
 	}
 
@@ -503,7 +522,12 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	case "esc":
 		if chat.Status == "working" {
 			m.cancelAgent()
-		} else if m.replySuffix() != "" {
+			return false
+		}
+		chat.Draft, chat.Cursor = "", 0
+		m.skills = nil
+		// Clearing a nonmatching draft can reveal the suggestion again.
+		if m.replySuffix() != "" {
 			m.dismissReply()
 		}
 		return false
@@ -846,13 +870,6 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 		}
 		m.skills = nil
 	}
-	if !m.narrow() && m.showSidebar() {
-		distance := mouse.X - m.sidebarWidth + 1
-		if distance >= -1 && distance <= 1 && mouse.Y < m.statusY() {
-			m.draggingSidebar = true
-			return
-		}
-	}
 	if m.form.open && mouse.X >= m.conversationX() {
 		m.clickWelcome(mouse.X, mouse.Y)
 		return
@@ -912,6 +929,8 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 	m.focus = focusComposer
 	if y := m.composerInputY(); y < transcriptTop || y > m.paneBottom() {
 		m.chat().Scroll = session.Latest
+	} else if mouse.Y == y {
+		m.chat().Cursor = m.composerOffset(mouse.X)
 	}
 }
 

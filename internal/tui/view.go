@@ -169,10 +169,7 @@ func (m model) dialogOpen() bool {
 	return m.form.open || m.showHelp || m.showNotifications || m.showQuit || m.showDelete
 }
 
-func (m model) View() tea.View {
-	if m.width == 0 || m.height == 0 {
-		return tea.View{AltScreen: true, MouseMode: tea.MouseModeCellMotion}
-	}
+func (m model) renderCanvas() *canvas {
 	c := newCanvas(m.width, m.height, m.theme)
 	if m.showSidebar() {
 		m.sidebar(c)
@@ -187,7 +184,9 @@ func (m model) View() tea.View {
 		c.frame(0, m.sidebarRight(), m.statusY())
 		c.frame(m.conversationX(), m.width, m.statusY())
 	}
-	if !m.form.open || m.showSidebar() || m.notice != "" {
+	if f := m.copyFeedback; m.form.open && f != nil && f.chatID == m.preferences().id && f.notice != "" {
+		c.put(m.statusY(), 0, " "+f.notice, "notice", m.width, 0)
+	} else if !m.form.open || m.showSidebar() || m.notice != "" {
 		m.statusBar(c)
 	}
 	if m.form.picking && m.form.field != projectField {
@@ -205,10 +204,24 @@ func (m model) View() tea.View {
 	if m.showDelete {
 		m.deleteView(c)
 	}
+	return c
+}
+
+func (m model) View() tea.View {
+	if m.width == 0 || m.height == 0 {
+		return tea.View{AltScreen: true, MouseMode: tea.MouseModeCellMotion}
+	}
+	c := m.renderCanvas()
+	if m.selection.active() {
+		m.selection.draw(c)
+	}
 	view := tea.NewView(c.String())
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
 	view.WindowTitle = "Moshpit"
+	if m.selection.active() {
+		return view
+	}
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
 		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), sidebarSearchY)
@@ -664,7 +677,7 @@ func (m model) composer(c *canvas) {
 		placeholder = "Message…"
 		role = "muted"
 	}
-	start := byteOffsetForCell(chat.Draft, max(0, runewidth.StringWidth(chat.Draft[:chat.Cursor])-available+1))
+	start := m.composerStart(available)
 	visible := placeholder
 	if chat.Draft != "" {
 		visible = chat.Draft[start:]
@@ -680,7 +693,7 @@ func (m model) composer(c *canvas) {
 		}
 	}
 	c.band(inputY, x, inputX, fit(visible, available, chat.Draft == ""), role)
-	c.inputX = inputX + runewidth.StringWidth(chat.Draft[start:chat.Cursor])
+	c.inputX = inputX + ansi.StringWidth(chat.Draft[start:chat.Cursor])
 	if suffix != "" {
 		room := available - (c.inputX - inputX)
 		c.put(inputY, c.inputX, fit(suffix, room, true), "inputMuted", room, 0)
@@ -693,6 +706,21 @@ func (m model) composer(c *canvas) {
 }
 
 const composerInset = 2
+
+func (m model) composerStart(available int) int {
+	c := m.chat()
+	before := c.Draft[:c.Cursor]
+	return byteOffsetForCell(before, ansi.StringWidth(before)-available+1)
+}
+
+// Map a screen column back into the same slice of the draft the composer drew.
+func (m model) composerOffset(x int) int {
+	_, inner := m.conversationLayout()
+	available := max(1, inner-2*composerInset)
+	start := m.composerStart(available)
+	visible := fit(m.chat().Draft[start:], available, false)
+	return start + byteOffsetForCell(visible, x-m.composerInputX())
+}
 
 func (m model) composerInputX() int {
 	margin, _ := m.conversationLayout()
@@ -750,6 +778,8 @@ func (m model) statusBar(c *canvas) {
 		hint = "Enter Send   Tab Chats"
 		if m.chat().Status == "working" {
 			hint = "Esc Cancel   Tab Chats"
+		} else if m.chat().Draft != "" {
+			hint = "Enter Send   Esc Clear   Tab Chats"
 		}
 	case focusSearch:
 		hint = "Enter Open   Esc Cancel"
@@ -780,7 +810,7 @@ func (m model) statusBar(c *canvas) {
 		hint = m.notice
 	}
 	if m.replySuffix() != "" {
-		hint = fittingHint(width-runewidth.StringWidth(label)-1, "→ Accept   Tab Chats", "→ Accept")
+		hint = fittingHint(width-runewidth.StringWidth(label)-1, "→ Accept   Esc Clear   Tab Chats", "→ Accept   Tab Chats", "→ Accept")
 	}
 	if s := m.skills; s != nil {
 		if s.loading {
@@ -972,10 +1002,12 @@ var helpEntries = []helpEntry{
 	{"Tab", "Switch between chat list and conversation"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
-	{"→ at end", "Fill in the suggested reply. Esc hides it."},
+	{"→ at end", "Fill in the suggested reply"},
+	{"Esc (composer)", "Clear the draft and suggestion when idle"},
 	{"$ in composer", "Find skills, then Tab or Enter to insert"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
+	{"Cmd+C / Ctrl+C", "Copy selected text. Esc clears the selection."},
 	{"Ctrl+K", "Copy the last code block at or above the viewport"},
 	{"/quit-all", "Stop all agents, the server and every UI"},
 	{"Esc", "Close a dialog"}, {"q / Esc (list)", "Quit"},
@@ -1105,15 +1137,11 @@ func wrapPrefixed(prefix, text string, width int) []string {
 }
 
 func byteOffsetForCell(text string, cell int) int {
-	if cell <= 0 {
-		return 0
+	offset := 0
+	for cell > 0 && offset < len(text) {
+		cluster, width := ansi.FirstGraphemeCluster(text[offset:], ansi.GraphemeWidth)
+		offset += len(cluster)
+		cell -= width
 	}
-	width := 0
-	for offset, r := range text {
-		if width >= cell {
-			return offset
-		}
-		width += runewidth.RuneWidth(r)
-	}
-	return len(text)
+	return offset
 }
