@@ -107,7 +107,6 @@ func newModel(project string, initial session.Event, colors palette) model {
 	state := initial.State
 	m := model{projects: state.Projects, installed: initial.Installed,
 		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, spinnerTime: time.Now(), theme: newTheme(colors),
-		models: [session.AgentCount][]string{session.Claude: {"Sonnet", "Opus", "Haiku"}},
 	}
 	for i, p := range m.projects {
 		if p.Path == project {
@@ -147,6 +146,64 @@ func namedModel(name string) bool {
 func (m *model) addModel(agent int, name string) {
 	if namedModel(name) && !slices.Contains(m.models[agent], name) {
 		m.models[agent] = append(m.models[agent], name)
+	}
+}
+
+func (m *model) modelLabel(agent int, id string) string {
+	if agent == session.Claude && m.claudeLabels[id] != "" {
+		return m.claudeLabels[id]
+	}
+	return id
+}
+
+// Resolve old shortcuts only for new sessions. An existing chat keeps the
+// exact model it was started with, including a floating alias.
+func (m *model) recentModel(agent int, name string) string {
+	if agent == session.Claude {
+		if id := m.claudeAliases[strings.ToLower(name)]; id != "" {
+			return id
+		}
+	}
+	return name
+}
+
+// The form may already reference models from history when discovery finishes.
+// Put the CLI's default first without changing the user's active selection.
+func (m *model) applyClaudeCatalog(e session.Event) {
+	m.claudeAliases, m.claudeLabels = e.ModelAliases, e.ModelLabels
+	old := m.models[session.Claude]
+	m.models[session.Claude] = nil
+	for _, id := range e.Models {
+		m.addModel(session.Claude, id)
+	}
+	if len(old) == 0 {
+		return
+	}
+	indices := make([]int, len(old))
+	for i, name := range old {
+		name = m.recentModel(session.Claude, name)
+		m.addModel(session.Claude, name)
+		indices[i] = slices.Index(m.models[session.Claude], name)
+	}
+	f := &m.form
+	if f.agent == session.Claude {
+		f.model = indices[f.model]
+		if f.picking && f.field == modelField && f.query == "" {
+			f.choice = indices[f.choice]
+		}
+	}
+	if f.previous != nil && f.previous.agent == session.Claude {
+		f.previous.model = indices[f.previous.model]
+	}
+	recent := f.recent
+	f.recent = recent[:0]
+	for _, pair := range recent {
+		if pair.agent == session.Claude {
+			pair.model = indices[pair.model]
+		}
+		if f.pairIndex(pair) < 0 {
+			f.recent = append(f.recent, pair)
+		}
 	}
 }
 
@@ -219,8 +276,16 @@ func (m *model) apply(e session.Event) {
 		}
 	case session.Catalog:
 		start := len(m.models[e.Agent])
-		for _, name := range e.Models {
-			m.addModel(e.Agent, name)
+		if e.Agent == session.Claude && (len(e.ModelAliases) > 0 || len(e.ModelLabels) > 0) {
+			m.applyClaudeCatalog(e)
+			start = 0
+			if m.form.agent == e.Agent && m.form.query != "" {
+				m.form.matches, m.form.choice = nil, 0
+			}
+		} else {
+			for _, name := range e.Models {
+				m.addModel(e.Agent, name)
+			}
 		}
 		if m.form.previous != nil && m.form.agent == e.Agent && len(m.models[e.Agent]) > start {
 			m.fitModels()

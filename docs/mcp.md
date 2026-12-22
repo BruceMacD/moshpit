@@ -23,7 +23,7 @@ Use numeric Moshpit session IDs from `list_sessions`. A **receipt** is the pair 
 | `get_session` | `session_id` | The same fields as `whoami` for a visible session. A parent ID of zero means a top-level session. |
 | `read_session` | `session_id`, optional `limit` and `offset` | Prompts and assistant messages in chronological order. Skip `offset` newest messages first. Default 10, maximum 50. Each entry is clipped at 8 KiB. Check `has_more` for older pages. |
 | `list_harnesses` | None | Locally installed harnesses, thinking levels, steering support and whether the caller can create a child. Installation does not guarantee sign-in. |
-| `list_models` | `harness` | Claude aliases or the Codex or Pi catalog in the caller's directory. |
+| `list_models` | `harness` | Model IDs from the selected CLI in the caller's directory. Claude Code falls back to Sonnet, Opus and Haiku aliases if discovery fails. |
 | `send_message` | `session_id` and `text`, optional `wait` and `timeout_secs` | Start another idle session's next turn. Return session metadata and a receipt. |
 | `create_session` | `prompt` and optional settings below | Start a child. Return its metadata, directory and first receipt. |
 | `wait_for_turn` | `session_id` and `run_id`, optional `timeout_secs` | Collect the status and final assistant message for a turn you sent. Replies are clipped at 64 KiB. |

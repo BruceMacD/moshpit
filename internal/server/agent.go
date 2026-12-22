@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"moshpit/internal/harness"
 	"moshpit/internal/session"
@@ -70,6 +71,7 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	}
 	s.state.LastRunID++
 	c.RunID, c.Status, c.Unread = s.state.LastRunID, "working", false
+	c.Suggestion = ""
 	c.RunStartedAt = time.Now().UTC()
 	if sender == 0 {
 		c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
@@ -94,6 +96,7 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 		*c = prev
 		return err
 	}
+	s.cancelPrediction(c.ID)
 	if fresh {
 		// The first prompt can arrive without a preceding draft. Its
 		// one-message transcript is also the entire delta for its author.
@@ -117,52 +120,104 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 		Directory: c.Directory(), SessionID: c.SessionID,
 		MCP: &harness.MCP{Socket: s.socket, Token: r.token},
 	}
+	s.workers.Go(func() { s.runAgent(r, runID, req, sender == 0) })
+	return nil
+}
+
+func (s *server) runAgent(r *run, runID int, req harness.Request, suggestions bool) {
+	defer r.cancel()
+	events := make(chan harness.Event, 128)
+	drained := make(chan struct{})
 	s.workers.Go(func() {
-		defer cancel()
-		events := make(chan harness.Event, 128)
-		var result error
-		s.workers.Go(func() {
-			defer close(events)
-			emit := func(event harness.Event) {
-				select {
-				case events <- event:
-				case <-ctx.Done():
-				}
-			}
-			req.Approve = func(detail string) bool {
-				emit(harness.Event{Kind: "approval", Text: detail})
-				select {
-				case yes := <-r.reply:
-					return yes
-				case <-ctx.Done():
-					return false
-				}
-			}
-			result = s.runner.Run(ctx, req, emit)
-			if ctx.Err() != nil {
-				result = ctx.Err()
-			}
-		})
+		defer close(drained)
 		for first := range events {
 			batch := collect(first, events)
 			if !s.post(func() {
 				if s.runs[runID] == r {
-					s.apply(s.chat(id), batch)
+					s.apply(s.chat(r.chatID), batch)
 				}
 			}) {
 				return
 			}
 		}
+	})
+	emit := func(event harness.Event) {
+		select {
+		case events <- event:
+		case <-r.ctx.Done():
+		}
+	}
+	req.Approve = func(detail string) bool {
+		emit(harness.Event{Kind: "approval", Text: detail})
+		select {
+		case yes := <-r.reply:
+			return yes
+		case <-r.ctx.Done():
+			return false
+		}
+	}
+	// Drain the final text before advertising completion. A native prediction
+	// can then use the same process while the chat is already available.
+	finished := false
+	finish := func(err error, predicting bool) {
+		finished = true
+		close(events)
+		<-drained
+		if r.ctx.Err() != nil {
+			err = r.ctx.Err()
+		}
 		s.post(func() {
 			if s.runs[runID] != r {
 				return
 			}
+			if predicting && err == nil {
+				s.predictions[r.chatID] = r
+			}
 			delete(s.runs, runID)
-			s.finish(s.chat(id), result)
+			s.finish(s.chat(r.chatID), err)
 			close(r.changed)
 		})
+	}
+	if suggestions {
+		req.Suggest = func(read func() string) {
+			finish(nil, true)
+			s.readPrediction(r, read)
+		}
+	}
+	if err := s.runner.Run(r.ctx, req, emit); !finished {
+		finish(err, false)
+	}
+}
+
+func (s *server) readPrediction(r *run, read func() string) {
+	var text string
+	if r.ctx.Err() == nil {
+		timer := time.AfterFunc(10*time.Second, r.cancel)
+		text = strings.TrimSpace(read())
+		timer.Stop()
+	}
+	if r.ctx.Err() != nil || len(text) > 512 || strings.HasPrefix(text, "/") ||
+		strings.IndexFunc(text, func(c rune) bool { return !unicode.IsPrint(c) }) >= 0 {
+		text = ""
+	}
+	s.post(func() {
+		if s.predictions[r.chatID] != r {
+			return
+		}
+		delete(s.predictions, r.chatID)
+		if text != "" {
+			c := s.chat(r.chatID)
+			c.Suggestion = text
+			s.changed(c, "")
+		}
 	})
-	return nil
+}
+
+func (s *server) cancelPrediction(id int) {
+	if r := s.predictions[id]; r != nil {
+		r.cancel()
+		delete(s.predictions, id)
+	}
 }
 
 // Limit redraws and IPC to frame-sized batches, even under token bursts.

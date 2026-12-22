@@ -55,17 +55,19 @@ type Event struct {
 	State     *State `json:",omitempty"`
 	Installed [AgentCount]bool
 	// Changed carries metadata plus only the new message fragments.
-	Chat    *Chat    `json:",omitempty"`
-	ID      int      `json:",omitempty"`
-	Self    bool     `json:",omitempty"`
-	Agent   int      `json:",omitempty"`
-	Models  []string `json:",omitempty"`
-	Path    string   `json:",omitempty"`
-	Dirs    []string `json:",omitempty"`
-	Skills  []Skill  `json:",omitempty"`
-	Project *Project `json:",omitempty"`
-	Notice  string   `json:",omitempty"`
-	Failed  *Command `json:",omitempty"`
+	Chat         *Chat             `json:",omitempty"`
+	ID           int               `json:",omitempty"`
+	Self         bool              `json:",omitempty"`
+	Agent        int               `json:",omitempty"`
+	Models       []string          `json:",omitempty"`
+	ModelLabels  map[string]string `json:",omitempty"`
+	ModelAliases map[string]string `json:",omitempty"`
+	Path         string            `json:",omitempty"`
+	Dirs         []string          `json:",omitempty"`
+	Skills       []Skill           `json:",omitempty"`
+	Project      *Project          `json:",omitempty"`
+	Notice       string            `json:",omitempty"`
+	Failed       *Command          `json:",omitempty"`
 }
 
 // Append coalesces successive deltas without conflating distinct tool calls.

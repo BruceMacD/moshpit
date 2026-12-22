@@ -99,6 +99,7 @@ type Chat struct {
 	Worktree     string
 	Status       string
 	Messages     []Message
+	Suggestion   string `json:",omitempty"` // Live suggestion for this run, separate from saved drafts.
 	Draft        string
 	Cursor       int
 	Scroll       int

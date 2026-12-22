@@ -58,9 +58,10 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			s.workers.Go(func() {
 				ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 				defer cancel()
-				models, err := harness.Models(ctx, cmd.Agent, project.Path)
+				catalog, err := harness.DiscoverModels(ctx, cmd.Agent, project.Path)
 				s.post(func() {
-					event := session.Event{Kind: session.Catalog, Agent: cmd.Agent, Models: models}
+					event := session.Event{Kind: session.Catalog, Agent: cmd.Agent, Models: catalog.IDs,
+						ModelLabels: catalog.Labels, ModelAliases: catalog.Aliases}
 					if err != nil {
 						event.Notice = err.Error()
 					}
@@ -314,6 +315,7 @@ func (s *server) delete(c *session.Chat) error {
 		return err
 	}
 	s.cancelTitle(id)
+	s.cancelPrediction(id)
 	if r := s.runs[runID]; r != nil {
 		r.cancel()
 		delete(s.runs, runID)

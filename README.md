@@ -46,7 +46,7 @@ The sidebar, chat and footer use your terminal background. Sent messages are sli
 | [Codex](https://developers.openai.com/codex/app-server/) | `codex app-server` with JSON-RPC over stdio | Thread ID |
 | [Pi](https://pi.dev/docs/latest/rpc) | `pi --mode rpc` with newline-delimited JSON | Native session file |
 
-New chats use the CLI and model shown in **Harness**. Claude offers Sonnet, Opus, and Haiku. Moshpit loads Codex and Pi models from their CLIs as needed. If no models appear, check the CLI's setup and select **Retry**. Each turn starts a local CLI in the selected project or worktree.
+New chats use the CLI and model shown in **Harness**. Moshpit loads available models from each CLI. Claude Code supplies versioned names and model IDs through its `initialize` response. Search by either in **[see all]**. New chats save the exact ID you choose. If Claude Code cannot report its models, Moshpit offers the Sonnet, Opus and Haiku aliases. If no models appear, check the CLI's setup and select **Retry**. Each turn starts a local CLI in the selected project or worktree.
 
 The CLI's own permissions apply. When Claude asks to use a tool, Codex requests a command or file change, or Pi asks for confirmation, open the chat and use `Ctrl+Y` to allow once or `Ctrl+N` to decline. Other interactive questions are declined or cancelled. Tools that the CLI already permits can run without a prompt.
 
@@ -95,9 +95,10 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | Scroll wheel or swipe | Scroll the conversation |
 | Click outside a dialog | Close it |
 | `i` or `Enter` | Edit the composer |
+| `→` at the end of the draft | Accept the visible suggested reply and keep editing |
 | `$` in the composer | Find a skill. Move with `↑` or `↓`, insert with `Tab` or `Enter`, or dismiss with `Esc`. |
 | `Enter` in the composer | Send the prompt to this chat’s harness |
-| `Esc` in the composer or conversation | Cancel the active turn. Keep focus in the chat when idle. |
+| `Esc` in the composer or conversation | Dismiss a suggestion or cancel the active turn. Keep focus in the chat when idle. |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |
@@ -108,6 +109,18 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `/quit-all`, then `Enter` | Stop all runs, the server and every attached UI |
 
 Deleting a chat stops its active run and removes the transcript, draft, and resume link from Moshpit. Project files, Git worktrees, and the agent CLI’s own history stay in place. Deleting the last chat brings back the welcome screen.
+
+### Suggested replies
+
+After a reply, the harness may suggest what to ask next. Moshpit shows the suggestion in muted text in the focused composer. Start typing a matching prefix to see just the remaining text. Press `→` at the end to fill it in, edit it, then press `Enter` to send. Inside a draft, `→` still moves the cursor. Typing something different hides the suggestion. `Esc` dismisses it for that turn and `Tab` still returns to Chats.
+
+Until you accept a suggestion, it stays out of your draft and chat history. You can send a new prompt immediately, even while the harness is generating a suggestion.
+
+Moshpit uses only native predictions for turns you start in the terminal. Native predictions can count toward provider usage.
+
+- **Claude Code** can [skip the first turn, short conversations and prompts with a cold cache](https://code.claude.com/docs/en/interactive-mode#when-claude-code-skips-suggestions). Try a follow-up in the same chat. Leave the composer focused and empty after the answer. If Claude sends a prediction, the footer shows `→ Accept`.
+- **Codex** support depends on its experimental `thread/prediction/request` API. Codex 0.179.0 advertises the method but returns “not implemented yet”.
+- **Pi** has no equivalent in its [RPC interface](https://docs.earendil.com/pi/latest/rpc).
 
 ### Skills
 

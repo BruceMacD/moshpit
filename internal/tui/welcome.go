@@ -40,10 +40,14 @@ func (m *model) openForm() {
 		if c == nil {
 			break
 		}
-		m.addModel(c.Agent, c.Model)
+		name := m.recentModel(c.Agent, c.Model)
+		m.addModel(c.Agent, name)
+		if c.Agent == session.Claude {
+			m.requestModels(c.Agent)
+		}
 		f.recent = append(f.recent, combo{
 			agent:    c.Agent,
-			model:    slices.Index(m.models[c.Agent], c.Model),
+			model:    slices.Index(m.models[c.Agent], name),
 			thinking: max(0, slices.Index(session.ThinkingLevels[c.Agent], c.Thinking)),
 		})
 	}
@@ -76,8 +80,9 @@ func (m *model) recentHarnesses() (recent [recentLimit]*chat) {
 		if pos == len(recent) {
 			continue
 		}
+		name := m.recentModel(c.Agent, c.Model)
 		dup := slices.IndexFunc(recent[:], func(other *chat) bool {
-			return other != nil && other.Agent == c.Agent && other.Model == c.Model
+			return other != nil && other.Agent == c.Agent && m.recentModel(other.Agent, other.Model) == name
 		})
 		if dup < 0 {
 			dup = len(recent) - 1
@@ -122,7 +127,7 @@ func (f *sessionForm) move(direction int, wrap bool) {
 }
 
 func (m *model) requestModels(agent int) {
-	if agent != session.Claude && m.installed[agent] && !m.catalogRequested[agent] {
+	if m.installed[agent] && !m.catalogRequested[agent] {
 		m.catalogRequested[agent] = true
 		m.queue(session.Command{Kind: session.Discover, Agent: agent, Path: m.projects[m.form.project].Path})
 	}
@@ -699,7 +704,7 @@ func (m *model) welcomeRecents(c *canvas, l welcomeLayout) {
 		name := agent.Mark + " " + agent.Name
 		detail := m.modelStatus(pair.agent)
 		if models := m.models[pair.agent]; len(models) > 0 {
-			detail = models[pair.model]
+			detail = m.modelLabel(pair.agent, models[pair.model])
 		}
 		if level := pair.thinkingLevel(); level != "" {
 			if text := detail + " · " + thinkingLabel(level); ansi.StringWidth(text) < width {
@@ -739,7 +744,7 @@ func (m *model) fitModels() {
 	left, right := m.welcomeLayout().modelBounds()
 	const gap = 2
 	room := right - left
-	selected := models[f.model]
+	selected := m.modelLabel(f.agent, models[f.model])
 	width := ansi.StringWidth(selected)
 	if width <= room {
 		room -= width + gap
@@ -752,6 +757,7 @@ func (m *model) fitModels() {
 		if i == f.model {
 			continue
 		}
+		name = m.modelLabel(f.agent, name)
 		w := ansi.StringWidth(name)
 		if w <= room {
 			f.modelItems = append(f.modelItems, stripItem{index: i, label: name, width: w})

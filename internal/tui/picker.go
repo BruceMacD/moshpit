@@ -41,7 +41,7 @@ func (m *model) matchModels(start int) {
 	f := &m.form
 	query := strings.ToLower(f.query)
 	for i, name := range m.models[f.agent][start:] {
-		if strings.Contains(strings.ToLower(name), query) {
+		if strings.Contains(strings.ToLower(name), query) || strings.Contains(strings.ToLower(m.modelLabel(f.agent, name)), query) {
 			f.matches = append(f.matches, start+i)
 		}
 	}
@@ -326,7 +326,11 @@ func (m model) pickerView(c *canvas) {
 		} else if f.field == thinkingField {
 			label = thinkingLabel(session.ThinkingLevels[f.agent][i])
 		} else {
-			label = m.models[f.agent][f.modelIndex(i)]
+			id := m.models[f.agent][f.modelIndex(i)]
+			label = m.modelLabel(f.agent, id)
+			if label != id && ansi.StringWidth(label)+ansi.StringWidth(id)+4 <= width {
+				label += "  " + id
+			}
 		}
 		prefix, role := "  ", "text"
 		if i == f.choice {

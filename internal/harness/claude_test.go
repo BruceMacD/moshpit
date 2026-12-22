@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"moshpit/internal/session"
 )
 
 func TestReadClaudeStreamNormalizesEvents(t *testing.T) {
@@ -53,6 +55,56 @@ func TestClaudeModelAliases(t *testing.T) {
 	for name, want := range map[string]string{"Sonnet 4.6": "sonnet", "Opus 4.6": "opus", "Haiku 4.5": "haiku", "custom": "custom"} {
 		if got := claudeModel(name); got != want {
 			t.Errorf("claudeModel(%q) = %q, want %q", name, got, want)
+		}
+	}
+	for _, id := range []string{"claude-opus-5-5[1m]", "Opus 5.5", "Haiku-custom", "SonnetCustom"} {
+		if got := claudeModel(id); got != id {
+			t.Errorf("rewrote model %q as %q", id, got)
+		}
+	}
+}
+
+func TestClaudeCatalog(t *testing.T) {
+	dir := fixtureCLI(t, "claude", `
+test "$CLAUDE_CODE_AUTO_CONNECT_IDE" = 0
+read -r request
+printf '%s' "$request" > request
+cat <<'EVENTS'
+{"type":"system","subtype":"init"}
+{"type":"control_response","response":{"request_id":"unrelated","subtype":"error","error":"skip this"}}
+{"type":"control_response","response":{"request_id":"moshpit-models","subtype":"success","response":{"models":[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5"},{"value":"default","resolvedModel":"claude-opus-5-5[1m]","displayName":"Default (recommended)"},{"value":"opus[1m]","resolvedModel":"claude-opus-5-5[1m]","displayName":"Opus 5.5 (1M)"},{"value":"vendor/custom"},{"value":""}]}}}
+EVENTS
+`)
+	got, err := DiscoverModels(t.Context(), session.Claude, dir)
+	want := []string{"claude-opus-5-5[1m]", "claude-sonnet-5-5", "vendor/custom"}
+	if err != nil || !slices.Equal(got.IDs, want) || got.Labels[want[0]] != "Opus 5.5 (1M)" || got.Aliases["sonnet"] != want[1] {
+		t.Fatalf("catalog: %+v, err: %v", got, err)
+	}
+	args := readFixture(t, dir, "args")
+	for _, flag := range []string{"--no-session-persistence", "--strict-mcp-config", `{"disableAllHooks":true}`} {
+		if !strings.Contains(args, flag) {
+			t.Errorf("missing %q in %s", flag, args)
+		}
+	}
+	var request struct {
+		Type    string
+		Request struct{ Subtype string }
+	}
+	if json.Unmarshal([]byte(readFixture(t, dir, "request")), &request) != nil || request.Type != "control_request" || request.Request.Subtype != "initialize" {
+		t.Fatal("model discovery should only send initialize")
+	}
+}
+
+func TestClaudeCatalogFallback(t *testing.T) {
+	for _, output := range []string{
+		`{"type":"control_response","response":{"request_id":"moshpit-models","subtype":"error","error":"not available"}}`,
+		`{"type":"control_response","response":{"request_id":"moshpit-models","subtype":"success","response":{"models":[{"value":"default"}]}}}`,
+		"unexpected output",
+	} {
+		dir := fixtureCLI(t, "claude", "read -r request\necho '"+output+"'")
+		ids, err := Models(t.Context(), session.Claude, dir)
+		if err != nil || !slices.Equal(ids, []string{"Sonnet", "Opus", "Haiku"}) {
+			t.Fatalf("fallback: %q, %v", ids, err)
 		}
 	}
 }

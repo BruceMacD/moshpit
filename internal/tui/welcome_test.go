@@ -946,6 +946,59 @@ func TestTypingBeforeCatalogArrives(t *testing.T) {
 	}
 }
 
+func TestClaudeDiscoveryAndSelection(t *testing.T) {
+	const opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
+	catalog := session.Event{
+		Kind: session.Catalog, Agent: session.Claude, Models: []string{opus, sonnet},
+		ModelAliases: map[string]string{"opus": opus, "sonnet": sonnet},
+		ModelLabels:  map[string]string{opus: "Opus 5.5", sonnet: "Sonnet 5.5"},
+	}
+	newClaude := func(chats ...session.Chat) model {
+		state := &session.State{Projects: []session.Project{{Name: "repo", Path: "/repo"}}, Chats: chats, SidebarWidth: 34}
+		m := resized(newModel("/repo", session.Event{State: state, Installed: [session.AgentCount]bool{session.Claude: true}}, defaultPalette), 120, 36)
+		if !m.form.open {
+			m.openForm()
+		}
+		return m
+	}
+	m := newClaude()
+	if len(m.outbox) != 1 || m.outbox[0].Kind != session.Discover || m.outbox[0].Agent != session.Claude || m.outbox[0].Path != "/repo" || m.selectedModel() != "" {
+		t.Fatalf("expected Claude discovery: %+v", m.outbox)
+	}
+	press(&m, "+")
+	m.openModelSearch("sonnet 5.5")
+	m.apply(catalog)
+	if m.choiceCount() != 1 || m.selectedModel() != opus || !strings.Contains(strings.Join(plainRows(m), "\n"), "Sonnet 5.5") {
+		t.Fatal("missing CLI default or versioned label during search")
+	}
+	m.filterModels(sonnet)
+	if m.choiceCount() != 1 {
+		t.Fatal("exact Claude model ID was not searchable")
+	}
+	press(&m, "enter")
+	pressApply(&m)
+	pressStart(&m)
+	acceptCreation(t, &m, session.Claude, sonnet, "/repo")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "Claude  /  Sonnet 5.5") {
+		t.Fatal("versioned label missing in chat header")
+	}
+
+	// Model discovery can finish while the editor is open on a saved alias.
+	m = newClaude(session.Chat{ID: 1, Agent: session.Claude, Model: "Sonnet", SessionID: "saved"})
+	press(&m, "+")
+	m.apply(catalog)
+	press(&m, "esc")
+	if m.selectedModel() != sonnet || m.chat().Model != "Sonnet" || len(m.models[session.Claude]) != 2 {
+		t.Fatalf("resolved shortcut and saved chat diverged: %q, %+v", m.selectedModel(), m.chat())
+	}
+	pressStart(&m)
+	acceptCreation(t, &m, session.Claude, sonnet, "/repo")
+	m.openForm()
+	if len(m.form.recent) != 1 {
+		t.Fatal("alias and pinned ID duplicated the same recent model")
+	}
+}
+
 func TestModelSearchTracksCatalogGrowth(t *testing.T) {
 	m := resized(testModel(), 26, 10)
 	m.openForm()

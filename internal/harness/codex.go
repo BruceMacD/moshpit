@@ -71,11 +71,11 @@ func (w wire) codexCall(id int, method string, params object, result any) error 
 	}
 }
 
-func withCodex(ctx context.Context, dir string, isolated bool, fn func(wire) error) error {
+func withCodex(ctx context.Context, dir string, experimental bool, fn func(wire) error) error {
 	return runCLI(ctx, dir, "codex", []string{"app-server"}, func(w wire) error {
 		init := object{"clientInfo": object{"name": "moshpit", "title": "Moshpit", "version": "0.1.0"}}
-		if isolated {
-			// Only title threads need the experimental empty environment list.
+		if experimental {
+			// Used for the title thread's empty environment list and predictions.
 			init["capabilities"] = object{"experimentalApi": true}
 		}
 		if err := w.codexCall(0, "initialize", init, &struct{}{}); err != nil {
@@ -89,8 +89,9 @@ func withCodex(ctx context.Context, dir string, isolated bool, fn func(wire) err
 }
 
 func runCodex(ctx context.Context, req Request, emit func(Event)) error {
-	return withCodex(ctx, req.Directory, false, func(w wire) error {
+	return withCodex(ctx, req.Directory, req.Suggest != nil, func(w wire) error {
 		w.approve = req.Approve
+		w.suggest = req.Suggest
 		method := "thread/start"
 		params := object{"cwd": req.Directory}
 		if req.MCP != nil {
@@ -265,8 +266,44 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 			if p.Turn.Status != "completed" {
 				return fmt.Errorf("turn %s", p.Turn.Status)
 			}
+			if p.Turn.ID != "" {
+				turnID = p.Turn.ID
+			}
+			if w.suggest != nil && turnID != "" {
+				w.suggest(func() string { return w.codexSuggestion(thread, turnID) })
+			}
 			return nil
 		}
+	}
+}
+
+// The RPC response only acknowledges the request. The prediction arrives
+// separately and can precede the acknowledgement.
+func (w wire) codexSuggestion(thread, turn string) string {
+	params := object{"threadId": thread, "sourceTurnId": turn}
+	if w.Encode(object{"id": 3, "method": "thread/prediction/request", "params": params}) != nil {
+		return ""
+	}
+	w.approve = nil
+	for {
+		f, err := w.nextCodex()
+		if err != nil {
+			return ""
+		}
+		if f.Method != "thread/prediction/updated" {
+			continue
+		}
+		var p struct {
+			ThreadID, SourceTurnID string
+			Result                 struct{ Type, Text string }
+		}
+		if json.Unmarshal(f.Params, &p) != nil || p.ThreadID != thread || p.SourceTurnID != turn {
+			continue
+		}
+		if p.Result.Type != "completed" {
+			return ""
+		}
+		return p.Result.Text
 	}
 }
 
