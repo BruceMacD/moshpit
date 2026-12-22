@@ -95,8 +95,18 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 				position = next
 			}
 		}
-		if m.View().Cursor != nil || m.form.field != projectField {
+		view := m.View()
+		if view.Cursor != nil || m.form.field != projectField {
 			t.Fatal("expected initial focus on Project")
+		}
+		l := m.welcomeLayout()
+		buffer := uv.NewScreenBuffer(m.width, m.height)
+		uv.NewStyledString(view.Content).Draw(buffer, buffer.Bounds())
+		for x := range m.width {
+			highlighted := buffer.CellAt(x, l.project).Style.Attrs&uv.AttrReverse != 0
+			if highlighted != (x >= l.x && x < l.x+l.width) {
+				t.Fatalf("wrong Project highlight at column %d for %v", x, size)
+			}
 		}
 		press(&m, "tab")
 		press(&m, "right")
