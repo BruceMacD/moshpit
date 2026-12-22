@@ -96,6 +96,8 @@ func (m *model) completeDir() {
 	d := m.form.dir
 	var path string
 	switch {
+	case d.selected >= 0:
+		path = d.parent + d.matches[d.selected]
 	case d.path == "~" || d.path == "." || strings.HasSuffix(d.path, "/.") || d.path == ".." || strings.HasSuffix(d.path, "/.."):
 		path = d.path + "/"
 	case d.readError != "":
@@ -107,8 +109,6 @@ func (m *model) completeDir() {
 		return
 	case len(d.matches) == 0:
 		return
-	case d.selected >= 0:
-		path = d.parent + d.matches[d.selected]
 	default:
 		// ReadDir sorts by name. The first and last matches bound the
 		// common prefix; compare by rune to avoid splitting UTF-8.
@@ -128,18 +128,18 @@ func (m *model) completeDir() {
 	m.setPath(path, len(path))
 }
 
-func (m *model) addProject() {
+func (m *model) confirmPath() {
 	d := m.form.dir
-	path := d.path
 	if d.selected >= 0 {
-		path = d.parent + d.matches[d.selected]
+		m.completeDir()
+		return
 	}
-	if path == "" {
+	if d.path == "" {
 		d.notice = "Enter a directory path"
 		return
 	}
 	d.saving = true
-	m.queue(session.Command{Kind: session.AddProject, Path: path})
+	m.queue(session.Command{Kind: session.AddProject, Path: d.path})
 }
 
 func (m *model) handlePathKey(key tea.KeyPressMsg) bool {
@@ -153,7 +153,7 @@ func (m *model) handlePathKey(key tea.KeyPressMsg) bool {
 	case "esc":
 		m.form.dir = nil
 	case "enter":
-		m.addProject()
+		m.confirmPath()
 	case "tab":
 		m.completeDir()
 	case "down":
@@ -207,7 +207,7 @@ func (m *model) clickPath(x, y int) {
 		if x < l.x+l.width/2 {
 			m.form.dir = nil
 		} else {
-			m.addProject()
+			m.confirmPath()
 		}
 	case y >= l.y+3 && y < l.y+3+l.rows:
 		d.selected = l.first + y - l.y - 3
@@ -257,7 +257,11 @@ func (m model) pathView(c *canvas) {
 	}
 	bottom := l.y + l.height - 2
 	c.put(bottom, x, "Esc Back", "muted", 8, 0)
-	c.put(bottom, x+w-9, "Enter Add", "accent", 9, 0)
+	action := "Enter Add"
+	if d.selected >= 0 {
+		action = "Enter Open"
+	}
+	c.put(bottom, x+w-len(action), action, "accent", len(action), 0)
 	m.dialogFrame(c, l.rect, " Add project ")
 	m.dialogFooter(c, l.rect, " ↑↓ Select   Tab Complete   ~ Home ", " Tab Complete ")
 }
