@@ -883,7 +883,7 @@ func chevrons(width int) string {
 func (m model) welcomeOption(c *canvas, l welcomeLayout, y, field int, label, value string) {
 	labelRole, valueRole := "muted", "text"
 	if m.welcomeFocus(field) {
-		c.band(y, m.conversationX(), l.x, "❯", "focus")
+		c.put(y, l.x, "❯", "focus", l.width, 0)
 		labelRole, valueRole = "focus", "focus"
 	}
 	c.put(y, l.x+2, label, labelRole, 8, 0)
