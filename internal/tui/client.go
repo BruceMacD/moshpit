@@ -203,8 +203,15 @@ func (m *model) apply(e session.Event) {
 			}
 		}
 	case session.Catalog:
+		start := len(m.models[e.Agent])
 		for _, name := range e.Models {
 			m.addModel(e.Agent, name)
+		}
+		if m.form.previous != nil && m.form.agent == e.Agent && len(m.models[e.Agent]) > start {
+			m.fitModels()
+			if m.form.query != "" {
+				m.matchModels(start)
+			}
 		}
 		m.catalogRequested[e.Agent] = e.Notice == "" && len(m.models[e.Agent]) > 0
 	case session.Created:

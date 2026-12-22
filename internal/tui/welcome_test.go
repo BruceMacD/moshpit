@@ -82,7 +82,7 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			}
 		}
 		screen := strings.Join(rows, "\n")
-		for _, want := range []string{"Pit", "Project", "score", "Harness", "gpt-test", "Worktree", "[+]", "Start"} {
+		for _, want := range []string{"Pit", "Project", "score", "Harness", "Codex", "gpt-test", "Worktree", "Start"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("missing %q at %v\n%s", want, size, screen)
 			}
@@ -137,14 +137,29 @@ func TestRecentHarnessPairs(t *testing.T) {
 	}
 	m.openForm()
 	l := m.welcomeLayout()
-	line := ansi.Cut(plainRows(m)[l.combo], l.x, l.x+l.width)
-	if !strings.Contains(line, "✺ gpt-test · High  ✳ Sonnet  ✳ Opus") || !strings.HasSuffix(line, "[+]") {
-		t.Fatalf("expected newest distinct pairs with latest thinking level: %q", line)
+	rows := plainRows(m)
+	names := ansi.Cut(rows[l.combo], l.x, l.x+l.width)
+	models := ansi.Cut(rows[l.combo+1], l.x, l.x+l.width)
+	if !strings.Contains(rows[l.combo-1], "Harness") || !strings.Contains(models, "gpt-test") || m.form.thinkingLevel() != "high" {
+		t.Fatalf("missing heading or most recent pair: %q / %q", names, models)
 	}
-	press(&m, "tab")
-	press(&m, "right")
+	last := -1
+	for _, pair := range [][2]string{{"✺ Codex", "gpt-test"}, {"✳ Claude", "Sonnet"}, {"✳ Claude", "Opus"}} {
+		before, _, found := strings.Cut(models, pair[1])
+		col := ansi.StringWidth(before)
+		if !found || col <= last || !strings.HasPrefix(ansi.Cut(names, col, l.width), pair[0]) {
+			t.Fatalf("misaligned or out-of-order pair %v: %q / %q", pair, names, models)
+		}
+		last = col
+	}
+	click(&m, l.x+last, l.combo)
+	if m.selectedModel() != "Opus" {
+		t.Fatal("clicking the harness name did not select the pair")
+	}
+	before, _, _ := strings.Cut(models, "Sonnet")
+	click(&m, l.x+ansi.StringWidth(before), l.combo+1)
 	if m.selectedModel() != "Sonnet" || m.form.thinkingLevel() != "" {
-		t.Fatal("first arrow should select Sonnet without changing its level")
+		t.Fatal("clicking the model should select Sonnet without changing its level")
 	}
 	press(&m, "right")
 	if m.selectedModel() != "Opus" {
@@ -183,15 +198,15 @@ func TestCompactRecentHarnessSelection(t *testing.T) {
 	for _, want := range []string{"Sonnet", "gpt-test"} {
 		line := plainRows(m)[l.combo]
 		before, _, found := strings.Cut(line, "›")
-		if !found || !strings.Contains(line, "[+]") {
-			t.Fatalf("missing overflow or detail button: %q", line)
+		if !found {
+			t.Fatalf("missing overflow arrow: %q", line)
 		}
 		click(&m, ansi.StringWidth(before), l.combo)
 		if m.selectedModel() != want {
 			t.Fatalf("expected %s, got %s", want, m.selectedModel())
 		}
 	}
-	click(&m, l.x+l.width-2, l.combo)
+	click(&m, l.x+l.width-2, l.combo+1)
 	if m.form.previous == nil {
 		t.Fatal("detail button was not clickable beside the last pair")
 	}
@@ -256,12 +271,12 @@ func TestModelStrip(t *testing.T) {
 		l := m.welcomeLayout()
 		return ansi.Cut(plainRows(m)[l.model], l.x, l.x+l.width)
 	}
-	check := func(want string, before, after bool) {
+	check := func(want string) {
 		t.Helper()
 		line := row()
 		prefix, _, found := strings.Cut(line, want)
-		if !found || strings.Contains(line, "‹") != before || strings.Contains(line, "›") != after {
-			t.Fatalf("expected %q with overflow left=%t right=%t, got %q", want, before, after, line)
+		if !strings.HasSuffix(line, "[see all]") || !found || strings.ContainsAny(line, "‹›…") {
+			t.Fatalf("expected %q in a fixed row of full names: %q", want, line)
 		}
 		l := m.welcomeLayout()
 		screen := uv.NewScreenBuffer(m.width, m.height)
@@ -273,28 +288,47 @@ func TestModelStrip(t *testing.T) {
 	if !strings.Contains(row(), "gpt-first  gpt-test") {
 		t.Fatalf("expected both models: %q", row())
 	}
-	check("gpt-test", false, false)
+	check("gpt-test")
 	press(&m, "tab")
 	press(&m, "left")
-	check("gpt-first", false, false)
+	check("gpt-first")
 
-	const long = "provider/family/very-long-model-2026"
-	m.apply(session.Event{Kind: session.Catalog, Agent: session.Codex, Models: []string{long}})
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Codex, Models: []string{
+		"provider/family/very-long-model-2026", "mini",
+	}})
 	m = resized(m, 26, 10)
-	check("gpt-first", false, true)
+	check("gpt-first")
+	fixed := row()
 	press(&m, "right")
-	check("gpt-test", true, true)
+	check("[see all]")
 	press(&m, "right")
-	check("…", true, false)
-	if !strings.Contains(row(), "model-2026") {
-		t.Fatalf("expected model suffix in %q", row())
-	}
-	press(&m, "right")
-	check("gpt-first", false, true)
+	check("gpt-first")
 	press(&m, "left")
+	check("[see all]")
+	if fixed != row() || m.selectedModel() != "gpt-first" {
+		t.Fatalf("moving to [see all] scrolled or changed the model: %q -> %q", fixed, row())
+	}
+	press(&m, "enter")
+	if !m.form.picking || !strings.Contains(strings.Join(plainRows(m), "\n"), "Search models") {
+		t.Fatal("Enter on [see all] should open the searchable picker")
+	}
+	press(&m, "down")
+	press(&m, "enter")
+	check("gpt-test")
+	fixed = row()
+	press(&m, "right")
+	check("mini")
+	press(&m, "right")
+	check("[see all]")
+	press(&m, "enter")
+	press(&m, "esc")
+	check("mini")
+	if fixed != row() {
+		t.Fatalf("inline choices moved: %q -> %q", fixed, row())
+	}
 	pressApply(&m)
 	pressStart(&m)
-	acceptCreation(t, &m, session.Codex, long, "/repo")
+	acceptCreation(t, &m, session.Codex, "mini", "/repo")
 }
 
 func TestHarnessChangesOnlyOnExplicitSelection(t *testing.T) {
@@ -526,13 +560,24 @@ func TestNewSessionMouseOptions(t *testing.T) {
 			t.Helper()
 			row := ansi.Cut(plainRows(m)[y], l.x, l.x+l.width)
 			prefix, _, ok := strings.Cut(row, name)
-			if !ok {
-				prefix, _, ok = strings.Cut(row, arrow)
+			if !ok && y == l.model {
+				click(&m, right, y)
+				p := m.pickerLayout()
+				for i := range p.rows {
+					if strings.Contains(plainRows(m)[p.y+2+i], name) {
+						click(&m, p.x+3, p.y+2+i)
+						break
+					}
+				}
+			} else {
+				if !ok {
+					prefix, _, ok = strings.Cut(row, arrow)
+				}
+				if !ok {
+					t.Fatalf("can't reach %s at %v: %q", name, size, row)
+				}
+				click(&m, l.x+ansi.StringWidth(prefix), y)
 			}
-			if !ok {
-				t.Fatalf("can't reach %s at %v: %q", name, size, row)
-			}
-			click(&m, l.x+ansi.StringWidth(prefix), y)
 			selected := m.selectedModel()
 			if y == l.harness {
 				selected = session.Agents[m.form.agent].Name
@@ -544,9 +589,9 @@ func TestNewSessionMouseOptions(t *testing.T) {
 		selectChoice(l.harness, "Codex", "‹")
 		selectChoice(l.harness, "Pi", "›")
 		selectChoice(l.harness, "Codex", "‹")
-		selectChoice(l.model, "gpt-test", "›")
-		selectChoice(l.model, "gpt-first", "‹")
-		selectChoice(l.model, "gpt-test", "›")
+		selectChoice(l.model, "gpt-test", "")
+		selectChoice(l.model, "gpt-first", "")
+		selectChoice(l.model, "gpt-test", "")
 		click(&m, right, l.footer)
 		click(&m, right, l.worktree)
 		if !strings.Contains(plainRows(m)[l.worktree], "[x]") {
@@ -609,8 +654,8 @@ func TestThinkingLevelForOneSession(t *testing.T) {
 	}
 	click(&m, ansi.StringWidth(before)+1, l.thinking)
 	pressApply(&m)
-	if !strings.Contains(plainRows(m)[l.combo], "gpt-test · High") {
-		t.Fatalf("missing selected thinking level: %s", plainRows(m)[l.combo])
+	if !strings.Contains(plainRows(m)[l.combo+1], "gpt-test · High") {
+		t.Fatalf("missing selected thinking level: %s", plainRows(m)[l.combo+1])
 	}
 	press(&m, "c")
 	press(&m, "right")
@@ -697,7 +742,7 @@ func TestCompactPickerMouseAndScroll(t *testing.T) {
 		t.Fatal("could not click second project")
 	}
 	click(&m, l.x+l.width-2, l.combo)
-	click(&m, l.x+3, l.model)
+	click(&m, l.x+3, l.model-1)
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Claude, Models: []string{"provider/fifth", "provider/last"}})
 	for range 5 {
 		updated, _ := m.Update(tea.MouseWheelMsg{X: p.x + 3, Y: p.y + 2, Button: tea.MouseWheelDown})
@@ -709,7 +754,7 @@ func TestCompactPickerMouseAndScroll(t *testing.T) {
 		t.Fatalf("scrolled selection not visible: %s", row)
 	}
 	click(&m, p.x+3, last)
-	click(&m, l.x+3, l.model)
+	click(&m, l.x+3, l.model-1)
 	click(&m, 0, 0)
 	if m.form.picking || !m.form.open || sent(m, session.Create, 0) {
 		t.Fatal("outside click should only dismiss the picker")
@@ -717,6 +762,124 @@ func TestCompactPickerMouseAndScroll(t *testing.T) {
 	click(&m, l.x+l.width-2, l.footer)
 	click(&m, l.x+l.width-2, l.footer)
 	acceptCreation(t, &m, session.Claude, "provider/last", "/git/website")
+}
+
+func TestModelSearchSelectionAndCancel(t *testing.T) {
+	m := resized(testModel(), 26, 10)
+	m.openForm()
+	press(&m, "+")
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{
+		"other/alpha", "Qwen/one", "other/beta", "qwen/two", "qwen/three", "qwen/four",
+	}})
+	l := m.welcomeLayout()
+	line := plainRows(m)[l.model]
+	before, _, found := strings.Cut(line, "[see all]")
+	if !found || strings.ContainsAny(line, "‹›…") {
+		t.Fatalf("expected [see all] instead of model scrolling: %q", line)
+	}
+	click(&m, ansi.StringWidth(before)+1, l.model)
+	if m.View().Cursor == nil || !strings.Contains(plainRows(m)[m.pickerLayout().y+1], "Search models") {
+		t.Fatal("search should open with the query focused")
+	}
+	for _, key := range []string{"q", "w", "e", "n", "/"} {
+		press(&m, key)
+	}
+	p := m.pickerLayout()
+	if !strings.Contains(plainRows(m)[p.y+2], "› Qwen/one") || m.selectedModel() != "test/model" {
+		t.Fatal("typing a provider should filter without applying the match")
+	}
+	for range 3 {
+		m.handleMouseWheel(tea.Mouse{Button: tea.MouseWheelDown})
+	}
+	p = m.pickerLayout()
+	if !strings.Contains(plainRows(m)[p.y+1+p.rows], "› qwen/four") {
+		t.Fatal("scrolling did not reveal the last filtered model")
+	}
+	click(&m, p.x+4, p.y+1+p.rows)
+	if m.selectedModel() != "qwen/four" || m.form.picking {
+		t.Fatal("click should select the matching catalog entry, not its row number")
+	}
+	press(&m, "space")
+	press(&m, "k")
+	press(&m, "j")
+	press(&m, "enter")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "No matching models") {
+		t.Fatal("Enter on an empty search should leave the picker open")
+	}
+	press(&m, "ctrl+u")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "› qwen/four") {
+		t.Fatal("clearing the query should return to the selected model")
+	}
+	press(&m, "a")
+	press(&m, "esc")
+	pressApply(&m)
+	pressStart(&m)
+	acceptCreation(t, &m, session.Pi, "qwen/four", "/repo")
+}
+
+func TestTypingOpensModelSearch(t *testing.T) {
+	m := resized(testModel(), 26, 10)
+	m.openForm()
+	press(&m, "+")
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"alpha", "qwen", "beta"}})
+	press(&m, "enter")
+	press(&m, "q")
+	if line := plainRows(m)[m.pickerLayout().y+1]; !strings.Contains(line, "🔍 q") || m.View().Cursor == nil {
+		t.Fatalf("search lost the first typed character: %q", line)
+	}
+	press(&m, "enter")
+	if m.selectedModel() != "qwen" || m.form.field != modelField {
+		t.Fatal("typing should open a filtered picker and select the matching model")
+	}
+	updated, _ := m.Update(tea.PasteMsg{Content: "beta"})
+	m = updated.(model)
+	press(&m, "enter")
+	if m.selectedModel() != "beta" {
+		t.Fatal("pasting a model name should start a fresh search")
+	}
+}
+
+func TestTypingBeforeCatalogArrives(t *testing.T) {
+	m := resized(loadingWelcome("/repo"), 80, 24)
+	press(&m, "+")
+	press(&m, "b")
+	if !strings.Contains(plainRows(m)[m.pickerLayout().y+2], "Loading") {
+		t.Fatal("search should wait for model discovery")
+	}
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Codex, Models: []string{"alpha", "beta"}})
+	press(&m, "enter")
+	if m.selectedModel() != "beta" {
+		t.Fatal("the pending query should filter the incoming catalog")
+	}
+}
+
+func TestModelSearchTracksCatalogGrowth(t *testing.T) {
+	m := resized(testModel(), 26, 10)
+	m.openForm()
+	press(&m, "+")
+	press(&m, "/")
+	updated, _ := m.Update(tea.PasteMsg{Content: "LONG-PROVIDER/MODEL-界\n"})
+	m = updated.(model)
+	press(&m, "backspace")
+	press(&m, "down")
+	press(&m, "enter")
+	if !m.form.picking || m.selectedModel() != "test/model" {
+		t.Fatal("empty search changed the session")
+	}
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{
+		"other/ignored", "long-provider/model-a", "long-provider/model-b",
+	}})
+	press(&m, "down")
+	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{
+		"long-provider/model-b", "long-provider/model-c",
+	}})
+	if cursor := m.View().Cursor; cursor == nil || cursor.X >= m.width || m.choiceCount() != 3 {
+		t.Fatal("late models should extend the active search without duplicates or cursor overflow")
+	}
+	press(&m, "enter")
+	pressApply(&m)
+	pressStart(&m)
+	acceptCreation(t, &m, session.Pi, "long-provider/model-b", "/repo")
 }
 
 func TestOnlyProjectStillOpensPicker(t *testing.T) {

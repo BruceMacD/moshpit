@@ -14,7 +14,7 @@ The welcome screen doubles as the **New session** screen. Choose a project, a ha
 
 The first nonblank line of your draft appears as a live title. Once the agent starts responding, Pit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Pit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
-The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run. The top row of the input shows the agent, model and workspace.
+The chat header shows the harness and model. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
 
 To work in a different directory, build with `go build -o pit ./cmd/pit` and run the binary from that directory. The welcome screen lists the current project first, followed by previously opened projects.
 
@@ -22,7 +22,7 @@ To work in a different directory, build with `go build -o pit ./cmd/pit` and run
 
 On first launch, Pit creates `~/.moshpit/colors.json` with a palette based on Rex’s **Merino Dark** theme. Edit the `#RRGGBB` values and reopen the UI to apply them. No server restart is needed. Omitted colors use the defaults.
 
-The sidebar, chat and footer use your terminal background. Sent messages are slightly lighter. If the terminal doesn't report its background, Pit uses `pane` to calculate that tint. `border` colors the thin outlines around the sidebar and chat. `metadata` colors the session details above the draft, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
+The sidebar, chat and footer use your terminal background. Sent messages are slightly lighter. If the terminal doesn't report its background, Pit uses `pane` to calculate that tint. `border` colors the thin outlines around the sidebar and chat. `metadata` colors the harness and model in the chat header, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
 
 ## Background server
 
@@ -100,7 +100,9 @@ Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. 
 
 **Harness** shows your three most recent distinct harness and model pairs, newest first. Each uses the thinking level from its latest chat. Click a pair or use `←` and `→` to select it. Press `Enter` to move to **Worktree**.
 
-Select `[+]` or press `+` to open **Pit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
+Select **Add** at the end of the row or press `+` to open **Pit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
+
+The **Model** row shows only names that fit. Select **[see all]** to search the full list, or start typing a model or provider name. `/` also opens search. Use `↑` and `↓` to move through matches and `Enter` to select one. `Ctrl+U` clears the search. `Esc` keeps the current model.
 
 **Auto** leaves the CLI's thinking settings alone. Switching harnesses resets the level to **Auto**. Available levels depend on the CLI, and not every model supports every level.
 

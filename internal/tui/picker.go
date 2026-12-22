@@ -5,9 +5,12 @@ import (
 	"slices"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"pit/internal/session"
 )
+
+const modelSearchIcon = "🔍"
 
 func (m model) choiceCount() int {
 	switch m.form.field {
@@ -18,8 +21,47 @@ func (m model) choiceCount() int {
 	case thinkingField:
 		return len(session.ThinkingLevels[m.form.agent])
 	default:
+		if m.form.query != "" {
+			return len(m.form.matches)
+		}
 		return len(m.models[m.form.agent])
 	}
+}
+
+// Keep the catalog in its original order. Only filtered rows need a mapping
+// from the visible choice to the model index used when starting a session.
+func (f *sessionForm) modelIndex(choice int) int {
+	if f.query != "" {
+		return f.matches[choice]
+	}
+	return choice
+}
+
+func (m *model) matchModels(start int) {
+	f := &m.form
+	query := strings.ToLower(f.query)
+	for i, name := range m.models[f.agent][start:] {
+		if strings.Contains(strings.ToLower(name), query) {
+			f.matches = append(f.matches, start+i)
+		}
+	}
+}
+
+func (m *model) filterModels(query string) {
+	f := &m.form
+	if query == f.query {
+		return
+	}
+	f.query, f.matches = query, f.matches[:0]
+	f.choice = f.model
+	if query != "" {
+		m.matchModels(0)
+		f.choice = 0
+	}
+}
+
+func (f *sessionForm) closePicker() {
+	f.picking, f.query, f.matches = false, "", nil
 }
 
 func thinkingLabel(level string) string {
@@ -31,6 +73,16 @@ func thinkingLabel(level string) string {
 	default:
 		return strings.ToUpper(level[:1]) + level[1:]
 	}
+}
+
+// Keep the first keystroke even if the CLI hasn't returned its catalog yet.
+func (m *model) openModelSearch(query string) {
+	f := &m.form
+	if len(m.models[f.agent]) == 0 {
+		m.requestModels(f.agent)
+	}
+	f.field, f.choice, f.picking, f.more = modelField, f.model, true, false
+	m.filterModels(query)
 }
 
 func (m *model) openPicker() {
@@ -48,7 +100,8 @@ func (m *model) openPicker() {
 			m.requestModels(f.agent)
 			return
 		}
-		f.choice = f.model
+		m.openModelSearch("")
+		return
 	case thinkingField:
 		f.choice = f.thinking
 	}
@@ -68,9 +121,12 @@ func (m *model) choose(index int) {
 	} else if m.form.field == thinkingField {
 		m.form.thinking = index
 	} else {
-		m.form.model = index
+		m.form.model = m.form.modelIndex(index)
+		if m.form.picking {
+			m.fitModels()
+		}
 	}
-	m.form.picking = false
+	m.form.closePicker()
 }
 
 func (m *model) moveChoice(delta int) {
@@ -81,14 +137,37 @@ func (m *model) moveChoice(delta int) {
 	m.form.choice = max(first, min(m.choiceCount()-1, m.form.choice+delta))
 }
 
-func (m *model) handlePickerKey(key string) bool {
-	switch key {
+func (m *model) handlePickerKey(key tea.KeyPressMsg) bool {
+	if m.form.field == modelField {
+		query := m.form.query
+		switch key.String() {
+		case "backspace":
+			query = query[:previousRune(query, len(query))]
+		case "ctrl+w", "ctrl+backspace", "alt+backspace", "shift+backspace":
+			query = query[:previousWord(query, len(query))]
+		case "ctrl+u":
+			query = ""
+		case "space":
+			query += " "
+		default:
+			if key.Text != "" && (key.Text != "/" || query != "") {
+				query += key.Text
+			}
+		}
+		if query != m.form.query {
+			m.filterModels(query)
+			return false
+		}
+	}
+	switch key.String() {
 	case "ctrl+c":
 		return true
 	case "esc", "q":
-		m.form.picking = false
+		m.form.closePicker()
 	case "enter":
-		m.choose(m.form.choice)
+		if m.choiceCount() > 0 {
+			m.choose(m.form.choice)
+		}
 	case "a", "+":
 		if m.form.field == projectField {
 			m.choose(-1)
@@ -104,7 +183,7 @@ func (m *model) handlePickerKey(key string) bool {
 	case "home":
 		m.form.choice = 0
 	case "end":
-		m.form.choice = m.choiceCount() - 1
+		m.form.choice = max(0, m.choiceCount()-1)
 	}
 	return false
 }
@@ -118,7 +197,12 @@ type pickerLayout struct {
 // without keeping a second copy of the projects or model names.
 func (m model) pickerLayout() pickerLayout {
 	count := m.choiceCount()
-	r := m.dialogRect(min(19, max(8, count+5)))
+	height := count + 5
+	if m.form.field == modelField {
+		// Filtering shouldn't move the search box or the mouse targets.
+		height = len(m.models[m.form.agent]) + 5
+	}
+	r := m.dialogRect(min(19, max(8, height)))
 	rows := min(count, max(1, r.height-5))
 	first := max(0, min(count-rows, m.form.choice-rows/2))
 	return pickerLayout{r, first, rows}
@@ -127,7 +211,7 @@ func (m model) pickerLayout() pickerLayout {
 func (m *model) clickPicker(x, y int) {
 	l := m.pickerLayout()
 	if !l.contains(x, y) {
-		m.form.picking = false
+		m.form.closePicker()
 		return
 	}
 	if y == l.y+1 && m.form.field == projectField {
@@ -153,7 +237,27 @@ func (m model) pickerView(c *canvas) {
 	f := m.form
 	title := " Choose model "
 	var agents []int
-	if f.field == agentField {
+	if f.field == modelField {
+		x, y := l.x+2, l.y+1
+		inset := ansi.StringWidth(modelSearchIcon) + 1
+		room := width - inset
+		start := byteOffsetForCell(f.query, ansi.StringWidth(f.query)-room+1)
+		visible := f.query[start:]
+		c.hasInput, c.inputX, c.inputY = true, x+inset+ansi.StringWidth(visible), y
+		c.put(y, x, modelSearchIcon, "accent", inset, 0)
+		if f.query == "" {
+			c.put(y, x+inset, fit("Search models", room, true), "muted", room, 0)
+		} else {
+			c.put(y, x+inset, visible, "text", room, 0)
+		}
+		if l.rows == 0 {
+			status := "No matching models"
+			if len(m.models[f.agent]) == 0 {
+				status = m.modelStatus(f.agent)
+			}
+			c.put(y+1, x, fit(status, width, true), "muted", width, 0)
+		}
+	} else if f.field == agentField {
 		title = " Choose harness "
 		agents = m.harnesses()
 	} else if f.field == thinkingField {
@@ -183,7 +287,7 @@ func (m model) pickerView(c *canvas) {
 		} else if f.field == thinkingField {
 			label = thinkingLabel(session.ThinkingLevels[f.agent][i])
 		} else {
-			label = m.models[f.agent][i]
+			label = m.models[f.agent][f.modelIndex(i)]
 		}
 		prefix, role := "  ", "text"
 		if i == f.choice {
@@ -197,8 +301,8 @@ func (m model) pickerView(c *canvas) {
 		if f.choice >= 0 {
 			detail = m.projects[f.choice].Path
 		}
-	} else if f.field == modelField {
-		if name := m.models[f.agent][f.choice]; ansi.StringWidth(name) > width-4 {
+	} else if f.field == modelField && l.rows > 0 {
+		if name := m.models[f.agent][f.modelIndex(f.choice)]; ansi.StringWidth(name) > width-4 {
 			detail = name
 		}
 	}

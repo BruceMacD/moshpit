@@ -214,7 +214,7 @@ func (m model) View() tea.View {
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
 		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), sidebarSearchY)
-	} else if c.hasInput && (m.form.dir != nil || (m.focus == focusComposer && !dialogOpen)) {
+	} else if c.hasInput && (m.form.dir != nil || (m.form.picking && m.form.field == modelField) || (m.focus == focusComposer && !dialogOpen)) {
 		view.Cursor = tea.NewCursor(c.inputX, c.inputY)
 	}
 	return view
@@ -457,12 +457,6 @@ func (m model) transcriptLines() []transcriptLine {
 			lines = append(lines, transcriptLine{text: row, role: role})
 		}
 	}
-	if len(chat.Messages) == 0 {
-		hint := "Write a prompt below to start " + session.Agents[chat.Agent].Name + " in " + chat.Project + "."
-		add("text", "")
-		add("muted", wrap(hint, inner)...)
-		add("text", "")
-	}
 	for _, message := range chat.Messages[start:] {
 		cache.lastStart = len(lines)
 		switch message.Role {
@@ -517,7 +511,7 @@ func (m model) mobileHeaderHeight() int {
 	if m.form.open {
 		// The form keeps padding below its two header rows when space allows.
 		const formHeader = 2 + 2*panePadding
-		return max(1, min(formHeader, m.height-6)) // Reserve five controls and a notice.
+		return max(1, min(formHeader, m.height-7)) // Reserve six form rows and a notice.
 	}
 	return transcriptTop
 }
@@ -565,7 +559,7 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	}
 	if width > markWidth {
 		c.put(y, x, agent.Mark, "agent", markWidth, chat.Agent)
-		c.put(y, x+markWidth, fit(modelLabel, width-markWidth, true), "muted", width-markWidth, 0)
+		c.put(y, x+markWidth, fit(modelLabel, width-markWidth, true), "metadata", width-markWidth, 0)
 	}
 }
 
@@ -644,69 +638,31 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 	}
 }
 
-func modelLabel(agentIndex int, modelName string) string {
-	agent := session.Agents[agentIndex]
-	if !namedModel(modelName) {
-		return agent.Mark + " " + agent.Name
-	}
-	return agent.Mark + " " + agent.Name + " · " + modelName
-}
-
-func (m model) composerHeader(c *canvas, y, left, x, width int) {
-	chat := m.chat()
-	label := modelLabel(chat.Agent, chat.Model)
-	if chat.Thinking != "" {
-		label += " · " + thinkingLabel(chat.Thinking)
-	}
-	workspace := chat.Project
-	if chat.Worktree != "" && chat.Worktree != "Current directory" {
-		workspace = chat.Worktree
-		if filepath.IsAbs(workspace) {
-			workspace = filepath.Base(workspace)
-		}
-	}
-	if m.focus == focusComposer {
-		c = c.on(inputBG)
-	}
-	label = fit(label, width, true)
-	c.band(y, left, x, label, "metadata")
-	workspace = fit(workspace, width-ansi.StringWidth(label)-2, true)
-	if workspace != "" {
-		w := ansi.StringWidth(workspace)
-		c.put(y, x+width-w, workspace, "metadata", w, 0)
-	}
-}
-
 func (m model) composer(c *canvas) {
 	chat := m.chat()
 	x := m.conversationX()
 	margin, inner := m.conversationLayout()
-	headerY := m.composerScreenY()
-	if headerY-1 > m.paneBottom() {
+	top := m.composerScreenY()
+	bottom := m.paneBottom()
+	if top-1 > bottom {
 		return
 	}
-	if headerY-1 >= transcriptTop {
-		m.runStatus(c, headerY-1, x+margin, inner)
+	if top-1 >= transcriptTop {
+		m.runStatus(c, top-1, x+margin, inner)
+	}
+	if m.focus == focusComposer && top >= transcriptTop && top <= bottom {
+		c.put(top, x, "", "input", m.width-x, 0)
+	}
+	inputY := top + 1
+	if inputY < transcriptTop || inputY > bottom {
+		return
 	}
 	available := max(1, inner-2*composerInset)
 	inputX := m.composerInputX()
-	if headerY >= transcriptTop && headerY <= m.paneBottom() {
-		m.composerHeader(c, headerY, x, inputX, available)
-	}
-	inputY := headerY + composerInputOffset
-	if m.focus == focusComposer && inputY-1 >= transcriptTop && inputY-1 <= m.paneBottom() {
-		c.put(inputY-1, x, "", "input", m.width-x, 0)
-	}
-	if inputY < transcriptTop || inputY > m.paneBottom() {
-		return
-	}
 	placeholder := chat.Draft
 	role := "text"
 	if placeholder == "" {
 		placeholder = "Message…"
-		if chat.Status != "working" {
-			placeholder = fittingHint(available, "Message…   /new chat", "Message…")
-		}
 		role = "muted"
 	}
 	start := byteOffsetForCell(chat.Draft, max(0, runewidth.StringWidth(chat.Draft[:chat.Cursor])-available+1))
@@ -720,7 +676,7 @@ func (m model) composer(c *canvas) {
 		} else {
 			role = "input"
 		}
-		if inputY < m.paneBottom() {
+		if inputY < bottom {
 			c.put(inputY+1, x, "", role, m.width-x, 0)
 		}
 	}
@@ -738,15 +694,13 @@ func (m model) composerInputX() int {
 }
 
 // Reserve the activity row even when idle so completion never moves the draft.
-// Below it are the session header, a blank row, input text and bottom padding.
-const composerInputOffset = 2
-const composerHeight = 1 + composerInputOffset + 2
+const composerHeight = 1 + 3 // Activity, then input with one row of padding on each side.
 
 func (m model) composerScreenY() int {
 	return transcriptTop + len(m.transcriptLines()) - m.scrollOffset() + 1
 }
 
-func (m model) composerInputY() int { return m.composerScreenY() + composerInputOffset }
+func (m model) composerInputY() int { return m.composerScreenY() + 1 }
 
 func (m model) maxScroll() int {
 	viewport := m.paneBottom() - transcriptTop + 1
@@ -992,6 +946,7 @@ var helpEntries = []helpEntry{
 	{"Enter (row)", "Next setting, then Apply or Start"},
 	{"Space (setting)", "Open choices or toggle worktree"}, {"Enter (Start)", "Start session"},
 	{"+ (new chat)", "Set harness, model and thinking level"},
+	{"Type or /", "Search models in Pit / Harness"},
 	{"Esc (new chat)", "Back to chats"},
 	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
 	{"Tab", "Switch chats and conversation"}, {"j / k / arrows", "Select a chat"},

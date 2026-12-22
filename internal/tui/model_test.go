@@ -555,7 +555,7 @@ func TestPaneBackgrounds(t *testing.T) {
 			check(x, transcriptTop+1+dy, color.RGBA{22, 26, 32, 255})
 			check(x, inputY+dy, m.theme.colors.Input)
 		}
-		check(x, inputY-2, m.theme.colors.Input)
+		check(x, inputY-2, nil)
 		check(x, transcriptTop+3, nil)
 	}
 	for x := range m.width {
@@ -653,20 +653,23 @@ func TestComposerStatusAndClearInput(t *testing.T) {
 	m.chats[0].Worktree = ".trees/session-7"
 
 	m.focus = focusComposer
-	plain := ansi.Strip(m.View().Content)
-	for _, row := range plainRows(m)[1 : m.statusY()-1] {
+	rows := plainRows(m)
+	for _, row := range rows[1 : m.statusY()-1] {
 		if strings.Contains(row, "─") {
 			t.Fatal("unexpected horizontal rule inside the conversation")
 		}
 	}
-	for _, want := range []string{"Claude", ".trees/", "Message…"} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("composer view does not contain %q", want)
-		}
+	if !strings.Contains(rows[2], "Claude  /  Sonnet 4.6") {
+		t.Fatalf("missing model in chat header: %q", rows[2])
 	}
-	for _, row := range strings.Split(plain, "\n") {
-		if strings.Contains(row, "Message…") && strings.Contains(row, ".trees/") {
-			t.Fatalf("worktree overlaps input: %q", row)
+	for y := transcriptTop; y <= m.paneBottom(); y++ {
+		got := strings.TrimSpace(ansi.Cut(rows[y], m.conversationX()+1, m.width-1))
+		want := ""
+		if y == m.composerInputY() {
+			want = "Message…"
+		}
+		if got != want {
+			t.Fatalf("empty chat row %d: got %q, want %q", y, got, want)
 		}
 	}
 }
@@ -680,10 +683,9 @@ func TestGenerationStatusAboveComposer(t *testing.T) {
 	start := m.chat().RunStartedAt
 	input := m.composerInputY()
 	rows := plainRows(m)
-	header := rows[input-2]
-	activity := input - 3
-	if !strings.Contains(header, "✺ Codex · gpt-test") || !strings.Contains(header, "repo") || strings.TrimSpace(rows[input-1]) != "" || !strings.Contains(rows[input], "follow up") {
-		t.Fatalf("expected session details, blank row and draft: %q", rows[input-2:input+1])
+	activity := input - 2
+	if strings.TrimSpace(rows[input-1]) != "" || strings.TrimSpace(rows[input]) != "follow up" {
+		t.Fatalf("expected only padding and draft below activity: %q", rows[input-1:input+1])
 	}
 	for _, tc := range []struct {
 		elapsed time.Duration
@@ -695,7 +697,7 @@ func TestGenerationStatusAboveComposer(t *testing.T) {
 		if !strings.HasSuffix(strings.TrimSpace(next[activity]), "Writing reply  "+tc.want) || strings.Fields(rows[activity])[0] == strings.Fields(next[activity])[0] {
 			t.Fatalf("activity did not advance: %q to %q", rows[activity], next[activity])
 		}
-		if next[input-2] != header || next[input] != rows[input] {
+		if next[input-1] != rows[input-1] || next[input] != rows[input] {
 			t.Fatalf("activity changed the composer: %q", next[input-2:input+1])
 		}
 	}
@@ -705,7 +707,7 @@ func TestGenerationStatusAboveComposer(t *testing.T) {
 	}
 	m.chat().Approval = nil
 	change(&m, 0, "done")
-	if got := plainRows(m); strings.TrimSpace(got[activity]) != "" || got[input-2] != header || got[input] != rows[input] {
+	if got := plainRows(m); strings.TrimSpace(got[activity]) != "" || got[input-1] != rows[input-1] || got[input] != rows[input] {
 		t.Fatalf("finishing should only clear the activity row: %q", got[activity:input+1])
 	}
 }
@@ -1012,7 +1014,7 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 		if m.narrow() {
 			back = "← Chats"
 		}
-		for _, want := range []string{"New session", back, "Project", "Harness", "[+]", "Worktree", "Start"} {
+		for _, want := range []string{"New session", back, "Project", "Harness", "Pi", "Worktree", "Start"} {
 			if !strings.Contains(screen, want) {
 				t.Fatalf("%dx%d missing %s on new session screen:\n%s", m.width, m.height, want, screen)
 			}
@@ -1038,20 +1040,19 @@ func TestComposerFollowsExpandedToolActivity(t *testing.T) {
 	m.expanded = true
 	m.chat().Scroll = 10_000
 	rows := plainRows(m)
-	composer := m.composerScreenY()
+	composer := m.composerInputY()
 	last := -1
 	for i, row := range rows {
 		if strings.Contains(row, "five session tests pass") {
 			last = i
 		}
 	}
-	if last < 0 || composer <= last || !strings.Contains(rows[composer], "Codex") {
+	if last < 0 || composer <= last || !strings.Contains(rows[composer], "Message…") {
 		t.Fatalf("composer at row %d overlaps transcript ending at row %d", composer, last)
 	}
 	m.chat().Messages = nil
-	rows = plainRows(m)
-	if !strings.Contains(strings.Join(rows, "\n"), "Write a prompt below") {
-		t.Fatal("composer covers the empty-chat hint")
+	if len(m.transcriptLines()) != 0 {
+		t.Fatal("empty chat should have a blank transcript")
 	}
 }
 
