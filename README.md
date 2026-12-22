@@ -6,9 +6,15 @@ A terminal workspace for Claude Code, Codex, and Pi. The Bubble Tea client conne
 
 Install and sign in to the CLIs you want to use. Pit finds `claude`, `codex`, and `pi` on `PATH` and uses their existing settings and credentials.
 
+With [Air](https://github.com/air-verse/air) on `PATH`, run:
+
 ```sh
 ./run.sh
 ```
+
+Air rebuilds Pit when Go sources, module files or the embedded color palette change. A successful build restarts the UI, discarding unsent drafts. The background server and active runs stay up. Quit the UI to stop watching.
+
+To reload server code, run `./run.sh serve` in a separate terminal before opening the UI. Restarting that foreground server interrupts active runs and disconnects clients. Use a separate `PIT_DATA_DIR` for development to keep your regular chats running.
 
 The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
 
