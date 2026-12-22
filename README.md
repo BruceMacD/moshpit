@@ -85,7 +85,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
 | `n` in the sidebar | Open the welcome screen for a new session |
 | `n` in the conversation, or `u` | Open agent updates |
-| `Tab` | Move between the sidebar and the conversation |
+| `Tab` | Return to the chat list without cancelling the current turn. From the list, focus the conversation. |
 | `h` or left arrow in the conversation | Return to the chat list |
 | `j`, `k`, or arrows | Select a chat |
 | `Enter` | Open the selected chat and focus the composer |
@@ -97,7 +97,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `i` or `Enter` | Edit the composer |
 | `$` in the composer | Find a skill. Move with `↑` or `↓`, insert with `Tab` or `Enter`, or dismiss with `Esc`. |
 | `Enter` in the composer | Send the prompt to this chat’s harness |
-| `Esc` in the composer or conversation | Cancel this chat’s run, or leave the idle composer |
+| `Esc` in the composer or conversation | Cancel the active turn. Keep focus in the chat when idle. |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |
