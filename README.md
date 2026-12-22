@@ -113,7 +113,7 @@ Moshpit keeps `$name` in chat history. It uses native skill references when avai
 
 When you have chats, **New session** opens beside the chat list. On narrow screens, tap the header to return to the list or to the chat where you entered `/new`.
 
-Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. Press `Enter` on **Project** to open its choices.
+Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. Press `Enter` or `Space` on **Project** to open **Choose project** in the same column. Use `↑` and `↓` to highlight a project. `Enter` selects it and returns to the form. `Esc` keeps the current project.
 
 **Harness** shows your three most recent distinct harness and model pairs, newest first. Each uses the thinking level from its latest chat. Click a pair or use `←` and `→` to select it. Press `Enter` to move to **Worktree**.
 
@@ -125,7 +125,7 @@ The **Model** row shows only names that fit. Select **[see all]** to search the 
 
 Select **Apply** to return to the form. `Esc` discards the changes. Neither action changes your project or worktree.
 
-In **Project**, choose **+ Add project** or press `a`. Type or paste an existing directory. `Tab` completes the name and appends `/` for a unique match. For multiple matches, it completes the common prefix.
+In **Choose project**, select **+ Add project** or press `a`. Type or paste an existing directory. `Tab` completes the name and appends `/` for a unique match. For multiple matches, it completes the common prefix.
 
 Use `↑` or `↓` to highlight a folder, then press `Enter` or `Tab` to open it and fill in the path. Clicking a folder does the same. Keep browsing or press `Enter` again to save and select the current directory. If no folder is highlighted, `Enter` saves and selects the path as typed.
 

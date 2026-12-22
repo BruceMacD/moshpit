@@ -190,9 +190,7 @@ func (m model) View() tea.View {
 	if !m.form.open || m.showSidebar() || m.notice != "" {
 		m.statusBar(c)
 	}
-	if m.form.dir != nil {
-		m.pathView(c)
-	} else if m.form.picking {
+	if m.form.picking && m.form.field != projectField {
 		m.pickerView(c)
 	}
 	if m.showHelp {
@@ -520,7 +518,7 @@ func (m model) mobileHeaderHeight() int {
 func (m model) mobileHeader(c *canvas, title string) rect {
 	height := m.mobileHeaderHeight()
 	back := " ← Chats "
-	if m.form.open && (m.form.previous != nil || m.focus == focusComposer || m.focus == focusChat) {
+	if m.form.open && (m.form.choosingProject() || m.form.previous != nil || m.focus == focusComposer || m.focus == focusChat) {
 		back = " ← Back "
 	}
 	y := min(panePadding, max(0, height-2))
@@ -1037,6 +1035,14 @@ func fit(text string, width int, ellipsis bool) string {
 		return ansi.Truncate(text, width, "…")
 	}
 	return ansi.Truncate(text, width, "")
+}
+
+// Keep the distinguishing end of long paths and provider/model IDs.
+func fitEnd(text string, width int) string {
+	if n := ansi.StringWidth(text); n > width {
+		return ansi.TruncateLeft(text, n-width+1, "…")
+	}
+	return text
 }
 
 func wrap(text string, width int) []string {

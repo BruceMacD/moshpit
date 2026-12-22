@@ -702,6 +702,86 @@ func TestThinkingLevelForOneSession(t *testing.T) {
 	}
 }
 
+func TestProjectStepsUseWelcomeColumn(t *testing.T) {
+	for _, size := range [][2]int{{120, 38}, {80, 24}, {40, 22}, {26, 10}} {
+		m := resized(testModel(), size[0], size[1])
+		m.openForm()
+		l := m.welcomeLayout()
+		base := plainRows(m)
+		press(&m, "enter")
+		check := func(title string, y int) {
+			t.Helper()
+			rows := plainRows(m)
+			if !strings.Contains(rows[l.title], title) || !strings.Contains(rows[l.footer], "Esc") {
+				t.Fatalf("missing project page at %v:\n%s", size, strings.Join(rows, "\n"))
+			}
+			for i, row := range rows {
+				if strings.Contains(ansi.Cut(row, l.x, l.x+l.width), "Worktree") ||
+					ansi.Cut(row, 0, m.conversationX()) != ansi.Cut(base[i], 0, m.conversationX()) {
+					t.Fatalf("wrong content behind %s at %v: %q", title, size, row)
+				}
+			}
+			if m.showMosh() {
+				for i := l.y; i < l.y+8; i++ {
+					if rows[i] != base[i] {
+						t.Fatalf("%s covered the animation at %v", title, size)
+					}
+				}
+			}
+			buffer := uv.NewScreenBuffer(m.width, m.height)
+			uv.NewStyledString(m.View().Content).Draw(buffer, buffer.Bounds())
+			for x := m.conversationX(); x < m.width; x++ {
+				reverse := buffer.CellAt(x, y).Style.Attrs&uv.AttrReverse != 0
+				if reverse != (x >= l.x && x < l.x+l.width) {
+					t.Fatalf("%s highlight at column %d for %v", title, x, size)
+				}
+			}
+		}
+		check("Choose project", l.project+1)
+		click(&m, l.x+2, l.project)
+		m.apply(session.Event{Kind: session.Directories, Dirs: []string{"work/"}})
+		press(&m, "down")
+		check("Add project", l.project+2)
+		click(&m, l.x+1, l.footer)
+		check("Choose project", l.project+1)
+		click(&m, l.x+1, l.footer)
+		if !m.form.open || m.form.picking || m.form.project != 0 || !strings.Contains(plainRows(m)[l.title], "New session") {
+			t.Fatal("Back should return to New session without changing the project")
+		}
+	}
+}
+
+func TestProjectPageScrollAndBack(t *testing.T) {
+	m := resized(testModel(), 26, 10)
+	m.projects = append(m.projects, session.Project{Name: "notes", Path: strings.Repeat("/projects", 10) + "/notes"})
+	m.openForm()
+	press(&m, "space")
+	press(&m, "down")
+	press(&m, "down")
+	l := m.welcomeLayout()
+	rows := plainRows(m)
+	if !strings.Contains(rows[l.project+2], "› notes") || !strings.Contains(rows[l.footer-2], "/notes") {
+		t.Fatalf("selected project or path scrolled out of view:\n%s", strings.Join(rows, "\n"))
+	}
+	click(&m, l.x+l.width-1, l.footer)
+	if m.form.project != 2 || m.form.picking {
+		t.Fatal("Select did not apply the highlighted project")
+	}
+	press(&m, "enter")
+	press(&m, "up")
+	click(&m, 2, 1)
+	if !m.form.open || m.form.picking || m.form.project != 2 {
+		t.Fatal("mobile Back should cancel the selection")
+	}
+	m = resized(m, 120, 38)
+	press(&m, "enter")
+	press(&m, "a")
+	click(&m, 4, m.sidebarRows()[1].y)
+	if m.form.open || m.form.picking || m.form.dir != nil || m.chat().ID != 4 {
+		t.Fatal("clicking a chat should leave project setup")
+	}
+}
+
 func TestSpacePicksProjectAndModelBeforeCreating(t *testing.T) {
 	m := testModel()
 	m.chats = m.chats[:2]
