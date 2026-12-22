@@ -24,8 +24,9 @@ func (m model) lastCode() string {
 
 // Each request owns its result and timer so repeated copies can't race.
 type copyFeedback struct {
-	chatID int
-	notice string
+	chatID  int
+	notice  string
+	success string
 }
 
 type copyResult struct {
@@ -41,12 +42,17 @@ func (f *copyFeedback) finish(notice string) tea.Cmd {
 }
 
 func (m *model) copyCode() tea.Cmd {
-	f := &copyFeedback{chatID: m.chat().ID}
-	m.copyFeedback = f
 	source := m.lastCode()
 	if source == "" {
-		return f.finish("No code block above")
+		m.copyFeedback = &copyFeedback{chatID: m.chat().ID}
+		return m.copyFeedback.finish("No code block above")
 	}
+	return m.copyText(source, "Copied code")
+}
+
+func (m *model) copyText(source, success string) tea.Cmd {
+	f := &copyFeedback{chatID: m.preferences().id, success: success}
+	m.copyFeedback = f
 	cmd := localClipboard()
 	if cmd == nil {
 		// OSC 52 doesn't acknowledge the write.
@@ -59,8 +65,9 @@ func (m *model) copyCode() tea.Cmd {
 }
 
 func localClipboard() *exec.Cmd {
-	// Over SSH the terminal, not the remote host, owns the user's clipboard.
-	if os.Getenv("SSH_TTY") != "" || os.Getenv("SSH_CONNECTION") != "" {
+	// A Rex pane can move between machines without an SSH connection.
+	// Send the copy to the viewing terminal even when the host has pbcopy.
+	if os.Getenv("TERM_PROGRAM") == "rex" || os.Getenv("SSH_TTY") != "" || os.Getenv("SSH_CONNECTION") != "" {
 		return nil
 	}
 	if runtime.GOOS == "darwin" {

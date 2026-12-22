@@ -66,7 +66,9 @@ Terminals narrower than 70 columns show the chat list or the conversation at ful
 
 Prompts and replies render Markdown, including lists, tables and links. Code blocks show their original fences and language labels, with syntax highlighting for recognized languages. `Ctrl+K` copies only the code from the last block at or above your scroll position, preserving tabs and original line breaks.
 
-The footer briefly shows **Copied code** when the local clipboard tool succeeds. Over SSH or without a local tool, **Sent to terminal clipboard** means Moshpit asked the terminal to copy the code. Enable OSC 52 clipboard writes in your terminal for this to work.
+Drag across visible text in any pane or dialog, then press `Cmd+C` on Mac or `Ctrl+C` to copy. If your terminal handles `Cmd+C` itself, use `Ctrl+C`. Press `Esc` to clear the selection. The selected pane holds its place while replies stream. In the composer, click to place the cursor. Typing or pasting replaces selected draft text, and `Backspace` or `Delete` removes it.
+
+The footer briefly shows **Copied text** or **Copied code** when the local clipboard tool succeeds. In Rex, over SSH, or without a local tool, **Sent to terminal clipboard** means Moshpit asked the viewing terminal to copy the text using OSC 52. This requires clipboard writes to be enabled in the terminal.
 
 ## Session tools
 
@@ -91,6 +93,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `Enter` | Open the selected chat and focus the composer |
 | `[` and `]` | Resize the sidebar |
 | Drag the gap between the outlined panes | Resize the sidebar. A line marks the edge while you drag. |
+| Drag across text | Select text within a pane. `Cmd+C` or `Ctrl+C` copies it and `Esc` clears the selection. |
 | Click a chat | Select and open it, with keyboard focus in the sidebar |
 | Scroll wheel or swipe | Scroll the conversation |
 | Click outside a dialog | Close it |
@@ -98,7 +101,8 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `→` at the end of the draft | Accept the visible suggested reply and keep editing |
 | `$` in the composer | Find a skill. Move with `↑` or `↓`, insert with `Tab` or `Enter`, or dismiss with `Esc`. |
 | `Enter` in the composer | Send the prompt to this chat’s harness |
-| `Esc` in the composer or conversation | Dismiss a suggestion or cancel the active turn. Keep focus in the chat when idle. |
+| `Esc` in the composer | Clear the draft and suggestion when idle. During a run, cancel it and keep the draft. |
+| `Esc` in the conversation | Cancel the active turn. |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |
@@ -112,7 +116,7 @@ Deleting a chat stops its active run and removes the transcript, draft, and resu
 
 ### Suggested replies
 
-After a reply, the harness may suggest what to ask next. Moshpit shows the suggestion in muted text in the focused composer. Start typing a matching prefix to see just the remaining text. Press `→` at the end to fill it in, edit it, then press `Enter` to send. Inside a draft, `→` still moves the cursor. Typing something different hides the suggestion. `Esc` dismisses it for that turn and `Tab` still returns to Chats.
+After a reply, the harness may suggest what to ask next. Moshpit shows the suggestion in muted text in the focused composer. Start typing a matching prefix to see just the remaining text. Press `→` at the end to fill it in, edit it, then press `Enter` to send. Inside a draft, `→` still moves the cursor. Typing something different hides the suggestion. `Esc` clears the draft and dismisses the suggestion for that turn. `Tab` returns to Chats and keeps the draft.
 
 Until you accept a suggestion, it stays out of your draft and chat history. You can send a new prompt immediately, even while the harness is generating a suggestion.
 

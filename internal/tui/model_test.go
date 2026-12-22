@@ -694,6 +694,42 @@ func TestComposerStatusAndClearInput(t *testing.T) {
 	}
 }
 
+func TestComposerEscapeClearsIdleDraft(t *testing.T) {
+	for _, status := range []string{"ready", "done", "error", "cancelled"} {
+		t.Run(status, func(t *testing.T) {
+			m := testModel()
+			m.focus = focusComposer
+			c := m.chat()
+			c.Status = status
+			c.insert("a draft")
+			c.Cursor = 2
+			if status == "done" {
+				c.Suggestion = "Run the tests"
+			}
+			if !strings.Contains(plainRows(m)[m.statusY()], "Esc Clear") {
+				t.Fatal("missing clear shortcut")
+			}
+			press(&m, "esc")
+			if c.Draft != "" || c.Cursor != 0 || m.replySuffix() != "" || m.focus != focusComposer {
+				t.Fatal("Esc should leave the composer empty and focused")
+			}
+			if len(m.outbox) != 1 || m.outbox[0].Kind != session.Preferences || m.outbox[0].Draft == nil || *m.outbox[0].Draft != (session.Draft{}) {
+				t.Fatalf("expected only an empty draft update, got %+v", m.outbox)
+			}
+		})
+	}
+}
+
+func TestComposerEscapeKeepsDraftDuringRun(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	m.chat().insert("next prompt")
+	press(&m, "esc")
+	if !sent(m, session.Cancel, m.chat().ID) || m.chat().Draft != "next prompt" || m.chat().Cursor != len("next prompt") {
+		t.Fatal("Esc should cancel the active run and keep the draft")
+	}
+}
+
 func TestGenerationStatusAboveComposer(t *testing.T) {
 	m := resized(testModel(), 46, 18)
 	m.focus = focusComposer
@@ -865,14 +901,12 @@ func TestSlashNewOpensFormWithoutSending(t *testing.T) {
 func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 	m := testModel()
 	m.chats[3].Unread = true
-	updated, _ := m.Update(tea.MouseClickMsg{X: 5, Y: 12, Button: tea.MouseLeft})
-	m = updated.(model)
+	click(&m, 5, 12)
 	if m.chat().ID != 4 || m.focus != focusSidebar || m.chat().Unread {
 		t.Errorf("selection = %d, focus = %v, unread = %v", m.selected, m.focus, m.chat().Unread)
 	}
-	updated, _ = m.Update(tea.MouseClickMsg{X: 33, Y: 10, Button: tea.MouseLeft})
-	m = updated.(model)
-	updated, _ = m.Update(tea.MouseMotionMsg{X: 40, Y: 10, Button: tea.MouseLeft})
+	mouseDown(&m, 33, 10)
+	updated, _ := m.Update(tea.MouseMotionMsg{X: 40, Y: 10, Button: tea.MouseLeft})
 	m = updated.(model)
 	if m.sidebarWidth != 41 || !m.draggingSidebar {
 		t.Errorf("drag width = %d, dragging %v", m.sidebarWidth, m.draggingSidebar)
@@ -940,6 +974,12 @@ func resized(m model, width, height int) model {
 }
 
 func click(m *model, x, y int) {
+	mouseDown(m, x, y)
+	updated, _ := m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+	*m = updated.(model)
+}
+
+func mouseDown(m *model, x, y int) {
 	updated, _ := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	*m = updated.(model)
 }
