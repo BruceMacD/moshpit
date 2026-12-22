@@ -49,6 +49,37 @@ func TestAddProjectWithTab(t *testing.T) {
 	acceptCreation(t, &m, session.Codex, "gpt-test", "/home/user/work/my repo")
 }
 
+func TestEnterOpensHighlightedDirectoryBeforeAdding(t *testing.T) {
+	m := resized(welcome("/repo"), 80, 24)
+	press(&m, "enter")
+	press(&m, "a")
+	press(&m, "~")
+	press(&m, "tab")
+	m.apply(session.Event{Kind: session.Directories, Path: "~/", Dirs: []string{".config/", ".work/"}})
+	press(&m, ".")
+	press(&m, "down")
+	press(&m, "down")
+	l := m.pathLayout()
+	if !strings.Contains(plainRows(m)[l.y+l.height-2], "Enter Open") {
+		t.Fatal("expected Enter to open the highlighted directory")
+	}
+	press(&m, "enter")
+	if sent(m, session.AddProject, 0) || m.form.dir == nil || m.form.dir.path != "~/.work/" {
+		t.Fatal("first Enter should complete the highlighted folder without adding a project")
+	}
+	if req := m.outbox[len(m.outbox)-1]; req.Kind != session.ListDirs || req.Path != "~/.work/" {
+		t.Fatalf("expected to browse the highlighted folder, got %+v", req)
+	}
+	m.apply(session.Event{Kind: session.Directories, Path: "~/.work/", Dirs: []string{"child/"}})
+	if !strings.Contains(plainRows(m)[l.y+l.height-2], "Enter Add") {
+		t.Fatal("expected Enter to add the current directory")
+	}
+	press(&m, "enter")
+	if req := m.outbox[len(m.outbox)-1]; req.Kind != session.AddProject || req.Path != "~/.work/" {
+		t.Fatalf("second Enter should add the current directory, got %+v", req)
+	}
+}
+
 func TestDirectoryRequestFailureAndRetry(t *testing.T) {
 	m := resized(welcome("/repo"), 80, 24)
 	press(&m, "space")

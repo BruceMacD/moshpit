@@ -114,7 +114,9 @@ The **Model** row shows only names that fit. Select **[see all]** to search the 
 
 Select **Apply** to return to the form. `Esc` discards the changes. Neither action changes your project or worktree.
 
-In **Project**, choose **+ Add project** or press `a`. Type or paste an existing directory. `Tab` completes the name and appends `/` for a unique match. For multiple matches, it completes the common prefix. Use `↑` or `↓` and `Tab` to enter a folder, or click a suggestion. `Enter` saves and selects the directory without starting a chat.
+In **Project**, choose **+ Add project** or press `a`. Type or paste an existing directory. `Tab` completes the name and appends `/` for a unique match. For multiple matches, it completes the common prefix.
+
+Use `↑` or `↓` to highlight a folder, then press `Enter` or `Tab` to open it and fill in the path. Clicking a folder does the same. Keep browsing or press `Enter` again to save and select the current directory. If no folder is highlighted, `Enter` saves and selects the path as typed.
 
 Paths are read on the Pit server, including over SSH. `~` means the server user's home. Relative paths start in the directory where you launched this client.
 
