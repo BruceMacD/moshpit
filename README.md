@@ -62,13 +62,19 @@ The server saves messages, tool activity, native resume state, drafts, pins, unr
 
 The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy OMP chats and chats for placeholder projects stay out of the sidebar.
 
-See the [MCP design](docs/mcp.md) for planned session messaging and delegation.
-
 Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap anywhere in the **← Chats** header or press `Tab` to return to the list.
 
 Prompts and replies render Markdown, including lists, tables and links. Code blocks show their original fences and language labels, with syntax highlighting for recognized languages. `Ctrl+K` copies only the code from the last block at or above your scroll position, preserving tabs and original line breaks.
 
 The footer briefly shows **Copied code** when the local clipboard tool succeeds. Over SSH or without a local tool, **Sent to terminal clipboard** means Moshpit asked the terminal to copy the code. Enable OSC 52 clipboard writes in your terminal for this to work.
+
+## Session tools
+
+Moshpit connects Claude Code, Codex and Pi to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”
+
+Each agent can read prompts and replies from other saved conversations in the project. Unsent drafts stay private. Children share the current checkout unless you request a separate Git worktree. Each harness uses its own permissions and provider account.
+
+See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messaging, waits and cancellation. The `pit mcp` command is a stdio bridge. Moshpit supplies the calling session's identity when it starts the bridge.
 
 ## Controls
 

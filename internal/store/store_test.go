@@ -101,10 +101,10 @@ func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 5 {
-		t.Fatalf("schema version = %d, want 5", version)
+	if version != 6 {
+		t.Fatalf("schema version = %d, want 6", version)
 	}
-	for _, table := range []string{"projects", "chats", "messages", "app_state"} {
+	for _, table := range []string{"projects", "chats", "messages", "app_state", "receipts"} {
 		var name string
 		if err := s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
 			t.Errorf("missing %s: %v", table, err)
@@ -165,8 +165,8 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 5 {
-		t.Fatalf("schema version = %d, want 5", version)
+	if version != 6 {
+		t.Fatalf("schema version = %d, want 6", version)
 	}
 	state := loadState(t, s)
 	if len(state.Chats) != 2 || len(state.Projects) != 1 || state.SelectedID != 3 ||
@@ -238,12 +238,18 @@ func TestRestoreMarksInterruptedClaudeRunReady(t *testing.T) {
 	state.Chats[0].Status = "working"
 	state.Chats[0].RunID = 23
 	state.Chats[0].SessionID = "resume-after-close"
+	state.Chats[0].Messages = []session.Message{{Role: "user", Text: "delegated prompt"}}
+	state.Chats[0].Receipts = []session.Receipt{{SenderID: 2, RunID: 23, Status: "working"}}
 	if err := s.Save(t.Context(), &state, 0); err != nil {
 		t.Fatal(err)
 	}
 	restored := loadState(t, s)
 	if restored.LastRunID != 23 || restored.Chats[0].Status != "ready" || restored.Chats[0].SessionID != "resume-after-close" {
 		t.Fatalf("restored Claude state = %+v", restored)
+	}
+	want := session.Receipt{SenderID: 2, RunID: 23, End: 1, Status: "interrupted"}
+	if !slices.Equal(restored.Chats[0].Receipts, []session.Receipt{want}) {
+		t.Fatalf("interrupted turn still pending: %+v", restored.Chats[0].Receipts)
 	}
 }
 

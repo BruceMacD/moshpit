@@ -4,6 +4,7 @@ package session
 // IDs are server-assigned; a client's selection index never goes over the wire.
 const (
 	Attach      = "attach"
+	MCP         = "mcp"
 	ListDirs    = "list-dirs"
 	ListSkills  = "list-skills"
 	AddProject  = "add-project"

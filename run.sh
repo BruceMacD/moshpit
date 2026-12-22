@@ -8,6 +8,10 @@ if ! command -v air >/dev/null; then
 fi
 
 tmp=$(mktemp -d .moshpit-air.XXXXXX)
+# A detached server launches its own executable for each MCP connection,
+# including after the watcher has cleaned up its temporary build directory.
+bin=.moshpit-air.bin
+mkdir -p "$bin"
 watcher=
 pit=
 reload=0
@@ -48,6 +52,7 @@ while :; do
   reload=0
   stop "$pit"
   # A detached server can outlive the UI and still be running the old build.
-  "$tmp/moshpit" --restart-server "$@" <&0 &
+  mv -f "$tmp/moshpit" "$bin/moshpit"
+  "$bin/moshpit" --restart-server "$@" <&0 &
   pit=$!
 done

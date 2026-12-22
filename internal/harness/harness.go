@@ -24,6 +24,7 @@ type Event struct {
 }
 
 type Request struct {
+	MCP                                 *MCP
 	Approve                             func(string) bool
 	Agent                               int
 	Prompt, Model, Directory, SessionID string
@@ -40,6 +41,8 @@ type Local struct{}
 
 func Models(ctx context.Context, agent int, dir string) ([]string, error) {
 	switch agent {
+	case session.Claude:
+		return []string{"Sonnet", "Opus", "Haiku"}, nil
 	case session.Codex:
 		return codexModels(ctx, dir)
 	case session.Pi:

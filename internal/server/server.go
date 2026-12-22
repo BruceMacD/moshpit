@@ -24,6 +24,7 @@ type Storage interface {
 // Only the Serve loop mutates state. Network I/O, worktrees, model discovery
 // and agents run independently and submit work to that loop.
 type server struct {
+	socket       string
 	state        session.State
 	store        Storage
 	runner       harness.Runner
@@ -56,7 +57,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	s := &server{state: state, store: db, runner: runner, ctx: ctx, stop: stop,
+	s := &server{socket: listener.Addr().String(), state: state, store: db, runner: runner, ctx: ctx, stop: stop,
 		clients: make(map[*peer]bool), runs: make(map[int]*run), titles: make(map[int]titleJob), jobs: make(chan func()),
 		checkpoint: time.NewTimer(time.Second)}
 	s.checkpoint.Stop()
@@ -95,6 +96,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 			c.RunStartedAt = time.Time{}
 			c.RunStep = ""
 			c.Append(session.Message{Role: "notice", Text: "Run cancelled."})
+			c.FinishReceipt("cancelled")
 		}
 	}
 	// Commit before releasing the singleton lock, so a new server never
@@ -138,9 +140,13 @@ func (s *server) connect(conn net.Conn) {
 			}
 		})
 		dec := json.NewDecoder(conn)
-		for {
+		for first := true; ; first = false {
 			var cmd session.Command
 			if dec.Decode(&cmd) != nil {
+				return
+			}
+			if first && cmd.Kind == session.MCP {
+				s.serveMCP(conn, dec.Buffered(), cmd.Text)
 				return
 			}
 			if !s.post(func() {
