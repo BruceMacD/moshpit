@@ -465,21 +465,24 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 }
 
 func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
-	if key.String() == "ctrl+c" {
-		return true
-	}
-	chat := m.chat()
-	chat.Scroll = session.Latest
 	if m.skills != nil && m.handleSkillKey(key.String()) {
 		return false
 	}
+	chat := m.chat()
 	switch key.String() {
-	case "esc", "tab":
-		if key.String() == "esc" && chat.Status == "working" {
+	case "ctrl+c":
+		return true
+	case "esc":
+		if chat.Status == "working" {
 			m.cancelAgent()
-			return false
 		}
+		return false
+	case "tab":
 		m.focus = focusSidebar
+		return false
+	}
+	chat.Scroll = session.Latest
+	switch key.String() {
 	case "enter":
 		switch strings.TrimSpace(chat.Draft) {
 		case "/quit-all":
@@ -514,9 +517,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 			chat.insert(key.Text)
 		}
 	}
-	if m.focus == focusComposer {
-		m.matchSkills()
-	}
+	m.matchSkills()
 	return false
 }
 

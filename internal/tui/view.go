@@ -742,7 +742,7 @@ func (m model) statusBar(c *canvas) {
 	case focusChat:
 		hint = "Enter Write   Tab Chats   ? Help"
 	case focusComposer:
-		hint = "Enter Send   Esc Done"
+		hint = "Enter Send   Tab Chats"
 		if m.chat().Status == "working" {
 			hint = "Esc Cancel   Tab Chats"
 		}
@@ -759,7 +759,10 @@ func (m model) statusBar(c *canvas) {
 		case focusChat:
 			hints = []string{"Enter Write   Tab Chats   ? Help", "Enter Write   Tab Chats", "Tab Chats"}
 		case focusComposer:
-			hints = []string{hint, "↵ Send   Esc Done"}
+			hints = []string{hint, "Tab Chats"}
+			if m.chat().Status != "working" {
+				hints = []string{hint, "↵ Send   Tab Chats", "Tab Chats"}
+			}
 		case focusSearch:
 			hints = []string{"Enter Open   Esc Cancel", "↵ Open   Esc Cancel"}
 		}
@@ -958,7 +961,7 @@ var helpEntries = []helpEntry{
 	{"Type or /", "Search models in Moshpit / Harness"},
 	{"Esc (new chat)", "Back to chats"},
 	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
-	{"Tab", "Switch chats and conversation"}, {"j / k / arrows", "Select a chat"},
+	{"Tab", "Switch between chat list and conversation"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
 	{"$ in composer", "Find skills, then Tab or Enter to insert"},
@@ -966,7 +969,7 @@ var helpEntries = []helpEntry{
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
 	{"Ctrl+K", "Copy the last code block at or above the viewport"},
 	{"/quit-all", "Stop all agents, the server and every UI"},
-	{"Esc", "Back to the session list or close a dialog"}, {"q / Esc (list)", "Quit"},
+	{"Esc", "Close a dialog"}, {"q / Esc (list)", "Quit"},
 }
 
 func (m model) helpLines(inner int) []transcriptLine {

@@ -21,6 +21,10 @@ func TestLeaveEmptyComposer(t *testing.T) {
 	}
 	press(&m, "backspace")
 	press(&m, "esc")
+	if m.focus != focusComposer || sent(m, session.Discard, 99) {
+		t.Fatal("Esc should leave the blank composer open")
+	}
+	press(&m, "tab")
 	if !sent(m, session.Discard, 99) || sent(m, session.Delete, 99) {
 		t.Fatal("navigation should discard only a private blank composer")
 	}

@@ -163,9 +163,28 @@ func TestEnterOpensChatComposer(t *testing.T) {
 	if m.chat().Draft != "hello" {
 		t.Fatalf("draft after opening chat = %q", m.chat().Draft)
 	}
-	press(&m, "esc")
-	if m.focus != focusSidebar {
-		t.Fatalf("Esc focus = %v, want the session list", m.focus)
+	press(&m, "tab")
+	if m.focus != focusSidebar || m.chat().Draft != "hello" {
+		t.Fatal("Tab should return to the chat list and keep the draft")
+	}
+}
+
+func TestTabReturnsToChatsDuringTurn(t *testing.T) {
+	for _, width := range []int{24, 120} {
+		m := resized(testModel(), width, 24)
+		press(&m, "enter")
+		if footer := plainRows(m)[m.statusY()]; !strings.Contains(footer, "Tab Chats") || strings.Contains(footer, "Send") {
+			t.Fatalf("unexpected running footer at width %d: %q", width, footer)
+		}
+		press(&m, "tab")
+		if m.focus != focusSidebar || sent(m, session.Cancel, m.chat().ID) {
+			t.Fatal("Tab should return to the chat list without cancelling the turn")
+		}
+		change(&m, 0, "done")
+		press(&m, "enter")
+		if footer := plainRows(m)[m.statusY()]; !strings.Contains(footer, "Tab Chats") || strings.Contains(footer, "Esc") {
+			t.Fatalf("unexpected idle footer at width %d: %q", width, footer)
+		}
 	}
 }
 
@@ -1136,7 +1155,7 @@ func TestEscInSessionListConfirmsQuit(t *testing.T) {
 	}
 	change(&m, 0, "cancelled")
 	m.handleKey(keyPress("esc"))
-	if m.showQuit || m.focus != focusSidebar {
+	if m.showQuit || m.focus != focusComposer {
 		t.Fatalf("Esc in the composer: confirm shown %v, focus %v", m.showQuit, m.focus)
 	}
 }
