@@ -21,6 +21,7 @@ func testModel() model {
 	m.form = sessionForm{}
 	m.outbox = nil
 	m.welcomeTicking = false
+	m.models[session.Claude] = []string{"Sonnet", "Opus", "Haiku"}
 	m.models[session.Codex] = []string{"gpt-first", "gpt-test"}
 	m.models[session.Pi] = []string{"test/model"}
 	m.chats = []chat{

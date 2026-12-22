@@ -213,7 +213,7 @@ func TestProtocolFailure(t *testing.T) {
 {"type":"agent_settled"}
 {"type":"response","id":"settled","success":true,"data":{}}`, "quota reached"},
 	} {
-		w := wire{nil, json.NewEncoder(io.Discard), json.NewDecoder(strings.NewReader(tc.data))}
+		w := wire{Encoder: json.NewEncoder(io.Discard), Decoder: json.NewDecoder(strings.NewReader(tc.data))}
 		emit := func(Event) {}
 		var err error
 		switch tc.agent {
@@ -267,7 +267,7 @@ echo '{"id":"get_state","type":"response","success":true,"data":{"model":{"provi
 
 func TestPiHandledPrompt(t *testing.T) {
 	var out bytes.Buffer
-	w := wire{nil, json.NewEncoder(&out), json.NewDecoder(strings.NewReader(`
+	w := wire{Encoder: json.NewEncoder(&out), Decoder: json.NewDecoder(strings.NewReader(`
 {"type":"response","id":"prompt","success":true,"data":{"disposition":"handled"}}
 {"type":"response","id":"accepted","success":true,"data":{"isStreaming":false,"isCompacting":false}}`))}
 	if err := w.piTurn(func(Event) {}); err != nil || !strings.Contains(out.String(), "get_state") {

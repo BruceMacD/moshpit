@@ -1,10 +1,12 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -29,10 +31,24 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 		defer os.Remove(path)
 		args = append(args, "--mcp-config", path)
 	}
-	return runCLI(ctx, req.Directory, "claude", args, func(w wire) error {
-		w.approve = req.Approve
-		return w.claudePrompt(req.textPrompt(), emit)
-	})
+	prompt := req.textPrompt()
+	var received bool
+	talk := func(w wire) error {
+		w.approve, w.suggest = req.Approve, req.Suggest
+		err := w.claudePrompt(prompt, emit)
+		received = w.InputOffset() != 0
+		return err
+	}
+	if req.Suggest != nil {
+		err := runCLI(ctx, req.Directory, "claude", append(args, "--prompt-suggestions", "true"), talk)
+		// An older CLI can reject the flag before startup. Never retry a turn
+		// that has already produced a frame.
+		if err == nil || received || !strings.HasPrefix(err.Error(), "error: unknown option '--prompt-suggestions'") {
+			return err
+		}
+		req.Suggest = nil
+	}
+	return runCLI(ctx, req.Directory, "claude", args, talk)
 }
 
 func (w wire) claudePrompt(prompt string, emit func(Event)) error {
@@ -40,6 +56,85 @@ func (w wire) claudePrompt(prompt string, emit func(Event)) error {
 		return err
 	}
 	return w.claudeStream(emit)
+}
+
+// claudeAliases is the catalog when the CLI cannot report its own, for
+// example when it is too old for the initialize request or not signed in.
+var claudeAliases = []string{"Sonnet", "Opus", "Haiku"}
+
+// claudeModels asks the CLI which models it offers. Each alias resolves to a
+// concrete ID such as claude-opus-5-5, and the CLI's default comes first.
+func claudeModels(ctx context.Context, dir string) ModelCatalog {
+	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json",
+		"--verbose", "--strict-mcp-config", "--no-session-persistence", "--settings", `{"disableAllHooks":true}`}
+	var catalog ModelCatalog
+	err := runCLI(ctx, dir, "claude", args, func(w wire) error {
+		var err error
+		catalog, err = w.claudeModels()
+		return err
+	}, "CLAUDE_CODE_AUTO_CONNECT_IDE=0")
+	if err != nil || len(catalog.IDs) == 0 {
+		return ModelCatalog{IDs: slices.Clone(claudeAliases)}
+	}
+	return catalog
+}
+
+type claudeModelEntry struct {
+	Value, ResolvedModel, DisplayName string
+}
+
+func (w wire) claudeModels() (ModelCatalog, error) {
+	const id = "moshpit-models"
+	if err := w.Encode(object{"type": "control_request", "request_id": id, "request": object{"subtype": "initialize"}}); err != nil {
+		return ModelCatalog{}, err
+	}
+	for {
+		var frame struct {
+			Type     string
+			Response struct {
+				Subtype, Error string
+				RequestID      string `json:"request_id"`
+				Response       struct{ Models []claudeModelEntry }
+			}
+		}
+		if err := w.Decode(&frame); err != nil {
+			return ModelCatalog{}, err
+		}
+		if frame.Type != "control_response" || frame.Response.RequestID != id {
+			continue
+		}
+		if frame.Response.Subtype != "success" {
+			return ModelCatalog{}, errors.New(frame.Response.Error)
+		}
+		return claudeCatalog(frame.Response.Response.Models), nil
+	}
+}
+
+func claudeCatalog(entries []claudeModelEntry) ModelCatalog {
+	c := ModelCatalog{Labels: make(map[string]string), Aliases: make(map[string]string)}
+	var preferred string
+	for _, entry := range entries {
+		value := strings.TrimSpace(entry.Value)
+		id := cmp.Or(strings.TrimSpace(entry.ResolvedModel), value)
+		if id == "" || strings.EqualFold(id, "default") {
+			continue
+		}
+		if !slices.Contains(c.IDs, id) {
+			c.IDs = append(c.IDs, id)
+		}
+		if value == "default" {
+			preferred = id
+			continue // "Default (recommended)" would hide the model's version.
+		}
+		if value != "" && value != id {
+			c.Aliases[strings.ToLower(value)] = id
+		}
+		if label := strings.TrimSpace(entry.DisplayName); label != "" && !strings.EqualFold(label, value) {
+			c.Labels[id] = label
+		}
+	}
+	preferModel(c.IDs, preferred)
+	return c
 }
 
 func claudeModel(model string) string {
@@ -52,14 +147,15 @@ func claudeModel(model string) string {
 
 func (w wire) claudeStream(emit func(Event)) error {
 	session := ""
+	suggestion := ""
 	pending := partials{}
 	hasText := false
 	blockIndex := 0
 	for {
 		var frame struct {
-			Type, Subtype, Result string
-			RequestID             string `json:"request_id"`
-			Request               struct {
+			Type, Subtype, Result, Suggestion string
+			RequestID                         string `json:"request_id"`
+			Request                           struct {
 				Subtype string
 				Name    string `json:"tool_name"`
 				Input   json.RawMessage
@@ -87,6 +183,12 @@ func (w wire) claudeStream(emit func(Event)) error {
 			return err
 		}
 		if frame.Parent != "" {
+			continue
+		}
+		if frame.Type == "prompt_suggestion" {
+			if frame.SessionID == session || frame.SessionID == "" {
+				suggestion = frame.Suggestion
+			}
 			continue
 		}
 		if frame.SessionID != "" && frame.SessionID != session {
@@ -170,16 +272,50 @@ func (w wire) claudeStream(emit func(Event)) error {
 			if !hasText && frame.Result != "" {
 				emit(Event{Kind: "text", Text: frame.Result})
 			}
+			if w.suggest != nil {
+				w.suggest(func() string {
+					if suggestion != "" {
+						return suggestion
+					}
+					return w.claudeSuggestion(session)
+				})
+			}
 			return nil
 		}
 	}
 }
 
-func LegacyClaudeLabel(name string) string {
-	for _, label := range []string{"Sonnet", "Opus", "Haiku"} {
-		if strings.HasPrefix(name, label) {
-			return label
+func (w wire) claudeSuggestion(session string) string {
+	// End input after the result so Claude can flush its prediction and exit
+	// even when it decided to skip this turn's suggestion.
+	if w.stdin != nil {
+		w.stdin.Close()
+	}
+	for {
+		var f struct {
+			Type, Suggestion string
+			SessionID        string `json:"session_id"`
+			Parent           string `json:"parent_tool_use_id"`
 		}
+		if w.Decode(&f) != nil {
+			return ""
+		}
+		if f.Type == "prompt_suggestion" && f.Parent == "" && (f.SessionID == "" || f.SessionID == session) {
+			return f.Suggestion
+		}
+	}
+}
+
+func LegacyClaudeLabel(name string) string {
+	// These three old UI labels selected floating aliases. Never collapse
+	// a concrete ID or an arbitrary custom model sharing a family prefix.
+	switch name {
+	case "Sonnet 4.6":
+		return "Sonnet"
+	case "Opus 4.6":
+		return "Opus"
+	case "Haiku 4.5":
+		return "Haiku"
 	}
 	return name
 }

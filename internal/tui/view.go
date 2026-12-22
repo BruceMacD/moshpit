@@ -536,7 +536,7 @@ func (m model) mobileHeader(c *canvas, title string) rect {
 func (m model) transcriptHeader(c *canvas, x, width int) {
 	chat := m.chats[m.selected]
 	agent := session.Agents[chat.Agent]
-	modelName := chat.Model
+	modelName := m.modelLabel(chat.Agent, chat.Model)
 	modelLabel := agent.Name
 	if namedModel(modelName) {
 		modelLabel += "  /  " + modelName
@@ -657,9 +657,10 @@ func (m model) composer(c *canvas) {
 	}
 	available := max(1, inner-2*composerInset)
 	inputX := m.composerInputX()
+	suffix := m.replySuffix()
 	placeholder := chat.Draft
 	role := "text"
-	if placeholder == "" {
+	if placeholder == "" && suffix == "" {
 		placeholder = "Message…"
 		role = "muted"
 	}
@@ -680,6 +681,10 @@ func (m model) composer(c *canvas) {
 	}
 	c.band(inputY, x, inputX, fit(visible, available, chat.Draft == ""), role)
 	c.inputX = inputX + runewidth.StringWidth(chat.Draft[start:chat.Cursor])
+	if suffix != "" {
+		room := available - (c.inputX - inputX)
+		c.put(inputY, c.inputX, fit(suffix, room, true), "inputMuted", room, 0)
+	}
 	c.inputY = inputY
 	c.hasInput = true
 	if m.skills != nil {
@@ -773,6 +778,9 @@ func (m model) statusBar(c *canvas) {
 		hint = fit(hint, max(0, available), true)
 	} else if m.notice != "" {
 		hint = m.notice
+	}
+	if m.replySuffix() != "" {
+		hint = fittingHint(width-runewidth.StringWidth(label)-1, "→ Accept   Tab Chats", "→ Accept")
 	}
 	if s := m.skills; s != nil {
 		if s.loading {
@@ -964,6 +972,7 @@ var helpEntries = []helpEntry{
 	{"Tab", "Switch between chat list and conversation"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
+	{"→ at end", "Fill in the suggested reply. Esc hides it."},
 	{"$ in composer", "Find skills, then Tab or Enter to insert"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},

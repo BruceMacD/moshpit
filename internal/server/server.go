@@ -31,6 +31,7 @@ type server struct {
 	installed    [session.AgentCount]bool
 	clients      map[*peer]bool
 	runs         map[int]*run
+	predictions  map[int]*run // A finished turn can still have a CLI returning a suggestion.
 	titles       map[int]titleJob
 	nextApproval int
 	ctx          context.Context
@@ -58,7 +59,8 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	s := &server{socket: listener.Addr().String(), state: state, store: db, runner: runner, ctx: ctx, stop: stop,
-		clients: make(map[*peer]bool), runs: make(map[int]*run), titles: make(map[int]titleJob), jobs: make(chan func()),
+		clients: make(map[*peer]bool), runs: make(map[int]*run), predictions: make(map[int]*run),
+		titles: make(map[int]titleJob), jobs: make(chan func()),
 		checkpoint: time.NewTimer(time.Second)}
 	s.checkpoint.Stop()
 	for i, agent := range session.Agents {

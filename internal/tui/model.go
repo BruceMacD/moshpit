@@ -67,6 +67,7 @@ type model struct {
 	submitting        int
 	glow              *chatGlow
 	typingTitles      map[int]titleReveal
+	dismissedReplies  map[int]int // Chat ID to the run dismissed in this terminal.
 	lowColor          bool
 	theme             *theme
 	form              sessionForm
@@ -91,6 +92,8 @@ type model struct {
 	welcomeFrame     int
 	welcomeTicking   bool
 	models           [session.AgentCount][]string
+	claudeAliases    map[string]string
+	claudeLabels     map[string]string
 	catalogRequested [session.AgentCount]bool
 	lines            *lineCache
 }
@@ -464,6 +467,31 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	return false
 }
 
+// The renderer and Right Arrow must agree on exactly what would be inserted.
+func (m model) replySuffix() string {
+	if m.focus != focusComposer || m.dialogOpen() || m.skills != nil {
+		return ""
+	}
+	c := m.chat()
+	if c.Status != "done" || c.Approval != nil || c.Cursor != len(c.Draft) || len(c.Suggestion) <= c.Cursor {
+		return ""
+	}
+	if id, ok := m.dismissedReplies[c.ID]; ok && id == c.RunID {
+		return ""
+	}
+	if !strings.EqualFold(c.Suggestion[:c.Cursor], c.Draft) {
+		return ""
+	}
+	return c.Suggestion[c.Cursor:]
+}
+
+func (m *model) dismissReply() {
+	if m.dismissedReplies == nil {
+		m.dismissedReplies = make(map[int]int)
+	}
+	m.dismissedReplies[m.chat().ID] = m.chat().RunID
+}
+
 func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	if m.skills != nil && m.handleSkillKey(key.String()) {
 		return false
@@ -475,6 +503,8 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	case "esc":
 		if chat.Status == "working" {
 			m.cancelAgent()
+		} else if m.replySuffix() != "" {
+			m.dismissReply()
 		}
 		return false
 	case "tab":
@@ -505,6 +535,11 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	case "left":
 		chat.moveCursor(-1)
 	case "right":
+		if suffix := m.replySuffix(); suffix != "" {
+			chat.insert(suffix)
+			m.dismissReply()
+			return false
+		}
 		chat.moveCursor(1)
 	case "ctrl+a", "home":
 		chat.Cursor = 0
@@ -588,6 +623,7 @@ func (m *model) send() {
 		return
 	}
 	m.queue(session.Command{Kind: session.Prompt, ID: c.ID, RunID: c.RunID, Agent: c.Agent, Model: c.Model, Text: c.Draft})
+	m.dismissReply()
 	c.Draft, c.Cursor = "", 0
 	if len(c.Messages) == 0 && c.SessionID == "" {
 		// Keep the row and live title until the server accepts the first prompt.
@@ -648,6 +684,7 @@ func (m *model) openSelectedChat() {
 
 func (m *model) removeChat(index int) {
 	delete(m.typingTitles, m.chats[index].ID)
+	delete(m.dismissedReplies, m.chats[index].ID)
 	position := slices.Index(m.visibleChats(), index)
 	m.chats = slices.Delete(m.chats, index, index+1)
 	if index < m.selected {

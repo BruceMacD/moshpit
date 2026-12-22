@@ -29,6 +29,9 @@ type Request struct {
 	Agent                               int
 	Prompt, Model, Directory, SessionID string
 	Thinking                            string
+	// A supporting harness calls Suggest once after a successful turn.
+	// The caller can finish the turn before reading the optional prediction.
+	Suggest func(read func() string)
 }
 
 type Runner interface {
@@ -40,15 +43,30 @@ type Runner interface {
 type Local struct{}
 
 func Models(ctx context.Context, agent int, dir string) ([]string, error) {
+	catalog, err := DiscoverModels(ctx, agent, dir)
+	return catalog.IDs, err
+}
+
+// IDs are the values passed to --model. Optional names are for presentation
+// and for resolving older shortcuts when composing a new chat.
+type ModelCatalog struct {
+	IDs     []string
+	Labels  map[string]string
+	Aliases map[string]string
+}
+
+func DiscoverModels(ctx context.Context, agent int, dir string) (ModelCatalog, error) {
 	switch agent {
 	case session.Claude:
-		return []string{"Sonnet", "Opus", "Haiku"}, nil
+		return claudeModels(ctx, dir), nil
 	case session.Codex:
-		return codexModels(ctx, dir)
+		ids, err := codexModels(ctx, dir)
+		return ModelCatalog{IDs: ids}, err
 	case session.Pi:
-		return piModels(ctx, dir)
+		ids, err := piModels(ctx, dir)
+		return ModelCatalog{IDs: ids}, err
 	default:
-		return nil, errors.New("model discovery not supported for this harness")
+		return ModelCatalog{}, errors.New("model discovery not supported for this harness")
 	}
 }
 
@@ -81,15 +99,20 @@ type object = map[string]any
 
 type wire struct {
 	approve func(string) bool
+	suggest func(func() string)
+	stdin   io.Closer
 	*json.Encoder
 	*json.Decoder
 }
 
 // A CLI owns its tools too. Kill the whole process group on cancellation,
 // including when the child is blocked waiting for input or a tool to exit.
-func runCLI(ctx context.Context, dir, name string, args []string, talk func(wire) error) error {
+func runCLI(ctx context.Context, dir, name string, args []string, talk func(wire) error, env ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(cmd.Environ(), env...)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
@@ -106,7 +129,7 @@ func runCLI(ctx context.Context, dir, name string, args []string, talk func(wire
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", name, err)
 	}
-	err = talk(wire{Encoder: json.NewEncoder(in), Decoder: json.NewDecoder(out)})
+	err = talk(wire{stdin: in, Encoder: json.NewEncoder(in), Decoder: json.NewDecoder(out)})
 	// RPC processes listen for more turns until stdin closes. Give them time
 	// to flush their native session before reaping an unresponsive process.
 	in.Close()

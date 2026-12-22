@@ -53,6 +53,7 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	state.Chats[0].Unread = true
 	state.Chats[0].Status = "done"
 	state.Chats[0].SessionID = "claude-session-123"
+	state.Chats[0].Model = "claude-opus-5-5[1m]"
 	state.Chats[0].Thinking = "high"
 	state.Chats[0].Draft = "unfinished résumé"
 	state.Chats[0].Cursor = len(state.Chats[0].Draft)
@@ -80,6 +81,9 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	}
 	if chat.Thinking != "high" {
 		t.Errorf("restored thinking = %q, want high", chat.Thinking)
+	}
+	if chat.Model != state.Chats[0].Model {
+		t.Errorf("restored model = %q", chat.Model)
 	}
 	if chat.Draft != "unfinished résumé" || chat.Cursor != len(chat.Draft) {
 		t.Errorf("wrong draft: %q at %d", chat.Draft, chat.Cursor)
