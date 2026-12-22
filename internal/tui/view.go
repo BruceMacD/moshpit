@@ -684,6 +684,9 @@ func (m model) composer(c *canvas) {
 	c.inputX = inputX + runewidth.StringWidth(chat.Draft[start:chat.Cursor])
 	c.inputY = inputY
 	c.hasInput = true
+	if m.skills != nil {
+		m.skillView(c)
+	}
 }
 
 const composerInset = 2
@@ -769,6 +772,14 @@ func (m model) statusBar(c *canvas) {
 		hint = fit(hint, max(0, available), true)
 	} else if m.notice != "" {
 		hint = m.notice
+	}
+	if s := m.skills; s != nil {
+		if s.loading {
+			hint = "Loading skills…"
+		} else if len(s.matches) > 0 {
+			count := fmt.Sprintf("%d/%d  ", s.selected+1, len(s.matches))
+			hint = count + fittingHint(width-len(count), "↑↓ Move   Tab/Enter Insert   Esc Close", "↑↓ Move  ↵ Insert  Esc Close", "↵ Insert  Esc Close", "↵ Insert")
+		}
 	}
 	if f := m.copyFeedback; f != nil && f.chatID == m.chat().ID && f.notice != "" {
 		hint = f.notice
@@ -952,6 +963,7 @@ var helpEntries = []helpEntry{
 	{"Tab", "Switch chats and conversation"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
+	{"$ in composer", "Find skills, then Tab or Enter to insert"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
 	{"Ctrl+K", "Copy the last code block at or above the viewport"},

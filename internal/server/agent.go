@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -92,10 +91,7 @@ func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
 	s.runs[runID] = r
 	req := harness.Request{
 		Agent: c.Agent, Prompt: text, Model: c.Model, Thinking: c.Thinking,
-		Directory: c.ProjectPath, SessionID: c.SessionID,
-	}
-	if filepath.IsAbs(c.Worktree) {
-		req.Directory = c.Worktree
+		Directory: c.Directory(), SessionID: c.SessionID,
 	}
 	s.workers.Go(func() {
 		defer cancel()

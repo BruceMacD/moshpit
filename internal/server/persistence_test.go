@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -427,6 +428,10 @@ func TestClearingOnlyDraftWithdrawsChat(t *testing.T) {
 }
 
 func TestWorktree(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "OMP_AGENT_DIR"} {
+		t.Setenv(key, "")
+	}
 	dir := filepath.Join(t.TempDir(), "project")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -449,6 +454,18 @@ func TestWorktree(t *testing.T) {
 	created := c.expect(session.Created).Chat
 	if _, err := os.Stat(filepath.Join(created.Worktree, ".git")); err != nil {
 		t.Fatal(err)
+	}
+	skill := filepath.Join(created.Worktree, ".omp", "skills", "local")
+	if err := os.MkdirAll(skill, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("---\ndescription: Worktree only\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.send(session.Command{Kind: session.ListSkills, ID: created.ID})
+	event := c.expect(session.Skills)
+	if event.ID != created.ID || !slices.Equal(event.Skills, []session.Skill{{Name: "local", Description: "Worktree only"}}) {
+		t.Fatalf("expected only the worktree's skill metadata: %+v", event)
 	}
 }
 

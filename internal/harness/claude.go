@@ -22,7 +22,7 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	}
 	return runCLI(ctx, req.Directory, "claude", args, func(w wire) error {
 		w.approve = req.Approve
-		return w.claudePrompt(req.Prompt, emit)
+		return w.claudePrompt(req.textPrompt(), emit)
 	})
 }
 

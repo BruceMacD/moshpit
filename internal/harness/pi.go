@@ -71,7 +71,7 @@ func runPi(ctx context.Context, req Request, emit func(Event)) error {
 	}
 	return runCLI(ctx, req.Directory, "pi", args, func(w wire) error {
 		w.approve = req.Approve
-		return w.piPrompt(req.Prompt, emit)
+		return w.piPrompt(req.textPrompt(), emit)
 	})
 }
 

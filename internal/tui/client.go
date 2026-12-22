@@ -158,6 +158,14 @@ func (m *model) apply(e session.Event) {
 	switch e.Kind {
 	case session.Directories:
 		m.receiveDirectories(e)
+	case session.Skills:
+		if s := m.skills; s != nil && s.loading && s.id == e.ID {
+			s.loading, s.all = false, e.Skills
+			s.filter()
+			if s.accept && len(s.matches) > 0 {
+				m.insertSkill(s.selected)
+			}
+		}
 	case session.ProjectAdded:
 		index := slices.IndexFunc(m.projects, func(p session.Project) bool { return p.Path == e.Project.Path })
 		if index < 0 {
@@ -169,6 +177,13 @@ func (m *model) apply(e session.Event) {
 			m.notice = ""
 		}
 	case session.Failure:
+		if e.Failed != nil && e.Failed.Kind == session.ListSkills {
+			if m.skills != nil && m.skills.id == e.Failed.ID {
+				m.skills = nil
+				m.notice = "Restart Pit server for skill completion"
+			}
+			return
+		}
 		if e.Failed != nil && (e.Failed.Kind == session.ListDirs || e.Failed.Kind == session.AddProject) {
 			// Servers predating the project commands dispatch them as
 			// chat operations, then reject the missing chat ID.

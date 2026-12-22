@@ -5,6 +5,7 @@ package session
 const (
 	Attach      = "attach"
 	ListDirs    = "list-dirs"
+	ListSkills  = "list-skills"
 	AddProject  = "add-project"
 	Create      = "create"
 	Prompt      = "prompt"
@@ -38,6 +39,7 @@ type Draft struct {
 const (
 	Snapshot     = "snapshot"
 	Directories  = "directories"
+	Skills       = "skills"
 	ProjectAdded = "project-added"
 	Created      = "created"
 	Changed      = "changed"
@@ -59,6 +61,7 @@ type Event struct {
 	Models  []string `json:",omitempty"`
 	Path    string   `json:",omitempty"`
 	Dirs    []string `json:",omitempty"`
+	Skills  []Skill  `json:",omitempty"`
 	Project *Project `json:",omitempty"`
 	Notice  string   `json:",omitempty"`
 	Failed  *Command `json:",omitempty"`

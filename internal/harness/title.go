@@ -108,7 +108,7 @@ func (w wire) codexTitle(dir, input string, emit func(Event)) error {
 			"shell_tool": false, "apps": false, "plugins": false, "hooks": false, "image_generation": false, "multi_agent": false,
 		}},
 	}
-	return w.codexPrompt("thread/start", params, object{"effort": "low"}, input, emit)
+	return w.codexPrompt("thread/start", params, object{"effort": "low"}, []object{{"type": "text", "text": input}}, emit)
 }
 
 func (w wire) piTitle(provider, input string, emit func(Event)) error {
