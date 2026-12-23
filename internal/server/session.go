@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -275,23 +273,15 @@ func (s *server) prepareChat(ctx context.Context, project session.Project, cmd s
 		commit("Current directory")
 		return nil
 	}
-	// Reserve the ID before starting Git; a worktree can outlive the chat.
+	// Persist the reserved chat ID before starting Git.
 	if err := s.save(0); err != nil {
 		return err
 	}
 	s.workers.Go(func() {
-		dir := project.Path
-		slug := fmt.Sprintf("session-%d", id)
-		path := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+"-worktrees", slug)
-		if branch == "" {
-			branch = "moshpit/" + slug
-		}
-		git := exec.CommandContext(ctx, "git", "worktree", "add", "-b", branch, path, "HEAD")
-		git.Dir = dir
-		output, err := git.CombinedOutput()
+		path, err := createWorktree(ctx, project.Path, branch, worktreeName)
 		s.post(func() {
 			if err != nil {
-				ready(nil, fmt.Errorf("Worktree: %w: %s", err, strings.TrimSpace(string(output))))
+				ready(nil, fmt.Errorf("Worktree: %w", err))
 			} else {
 				commit(path)
 			}

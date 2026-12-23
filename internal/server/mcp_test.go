@@ -217,18 +217,7 @@ func TestMCPWorktreeAndScope(t *testing.T) {
 	if err := os.Mkdir(project, 0700); err != nil {
 		t.Fatal(err)
 	}
-	git := func(path string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = path
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	git(project, "init", "-q")
-	git(project, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "initial")
+	initTestRepo(t, project)
 	grants := make(chan *harness.MCP, 1)
 	s := start(t, dir, testRunner(func(ctx context.Context, r harness.Request, emit func(harness.Event)) error {
 		if r.Prompt == "host" {
@@ -260,9 +249,10 @@ func TestMCPWorktreeAndScope(t *testing.T) {
 	invoke(t, client, "send_message", result{"session_id": private.ID, "text": "test"}, "unknown session")
 	child := invoke(t, client, "create_session", result{"prompt": "directory", "worktree": true, "branch": "child-branch", "wait": true}, "")
 	path := child["directory"].(string)
-	if path == project || child["reply"] != path || git(path, "branch", "--show-current") != "child-branch" {
+	if path == project || child["reply"] != path || testGit(t, path, "branch", "--show-current") != "child-branch" {
 		t.Fatal(child)
 	}
+	checkWorktreePath(t, project, path)
 	event := ui.expect(session.Created)
 	if event.Self || event.Chat.ParentID != parent.ID || len(event.Chat.Messages) != 1 {
 		t.Fatalf("incorrect UI event: %+v", event)

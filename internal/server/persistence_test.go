@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -508,17 +507,12 @@ func TestWorktree(t *testing.T) {
 	if e := c.expect(session.Failure); !strings.Contains(e.Notice, "Worktree") || len(s.attach(t, dir).state.Chats) != 0 {
 		t.Fatalf("failed worktree created chat: %+v", e)
 	}
-	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "initial"}} {
-		git := exec.Command("git", args...)
-		git.Dir = dir
-		if out, err := git.CombinedOutput(); err != nil {
-			t.Fatalf("git: %s, %v", out, err)
-		}
-	}
+	initTestRepo(t, dir)
 	c.send(cmd)
 	created := c.expect(session.Created).Chat
-	if _, err := os.Stat(filepath.Join(created.Worktree, ".git")); err != nil {
-		t.Fatal(err)
+	checkWorktreePath(t, dir, created.Worktree)
+	if branch := testGit(t, created.Worktree, "branch", "--show-current"); branch != "moshpit/"+filepath.Base(created.Worktree) {
+		t.Fatalf("branch %q does not match worktree %q", branch, created.Worktree)
 	}
 	skill := filepath.Join(created.Worktree, ".omp", "skills", "local")
 	if err := os.MkdirAll(skill, 0700); err != nil {

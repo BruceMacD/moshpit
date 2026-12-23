@@ -177,7 +177,7 @@ Paths are read on the Moshpit server, including over SSH. `~` means the server u
 
 Press `Enter` or `Space` on **Worktree** to toggle the checkbox. To create the session, click **Start** or press `Enter` with **Start** focused. `Esc` returns to your previous chat.
 
-By default the agent runs in the project directory. With **Worktree** enabled, Moshpit creates a branch named `moshpit/session-N` at `HEAD` and a sibling worktree under `.<project>-worktrees/session-N`. It leaves that worktree in place for future turns.
+By default the agent runs in the project directory. With **Worktree** enabled, Moshpit picks a name like `silver-fox-a3f92c`, creates the branch `moshpit/silver-fox-a3f92c` at the project's `HEAD` and checks it out in `.<project>-worktrees/silver-fox-a3f92c`. If the directory or branch already exists, Moshpit picks another name. The worktree stays in place for future turns, even if the chat title changes.
 
 ## Verify
 

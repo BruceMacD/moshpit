@@ -74,7 +74,7 @@ A top-level Codex session in a Git project could call `create_session` with thes
 
 - `prompt` is required. `harness` defaults to the caller's harness. Choose `claude`, `codex` or `pi`. The same harness inherits the model by default. Supply a model when switching harnesses. Optional `thinking` uses a level from `list_harnesses`.
 - `project` can be the current project's name or absolute path. `parent_id` defaults to the caller and must match it. Children cannot create further sessions.
-- By default the child shares the parent's checkout, including any worktree. With `worktree: true`, Moshpit creates a new worktree from the registered project's `HEAD`. The optional `branch` names a new branch. The default is `moshpit/session-N`. Moshpit leaves worktrees in place.
+- By default the child shares the parent's checkout, including any worktree. With `worktree: true`, Moshpit creates a new worktree from the registered project's `HEAD`. The default branch is `moshpit/<worktree-name>`, for example `moshpit/silver-fox-a3f92c`. Set `branch` to choose a different new branch. The directory keeps its generated name. Moshpit leaves worktrees in place.
 - The child appears in the regular chat list. Closing the UI, ending the parent turn or interrupting a wait leaves accepted child work running. To stop a child turn, use its receipt or cancel it in the terminal. Global shutdown remains a user action.
 
 ## Implementation
