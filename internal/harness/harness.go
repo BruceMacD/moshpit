@@ -24,6 +24,7 @@ type Event struct {
 }
 
 type Request struct {
+	AutoReview                          bool
 	MCP                                 *MCP
 	Approve                             func(string) bool
 	Agent                               int

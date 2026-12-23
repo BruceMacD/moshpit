@@ -112,6 +112,14 @@ type Chat struct {
 	RunStep      string    `json:",omitempty"`
 	SessionID    string
 	Approval     *Approval
+
+	// Only the preference persists. A running CLI keeps its launch mode.
+	AutoReview    bool `json:",omitempty"`
+	RunAutoReview bool `json:",omitempty"`
+}
+
+func SupportsAutoReview(agent int) bool {
+	return agent == Claude || agent == Codex
 }
 
 func (c *Chat) FinishReceipt(status string) {

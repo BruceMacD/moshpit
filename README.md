@@ -48,7 +48,16 @@ The sidebar, chat and footer use your terminal background. Sent messages are sli
 
 New chats use the CLI and model shown in **Harness**. Moshpit loads available models from each CLI. Claude Code supplies versioned names and model IDs through its `initialize` response. Search by either in **[see all]**. New chats save the exact ID you choose. If Claude Code cannot report its models, Moshpit offers the Sonnet, Opus and Haiku aliases. If no models appear, check the CLI's setup and select **Retry**. Each turn starts a local CLI in the selected project or worktree.
 
-The CLI's own permissions apply. When Claude asks to use a tool, Codex requests a command or file change, or Pi asks for confirmation, open the chat and use `Ctrl+Y` to allow once or `Ctrl+N` to decline. Other interactive questions are declined or cancelled. Tools that the CLI already permits can run without a prompt.
+## Tool approvals
+
+New Claude Code and Codex chats start in **Auto**, including sessions created through MCP. Press `Shift+Tab` to switch between **Ask** and **Auto**. The footer shows the current mode. Existing chats keep their saved setting across terminals and restarts.
+
+- **Ask** sends approval requests to you. Tools the harness already permits can run without a prompt.
+- **Auto** uses [Claude Code’s auto mode](https://code.claude.com/docs/en/permission-modes) or [Codex’s automatic reviewer](https://developers.openai.com/codex/agent-approvals-security/) for eligible requests. The harness can still deny an action or ask you. Moshpit keeps the configured sandbox.
+
+During a run, `Shift+Tab` sets the mode for the next turn. For example, **Ask → Auto next** means the current turn still uses Ask. Changing modes leaves pending requests unanswered. Pi uses its extension prompts and has no native Auto switch.
+
+Press `Ctrl+Y` to allow a pending tool request once or `Ctrl+N` to decline. Other interactive questions are declined or cancelled.
 
 ## Local history
 
@@ -88,6 +97,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `n` in the sidebar | Open the welcome screen for a new session |
 | `n` in the conversation, or `u` | Open agent updates |
 | `Tab` | Return to the chat list without cancelling the current turn. From the list, focus the conversation. |
+| `Shift+Tab` in a chat | Switch between Ask and Auto for Claude Code or Codex. In the skill picker, move to the previous skill. |
 | `h` or left arrow in the conversation | Return to the chat list |
 | `j`, `k`, or arrows | Select a chat |
 | `Enter` | Open the selected chat and focus the composer |

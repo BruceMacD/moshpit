@@ -80,6 +80,9 @@ func TestSessionTools(t *testing.T) {
 	runner := testRunner(func(ctx context.Context, r harness.Request, emit func(harness.Event)) error {
 		switch {
 		case strings.HasSuffix(r.Prompt, "host"):
+			if !r.AutoReview {
+				t.Errorf("expected Auto on the first turn of the %s session", session.Agents[r.Agent].Name)
+			}
 			grants <- r.MCP
 			<-ctx.Done()
 			return ctx.Err()

@@ -71,6 +71,7 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	}
 	s.state.LastRunID++
 	c.RunID, c.Status, c.Unread = s.state.LastRunID, "working", false
+	c.RunAutoReview = c.AutoReview
 	c.Suggestion = ""
 	c.RunStartedAt = time.Now().UTC()
 	if sender == 0 {
@@ -117,7 +118,7 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	s.runs[runID] = r
 	req := harness.Request{
 		Agent: c.Agent, Prompt: text, Model: c.Model, Thinking: c.Thinking,
-		Directory: c.Directory(), SessionID: c.SessionID,
+		Directory: c.Directory(), SessionID: c.SessionID, AutoReview: c.RunAutoReview,
 		MCP: &harness.MCP{Socket: s.socket, Token: r.token},
 	}
 	s.workers.Go(func() { s.runAgent(r, runID, req, sender == 0) })
@@ -285,6 +286,7 @@ func (s *server) finish(c *session.Chat, err error) {
 	name := session.Agents[c.Agent].Name
 	c.Status, c.Approval, c.Unread = "done", nil, true
 	c.RunStartedAt = time.Time{}
+	c.RunAutoReview = false
 	c.RunStep = ""
 	notice := "✓ " + name + " finished"
 	var delta []session.Message
