@@ -33,6 +33,7 @@ type canvas struct {
 	inputX   int
 	inputY   int
 	hasInput bool
+	draft    composerLayout
 }
 
 func newCanvas(width, height int, t *theme) *canvas {
@@ -166,7 +167,7 @@ func (m model) conversationX() int {
 }
 
 func (m model) dialogOpen() bool {
-	return m.form.open || m.showHelp || m.showNotifications || m.showQuit || m.showDelete
+	return m.form.open || m.showHelp || m.showNotifications || m.showQuit || m.showDelete || m.review != nil
 }
 
 func (m model) renderCanvas() *canvas {
@@ -176,6 +177,8 @@ func (m model) renderCanvas() *canvas {
 	}
 	if m.form.open {
 		m.welcomeView(c)
+	} else if m.review != nil {
+		m.approvalView(c)
 	} else if m.showConversation() {
 		m.transcript(c)
 		m.composer(c)
@@ -418,11 +421,13 @@ type lineCache struct {
 	messages  []session.Message
 	lines     []transcriptLine
 	blocks    map[codeBlock][]transcriptLine
+	approval  []transcriptLine
 	lastStart int
 }
 
 type lineCacheKey struct {
 	approval                          *session.Approval
+	previewRows                       int
 	selected, agent, inner, codeWidth int
 	expanded                          bool
 }
@@ -444,6 +449,11 @@ func (m model) transcriptLines() []transcriptLine {
 	_, inner := m.conversationLayout()
 	_, codeWidth := m.codeBounds()
 	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, inner: inner, codeWidth: codeWidth, expanded: m.expanded}
+	if chat.Approval != nil {
+		_, rows := m.composerWindow()
+		// Leave the composer and a little conversation visible on short screens.
+		key.previewRows = max(2, min(8, m.paneBottom()-transcriptTop-rows-4))
+	}
 	cache := m.lines
 	if cache == nil {
 		cache = &lineCache{}
@@ -504,10 +514,10 @@ func (m model) transcriptLines() []transcriptLine {
 		}
 		add("text", "")
 	}
+	cache.approval = nil
 	if chat.Approval != nil {
-		add("notice", "Allow this action?")
-		add("text", wrap(chat.Approval.Text, inner)...)
-		add("text", "")
+		cache.approval = m.approvalLines(chat.Approval, inner)
+		lines = append(lines, cache.approval[:min(key.previewRows, len(cache.approval))]...)
 	}
 	cache.key, cache.lines, cache.blocks = key, lines, blocks
 	cache.messages = append(cache.messages[:start], chat.Messages[start:]...)
@@ -581,6 +591,11 @@ func (m model) transcript(c *canvas) {
 	codeX, codeWidth := m.codeBounds()
 	lines := m.transcriptLines()
 	scroll := m.scrollOffset()
+	// An approval can reach the top edge on small screens. Keep it legible.
+	fadeUntil := len(lines)
+	if m.chat().Approval != nil {
+		fadeUntil -= min(len(m.lines.approval), m.lines.key.previewRows)
+	}
 	end := min(len(lines), scroll+max(0, m.paneBottom()-transcriptTop+1))
 	// Trailing padding or a hidden composer alone isn't more transcript.
 	more := !m.lowColor && slices.ContainsFunc(lines[end:], func(l transcriptLine) bool { return l.text != "" })
@@ -593,7 +608,7 @@ func (m model) transcript(c *canvas) {
 	for i := scroll; i < end; i++ {
 		y := transcriptTop + i - scroll
 		body.fade = 0
-		if !m.lowColor && scroll > 0 && i-scroll < len(edge) {
+		if !m.lowColor && scroll > 0 && i-scroll < len(edge) && i < fadeUntil {
 			body.fade = edge[i-scroll]
 		}
 		if more && end-1-i < len(edge) {
@@ -624,7 +639,16 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 	chat := m.chat()
 	switch {
 	case chat.Approval != nil:
-		c.put(y, x, fit("? Waiting for approval", width, true), "notice", width, 0)
+		if hidden := len(m.lines.approval) - m.lines.key.previewRows; hidden > 0 {
+			count := fmt.Sprintf("%d more lines", hidden)
+			if hidden == 1 {
+				count = "1 more line"
+			}
+			hint := fittingHint(width, "… "+count+"   Ctrl+O View all", fmt.Sprintf("… +%d   ^O View all", hidden), "… ^O More")
+			c.put(y, x, fit(hint, width, true), "accent", width, 0)
+		} else if chat.Approval.Title == "" {
+			c.put(y, x, fit("? Waiting for approval", width, true), "notice", width, 0)
+		}
 	case chat.Status == "working":
 		elapsed := max(0, m.spinnerTime.Sub(chat.RunStartedAt))
 		timer := elapsed.Truncate(time.Second).String()
@@ -650,10 +674,10 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 }
 
 func (m model) composer(c *canvas) {
-	chat := m.chat()
 	x := m.conversationX()
 	margin, inner := m.conversationLayout()
-	top := m.composerScreenY()
+	draft := m.composerLayout()
+	top := draft.y - 1
 	bottom := m.paneBottom()
 	if top-1 > bottom {
 		return
@@ -661,45 +685,37 @@ func (m model) composer(c *canvas) {
 	if top-1 >= transcriptTop {
 		m.runStatus(c, top-1, x+margin, inner)
 	}
-	if m.focus == focusComposer && top >= transcriptTop && top <= bottom {
-		c.put(top, x, "", "input", m.width-x, 0)
+	role, muted := "text", "muted"
+	if m.focus == focusComposer {
+		role, muted = "input", "inputMuted"
+		if top >= transcriptTop && top <= bottom {
+			c.put(top, x, "", role, m.width-x, 0)
+		}
 	}
-	inputY := top + 1
-	if inputY < transcriptTop || inputY > bottom {
+	if len(draft.rows) == 0 {
 		return
 	}
-	available := max(1, inner-2*composerInset)
-	inputX := m.composerInputX()
+	c.draft = draft
 	suffix := m.replySuffix()
-	placeholder := chat.Draft
-	role := "text"
-	if placeholder == "" && suffix == "" {
-		placeholder = "Message…"
-		role = "muted"
-	}
-	start := m.composerStart(available)
-	visible := placeholder
-	if chat.Draft != "" {
-		visible = chat.Draft[start:]
-	}
-	if m.focus == focusComposer {
-		if role == "muted" {
-			role = "inputMuted"
+	for i, row := range draft.rows {
+		y := draft.y + i
+		if m.chat().Draft == "" && suffix == "" {
+			c.band(y, x, draft.x, fit("Message…", draft.width, true), muted)
 		} else {
-			role = "input"
-		}
-		if inputY < bottom {
-			c.put(inputY+1, x, "", role, m.width-x, 0)
+			c.band(y, x, draft.x, row.text, role)
 		}
 	}
-	c.band(inputY, x, inputX, fit(visible, available, chat.Draft == ""), role)
-	c.inputX = inputX + ansi.StringWidth(chat.Draft[start:chat.Cursor])
+	if y := draft.y + len(draft.rows); m.focus == focusComposer && y <= bottom {
+		c.put(y, x, "", role, m.width-x, 0)
+	}
+	if draft.cursorY < transcriptTop || draft.cursorY > bottom {
+		return
+	}
+	c.inputX, c.inputY, c.hasInput = draft.cursorX, draft.cursorY, true
 	if suffix != "" {
-		room := available - (c.inputX - inputX)
-		c.put(inputY, c.inputX, fit(suffix, room, true), "inputMuted", room, 0)
+		room := draft.width - (c.inputX - draft.x)
+		c.put(c.inputY, c.inputX, fit(suffix, room, true), "inputMuted", room, 0)
 	}
-	c.inputY = inputY
-	c.hasInput = true
 	if m.skills != nil {
 		m.skillView(c)
 	}
@@ -707,19 +723,66 @@ func (m model) composer(c *canvas) {
 
 const composerInset = 2
 
-func (m model) composerStart(available int) int {
-	c := m.chat()
-	before := c.Draft[:c.Cursor]
-	return byteOffsetForCell(before, ansi.StringWidth(before)-available+1)
+type draftRow struct {
+	start int // Byte offset of the first visible character.
+	text  string
 }
 
-// Map a screen column back into the same slice of the draft the composer drew.
-func (m model) composerOffset(x int) int {
+type composerLayout struct {
+	x, y, width      int
+	cursorX, cursorY int
+	rows             []draftRow
+}
+
+// Grow with the draft up to half the pane. Keep the cursor in view on longer drafts.
+func (m model) composerWindow() (first, rows int) {
+	c := m.chat()
+	above := strings.Count(c.Draft[:c.Cursor], "\n")
+	below := strings.Count(c.Draft[c.Cursor:], "\n")
+	total := above + 1 + below
+	viewport := m.paneBottom() - transcriptTop + 1
+	// Leave room for the activity row, padding and at least one skill result.
+	rows = min(total, max(1, min(viewport/2, viewport-4)))
+	return max(0, min(above-rows/2, total-rows)), rows
+}
+
+func (m model) composerLayout() composerLayout {
+	c := m.chat()
 	_, inner := m.conversationLayout()
-	available := max(1, inner-2*composerInset)
-	start := m.composerStart(available)
-	visible := fit(m.chat().Draft[start:], available, false)
-	return start + byteOffsetForCell(visible, x-m.composerInputX())
+	l := composerLayout{x: m.composerInputX(), y: m.composerInputY(), width: max(1, inner-2*composerInset)}
+	first, rows := m.composerWindow()
+	rows = min(rows, m.paneBottom()-l.y+1)
+	if rows <= 0 {
+		return l
+	}
+	start := 0
+	for range first {
+		start += strings.IndexByte(c.Draft[start:], '\n') + 1
+	}
+	l.rows = make([]draftRow, rows)
+	for i := range rows {
+		line, _, _ := strings.Cut(c.Draft[start:], "\n")
+		end := start + len(line)
+		// Only the line being edited scrolls horizontally.
+		if c.Cursor >= start && c.Cursor <= end {
+			before := c.Draft[start:c.Cursor]
+			start += byteOffsetForCell(before, ansi.StringWidth(before)-l.width+1)
+			l.cursorX = l.x + ansi.StringWidth(c.Draft[start:c.Cursor])
+			l.cursorY = l.y + i
+		}
+		l.rows[i] = draftRow{start, fit(c.Draft[start:end], l.width, false)}
+		start = end + 1
+	}
+	return l
+}
+
+// Clicks and drags use the same visible text as the renderer.
+func (l composerLayout) offset(x, y int) int {
+	if y < l.y || y >= l.y+len(l.rows) {
+		return -1
+	}
+	row := l.rows[y-l.y]
+	return row.start + byteOffsetForCell(row.text, x-l.x)
 }
 
 func (m model) composerInputX() int {
@@ -728,8 +791,6 @@ func (m model) composerInputX() int {
 }
 
 // Reserve the activity row even when idle so completion never moves the draft.
-const composerHeight = 1 + 3 // Activity, then input with one row of padding on each side.
-
 func (m model) composerScreenY() int {
 	return transcriptTop + len(m.transcriptLines()) - m.scrollOffset() + 1
 }
@@ -738,7 +799,8 @@ func (m model) composerInputY() int { return m.composerScreenY() + 1 }
 
 func (m model) maxScroll() int {
 	viewport := m.paneBottom() - transcriptTop + 1
-	height := composerHeight
+	_, rows := m.composerWindow()
+	height := rows + 3 // Activity and one row of padding on each side.
 	if viewport < height {
 		height-- // Drop bottom padding before scrolling the activity row out of view.
 	}
@@ -854,10 +916,7 @@ func (m model) statusBar(c *canvas) {
 		hint = f.notice
 	}
 	if m.chat().Approval != nil && (m.focus == focusComposer || m.focus == focusChat) {
-		hint = "Ctrl+Y Allow once   Ctrl+N Deny"
-		if m.width < 37 {
-			hint = "^Y Allow once  ^N Deny"
-		}
+		hint = fittingHint(room, "Ctrl+Y Allow once   Ctrl+N Deny", "^Y Allow once  ^N Deny", "^Y Yes  ^N No")
 	}
 	if mode != "" {
 		hint = fittingHint(room, mode+" (Shift+Tab)   "+hint, mode+"  "+hint, hint)
@@ -1035,10 +1094,12 @@ var helpEntries = []helpEntry{
 	{"Tab", "Switch between chat list and conversation"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
+	{"Shift+Enter", "Insert a new line (also Ctrl+J)"},
 	{"→ at end", "Fill in the suggested reply"},
 	{"Esc (composer)", "Clear the draft and suggestion when idle"},
 	{"Shift+Tab", "Switch Ask / Auto for Claude Code or Codex"},
 	{"$ in composer", "Find skills, then Tab or Enter to insert"},
+	{"Ctrl+O", "Review the full approval request"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
 	{"Cmd+C / Ctrl+C", "Copy selected text. Esc clears the selection."},

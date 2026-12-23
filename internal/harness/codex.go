@@ -18,6 +18,57 @@ type codexFrame struct {
 	Error          *struct{ Message string }
 }
 
+// The command is authoritative. Parsed actions and proposed policy changes
+// can each repeat the whole script and aren't part of an allow-once decision.
+func codexApproval(method string, raw json.RawMessage) session.Approval {
+	var p struct {
+		Command, Cwd, EnvironmentID, Reason, Kind, GrantRoot string
+		NetworkApprovalContext                               *struct{ Host, Protocol string }
+		AdditionalPermissions                                map[string]json.RawMessage
+		CommandActions                                       []struct{ Command string }
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return session.Approval{Text: string(raw)}
+	}
+	a := session.Approval{Title: "Run this command?", Reason: p.Reason, Text: p.Command, IsCommand: p.Command != ""}
+	var details []string
+	switch {
+	case method == "item/fileChange/requestApproval":
+		a.Title = "Allow file changes?"
+		if p.GrantRoot != "" {
+			details = append(details, "Write access under "+p.GrantRoot)
+		}
+	case p.NetworkApprovalContext != nil:
+		a.Title = "Allow network access?"
+		n := p.NetworkApprovalContext
+		target := n.Host
+		if n.Protocol != "" {
+			target = n.Protocol + "://" + n.Host
+		}
+		details = append(details, target)
+	case p.Kind == "writeStdin":
+		a.Title, a.IsCommand = "Send input to the terminal?", false
+	case p.Command == "":
+		a.Text = "Full command unavailable"
+		for _, action := range p.CommandActions {
+			if action.Command != "" {
+				a.Text += "\n" + action.Command
+			}
+		}
+	}
+	if p.EnvironmentID != "" && p.EnvironmentID != "local" {
+		details = append(details, "Environment  "+p.EnvironmentID)
+	}
+	if p.Cwd != "" {
+		details = append(details, "In "+p.Cwd)
+	}
+	if permissions := approvalFields(p.AdditionalPermissions); permissions != "" {
+		details = append(details, "Additional permissions", permissions)
+	}
+	a.Context = strings.Join(details, "\n")
+	return a
+}
+
 func (w wire) nextCodex() (codexFrame, error) {
 	for {
 		var f codexFrame
@@ -35,11 +86,7 @@ func (w wire) nextCodex() (codexFrame, error) {
 		switch f.Method {
 		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 			decision := "decline"
-			action := "Run command"
-			if f.Method == "item/fileChange/requestApproval" {
-				action = "Change files"
-			}
-			if w.approve != nil && w.approve(approvalDetail(action, f.Params)) {
+			if w.approve != nil && w.approve(codexApproval(f.Method, f.Params)) {
 				decision = "accept"
 			}
 			response["result"] = object{"decision": decision}

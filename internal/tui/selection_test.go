@@ -124,6 +124,22 @@ func TestComposerSelectionEdits(t *testing.T) {
 	}
 }
 
+func TestComposerMultilineMouseEditing(t *testing.T) {
+	m := testModel()
+	m.openSelectedChat()
+	m.chat().insert("abc\n界xy\nend")
+	x, y := m.composerInputX(), m.composerInputY()
+	click(&m, x+2, y+1)
+	if m.chat().Cursor != len("abc\n界") {
+		t.Fatalf("click put cursor at byte %d", m.chat().Cursor)
+	}
+	drag(&m, x+2, y+1, x+1, y)
+	press(&m, "shift+enter")
+	if m.chat().Draft != "a\ny\nend" || m.chat().Cursor != len("a\n") {
+		t.Fatalf("replacing selection left %q at %d", m.chat().Draft, m.chat().Cursor)
+	}
+}
+
 func TestComposerSelectionHorizontalScroll(t *testing.T) {
 	m := resized(testModel(), 24, 24)
 	m.focus = focusComposer

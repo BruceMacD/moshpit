@@ -57,7 +57,9 @@ New Claude Code and Codex chats start in **Auto**, including sessions created th
 
 During a run, `Shift+Tab` sets the mode for the next turn. For example, **Ask → Auto next** means the current turn still uses Ask. Changing modes leaves pending requests unanswered. Pi uses its extension prompts and has no native Auto switch.
 
-Press `Ctrl+Y` to allow a pending tool request once or `Ctrl+N` to decline. Other interactive questions are declined or cancelled.
+Moshpit previews the requested action, the agent’s reason and the working directory when available. For a long command, press `Ctrl+O` to inspect the full request. Scroll with the arrow keys, Page Up, Page Down or the mouse wheel. `Esc` returns to your draft without answering.
+
+From either view, press `Ctrl+Y` to allow the action once or `Ctrl+N` to decline. Moshpit never applies a proposed rule for future commands. Other interactive questions are declined or cancelled.
 
 ## Local history
 
@@ -111,8 +113,10 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `→` at the end of the draft | Accept the visible suggested reply and keep editing |
 | `$` in the composer | Find a skill. Move with `↑` or `↓`, insert with `Tab` or `Enter`, or dismiss with `Esc`. |
 | `Enter` in the composer | Send the prompt to this chat’s harness |
+| `Shift+Enter` or `Ctrl+J` in the composer | Insert a new line at the cursor. Use `↑` and `↓` to move between lines. |
 | `Esc` in the composer | Clear the draft and suggestion when idle. During a run, cancel it and keep the draft. |
 | `Esc` in the conversation | Cancel the active turn. |
+| `Ctrl+O` during an approval | Review the full request. Press `Esc` to go back. |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |

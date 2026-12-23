@@ -55,9 +55,12 @@ func (m *model) mouseUp(mouse tea.Mouse) {
 		m.handleMouseClick(anchor)
 		return
 	}
-	if !m.dialogOpen() && s.frame.hasInput && s.anchor.Y == s.frame.inputY && mouse.Y == s.anchor.Y {
-		left, right := s.columns(mouse.Y)
-		s.from, s.to = m.composerOffset(left), m.composerOffset(right)
+	draft := s.frame.draft
+	a, b := s.endpoints()
+	if !m.dialogOpen() && s.bounds.contains(draft.x, a.Y) && a.Y >= draft.y && b.Y < draft.y+len(draft.rows) {
+		left, _ := s.columns(a.Y)
+		_, right := s.columns(b.Y)
+		s.from, s.to = draft.offset(left, a.Y), draft.offset(right, b.Y)
 	}
 	if s.from < s.to {
 		if m.focus == focusSearch {
@@ -238,7 +241,7 @@ func (m *model) handleSelectionKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "right":
 		c.Cursor = s.to
 	default:
-		if key.Text != "" {
+		if key.Text != "" || key.String() == "shift+enter" || key.String() == "ctrl+j" {
 			s.deleteDraft(c)
 		}
 		return false, nil

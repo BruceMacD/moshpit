@@ -113,6 +113,9 @@ func keyPress(key string) tea.KeyPressMsg {
 	if key == "ctrl+enter" {
 		return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModCtrl}
 	}
+	if key == "shift+enter" {
+		return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift}
+	}
 	if key == "shift+tab" {
 		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	}
@@ -882,6 +885,76 @@ func TestComposerFollowsUserMessage(t *testing.T) {
 	input := strings.Index(plain, "Message…")
 	if prompt < 0 || input < 0 || input <= prompt {
 		t.Fatal("composer does not follow the user message")
+	}
+}
+
+func TestComposerNewline(t *testing.T) {
+	m := testModel()
+	m.selected = 1
+	m.openSelectedChat()
+	c := m.chat()
+	c.insert("界second")
+	c.Cursor = len("界")
+	press(&m, "shift+enter")
+	if c.Draft != "界\nsecond" || c.Cursor != len("界\n") || sent(m, session.Prompt, c.ID) {
+		t.Fatalf("Shift+Enter left %q at %d with commands %+v", c.Draft, c.Cursor, m.outbox)
+	}
+	x, y := m.composerInputX(), m.composerInputY()
+	rows := plainRows(m)
+	if !strings.Contains(rows[y], "界") || !strings.Contains(rows[y+1], "second") {
+		t.Fatalf("expected two draft lines, got %q", rows[y:y+2])
+	}
+	if cursor := m.View().Cursor; cursor == nil || cursor.X != x || cursor.Y != y+1 {
+		t.Fatalf("expected cursor at the start of the second line, got %+v", cursor)
+	}
+	press(&m, "backspace")
+	if c.Draft != "界second" || c.Cursor != len("界") {
+		t.Fatalf("backspace left %q at %d", c.Draft, c.Cursor)
+	}
+	press(&m, "shift+enter")
+	press(&m, "ctrl+j")
+	press(&m, "enter")
+	for _, cmd := range m.outbox {
+		if cmd.Kind == session.Prompt && cmd.Text == "界\n\nsecond" && c.Draft == "" {
+			return
+		}
+	}
+	t.Fatalf("Enter did not send the complete draft: %+v", m.outbox)
+}
+
+func TestComposerMultilineViewport(t *testing.T) {
+	m := resized(testModel(), 32, 12)
+	m.openSelectedChat()
+	updated, _ := m.Update(tea.PasteMsg{Content: strings.Repeat("界abc\r\n", 20)})
+	m = updated.(model)
+	press(&m, "shift+enter")
+	press(&m, "a")
+	press(&m, "b")
+	x := m.composerInputX()
+	check := func(column int) {
+		t.Helper()
+		cursor := m.View().Cursor
+		if cursor == nil || cursor.X != x+column || cursor.Y < transcriptTop || cursor.Y > m.paneBottom() {
+			t.Fatalf("expected visible cursor at column %d, got %+v", column, cursor)
+		}
+	}
+	check(2)
+	press(&m, "up")
+	check(0)
+	press(&m, "down")
+	press(&m, "right")
+	press(&m, "right")
+	check(2)
+	if m.chat().Draft != strings.Repeat("界abc\n", 20)+"\nab" || sent(m, session.Prompt, m.chat().ID) {
+		t.Fatalf("unexpected multiline draft %q", m.chat().Draft)
+	}
+	press(&m, "ctrl+a")
+	check(0)
+	press(&m, "right")
+	press(&m, "down")
+	check(2)
+	if m.chat().Cursor != len("界abc\n界") {
+		t.Fatalf("down landed at byte %d", m.chat().Cursor)
 	}
 }
 

@@ -76,8 +76,10 @@ var toolActions = map[string]string{
 }
 
 type Approval struct {
-	ID   int
-	Text string
+	ID                     int
+	Title, Reason, Context string
+	Text                   string // Exact command or other action details.
+	IsCommand              bool
 }
 
 // A receipt identifies the exact transcript interval of a prompt from

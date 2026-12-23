@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"moshpit/internal/session"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,7 +45,11 @@ func (w wire) nextPi() (piFrame, error) {
 		case "confirm", "select", "input", "editor":
 			response := object{"type": "extension_ui_response", "id": f.ID}
 			if f.Method == "confirm" && w.approve != nil {
-				response["confirmed"] = w.approve(f.Title + "\n" + string(f.Message))
+				var message string
+				if json.Unmarshal(f.Message, &message) != nil {
+					message = string(f.Message)
+				}
+				response["confirmed"] = w.approve(session.Approval{Title: f.Title, Text: message})
 			} else {
 				response["cancelled"] = true
 			}
