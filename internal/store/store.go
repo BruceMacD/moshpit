@@ -251,7 +251,7 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 			return err
 		}
 	}
-	// Worktrees outlive their chats. Never reuse their session numbers.
+	// Keep chat IDs unique even after the newest chat is deleted.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO app_state(key, value) VALUES ('sidebar_width', ?), ('last_chat_id', ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, state.SidebarWidth, max(state.LastChatID, deletedID)); err != nil {
 		return err
