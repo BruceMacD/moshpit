@@ -77,9 +77,13 @@ Terminals narrower than 70 columns show the chat list or the conversation at ful
 
 Prompts and replies render Markdown, including lists, tables and links. Code blocks show their original fences and language labels, with syntax highlighting for recognized languages. `Ctrl+K` copies only the code from the last block at or above your scroll position, preserving tabs and original line breaks.
 
-Drag across visible text in any pane or dialog, then press `Cmd+C` on Mac or `Ctrl+C` to copy. If your terminal handles `Cmd+C` itself, use `Ctrl+C`. Press `Esc` to clear the selection. The selected pane holds its place while replies stream. In the composer, click to place the cursor. Typing or pasting replaces selected draft text, and `Backspace` or `Delete` removes it.
+Drag across visible text in any pane or dialog, then press `Cmd+C` on Mac or `Ctrl+C` to copy. If your terminal handles `Cmd+C` itself, use `Ctrl+C`. Copying a wrapped paragraph preserves the spaces and line breaks in the message. Press `Esc` to clear the selection. The selected pane holds its place while replies stream.
 
-The footer briefly shows **Copied text** or **Copied code** when the local clipboard tool succeeds. In Rex, over SSH, or without a local tool, **Sent to terminal clipboard** means Moshpit asked the viewing terminal to copy the text using OSC 52. This requires clipboard writes to be enabled in the terminal.
+In the composer, click to place the cursor. Typing or pasting replaces selected draft text, and `Backspace` or `Delete` removes it.
+
+Type `/copy` and press `Enter` to copy the latest agent reply in the current chat. It copies the original Markdown, including code fences and line breaks, even when you’ve scrolled up. If there’s no reply yet, your clipboard stays unchanged.
+
+The footer briefly shows **Copied text**, **Copied code** or **Copied reply** when the local clipboard tool succeeds. In Rex, over SSH, or without a local tool, **Sent to terminal clipboard** means Moshpit asked the viewing terminal to copy the text using OSC 52. This requires clipboard writes to be enabled in the terminal.
 
 ## Session tools
 
@@ -119,6 +123,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `Ctrl+O` during an approval | Review the full request. Press `Esc` to go back. |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
+| `/copy`, then `Enter` | Copy the latest agent reply as Markdown |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |
 | `e` | Expand tool activity |
 | `g` | Show the newest message |

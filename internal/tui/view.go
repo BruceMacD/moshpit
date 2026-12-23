@@ -412,6 +412,12 @@ type transcriptLine struct {
 	role  string
 	spans []styleSpan
 	code  *codeBlock // Source shared by the fence and wrapped body rows.
+	wrap  *softWrap  // Non-nil when this row continues the preceding source line.
+}
+
+type softWrap struct {
+	space  string // Whitespace omitted at the break, empty within a long word.
+	indent int    // Display columns added to the continuation.
 }
 
 // lineCache keeps the last transcript layout. Layout helpers run several
@@ -1103,6 +1109,7 @@ var helpEntries = []helpEntry{
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
 	{"Cmd+C / Ctrl+C", "Copy selected text. Esc clears the selection."},
+	{"/copy", "Copy the latest agent reply as Markdown"},
 	{"Ctrl+K", "Copy the last code block at or above the viewport"},
 	{"/quit-all", "Stop all agents, the server and every UI"},
 	{"Esc", "Close a dialog"}, {"q / Esc (list)", "Quit"},

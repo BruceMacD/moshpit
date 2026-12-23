@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,6 +49,20 @@ func (m *model) copyCode() tea.Cmd {
 		return m.copyFeedback.finish("No code block above")
 	}
 	return m.copyText(source, "Copied code")
+}
+
+// Use the original Markdown, independent of viewport position and wrapping.
+func (m *model) copyReply() tea.Cmd {
+	for _, msg := range slices.Backward(m.chat().Messages) {
+		if msg.Role != "agent" {
+			continue
+		}
+		if text := cleanContent(msg.Text); strings.TrimSpace(text) != "" {
+			return m.copyText(text, "Copied reply")
+		}
+	}
+	m.copyFeedback = &copyFeedback{chatID: m.chat().ID}
+	return m.copyFeedback.finish("No agent reply to copy")
 }
 
 func (m *model) copyText(source, success string) tea.Cmd {

@@ -287,13 +287,18 @@ func (r *markdownRenderer) prose(p *paragraph, prefix string, width int) {
 	}
 	indent, offset := ansi.StringWidth(prefix), 0
 	spans := p.spans
+	first := true
 	for row := range strings.SplitSeq(ansi.Wrap(remaining, width, ""), "\n") {
 		line := transcriptLine{text: prefix + row, role: r.role}
+		// A visual break can replace whitespace or split a long token.
+		// Keep the exact gap for copying, without joining real line breaks.
+		before, after, found := strings.Cut(remaining, row)
+		if !first && row != "" && found && !strings.Contains(before, "\n") && strings.TrimSpace(before) == "" {
+			line.wrap = &softWrap{space: before, indent: indent}
+		}
+		first = false
+		remaining = after
 		if len(spans) > 0 {
-			// Wrap drops spaces at line breaks. Account for those cells before
-			// intersecting the source styles with this row.
-			before, after, _ := strings.Cut(remaining, row)
-			remaining = after
 			offset += ansi.StringWidth(before)
 			end := offset + ansi.StringWidth(row)
 			for len(spans) > 0 && spans[0].start < end {
