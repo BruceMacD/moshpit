@@ -14,6 +14,7 @@ type textSelection struct {
 	anchor, head tea.Mouse
 	bounds       rect
 	frame        *canvas
+	wraps        map[int]softWrap
 	from, to     int // Byte range for a selection within the composer draft.
 }
 
@@ -116,8 +117,35 @@ func (m *model) extendSelection(mouse tea.Mouse) {
 	}
 	if !s.active() {
 		s.frame = m.renderCanvas()
+		s.wraps = m.selectionWraps()
 	}
 	s.head = mouse
+}
+
+// Freeze the visible wrap positions with the selection. Streaming can
+// reflow the transcript before the pointer is released.
+func (m model) selectionWraps() map[int]softWrap {
+	if m.dialogOpen() || !m.showConversation() || m.selection.anchor.X < m.conversationX() {
+		return nil
+	}
+	var menu rect
+	if m.skills != nil {
+		menu = m.skillLayout().rect
+	}
+	margin, _ := m.conversationLayout()
+	x := m.conversationX() + margin
+	lines, scroll := m.transcriptLines(), m.scrollOffset()
+	wraps := make(map[int]softWrap)
+	for y := transcriptTop + 1; y <= m.paneBottom(); y++ {
+		i := scroll + y - transcriptTop
+		if i >= len(lines) {
+			break
+		}
+		if w := lines[i].wrap; w != nil && !menu.contains(x, y) && !menu.contains(x, y-1) {
+			wraps[y] = softWrap{space: w.space, indent: x + w.indent}
+		}
+	}
+	return wraps
 }
 
 func (s textSelection) endpoints() (tea.Mouse, tea.Mouse) {
@@ -172,10 +200,10 @@ func (s textSelection) draw(c *canvas) {
 func (s textSelection) text() string {
 	a, b := s.endpoints()
 	r := s.bounds
-	var lines []string
+	first, last := max(a.Y, r.y), min(b.Y, r.y+r.height-1)
+	// Strip the shared reading margin, retaining relative indentation.
 	indent := r.width
-	for y := max(a.Y, r.y); y <= min(b.Y, r.y+r.height-1); y++ {
-		left, right := s.columns(y)
+	for y := first; y <= last; y++ {
 		row := s.frame.rows[y]
 		for x := r.x; x < r.x+indent; x++ {
 			if row[x].text != " " {
@@ -183,19 +211,32 @@ func (s textSelection) text() string {
 				break
 			}
 		}
-		var line strings.Builder
+	}
+
+	var out strings.Builder
+	for y := first; y <= last; y++ {
+		left, right := s.columns(y)
+		row := s.frame.rows[y]
+		for right > left && row[right-1].text == " " {
+			right--
+		}
+		if y > first {
+			if w, ok := s.wraps[y]; ok {
+				// Skip display-only prefixes on list and quote continuations.
+				left = min(right, w.indent)
+				if out.Len() > 0 && left < right {
+					out.WriteString(w.space)
+				}
+			} else {
+				out.WriteByte('\n')
+				left = min(right, left+indent)
+			}
+		}
 		for _, cell := range row[left:right] {
-			line.WriteString(cell.text)
-		}
-		lines = append(lines, strings.TrimRight(line.String(), " "))
-	}
-	// Strip the shared reading margin, retaining relative indentation.
-	for i := 1; i < len(lines); i++ {
-		if lines[i] != "" {
-			lines[i] = lines[i][indent:]
+			out.WriteString(cell.text)
 		}
 	}
-	return strings.Join(lines, "\n")
+	return out.String()
 }
 
 func (s textSelection) deleteDraft(c *chat) {

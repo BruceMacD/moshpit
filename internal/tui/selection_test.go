@@ -231,3 +231,47 @@ func TestDragSkillAndFooter(t *testing.T) {
 		t.Fatal("scroll left a stale selection")
 	}
 }
+
+func TestCopyWrappedMessage(t *testing.T) {
+	t.Setenv("TERM_PROGRAM", "rex")
+	for _, role := range []string{"agent", "user"} {
+		t.Run(role, func(t *testing.T) {
+			m := resized(testModel(), 28, 36)
+			m.openSelectedChat()
+			const source = "Yesterday\n\nFixed a **permissions issue** during deployment.\nReviewed retirement dates.\n\nToday\n\nCheck the canary."
+			const want = "Yesterday\n\nFixed a permissions issue during deployment.\nReviewed retirement dates.\n\nToday\n\nCheck the canary."
+			m.chat().Messages = []session.Message{{Role: role, Text: source}}
+			x, y := position(t, m, "Yesterday")
+			end, bottom := position(t, m, "canary.")
+			drag(&m, x, y, end+6, bottom)
+			if got := m.selection.text(); got != want {
+				t.Fatalf("whole message = %q, want %q", got, want)
+			}
+			if terminalWrite(press(&m, "ctrl+c")) != tea.SetClipboard(want)() {
+				t.Fatal("clipboard differs from selection")
+			}
+			x, y = position(t, m, "permissions")
+			end, bottom = position(t, m, "issue")
+			if bottom != y+1 {
+				t.Fatalf("expected a visual break between permissions and issue, got rows %d and %d", y, bottom)
+			}
+			drag(&m, end+4, bottom, x, y)
+			if got := m.selection.text(); got != "permissions issue" {
+				t.Fatalf("partial selection = %q", got)
+			}
+		})
+	}
+}
+
+func TestCopyPreservesWrapSeparators(t *testing.T) {
+	m := resized(testModel(), 20, 32)
+	m.openSelectedChat()
+	const source = "- 界 multi   spaces here\n- abcdefghijklmnopqrstuvwxyz\n\n> Check the terminal output"
+	m.chat().Messages = []session.Message{{Role: "agent", Text: source}}
+	x, y := position(t, m, "- 界")
+	end, bottom := position(t, m, "output")
+	drag(&m, x, y, end+5, bottom)
+	if got, want := m.selection.text(), strings.Replace(source, "> ", "│ ", 1); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

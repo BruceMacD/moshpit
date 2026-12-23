@@ -234,8 +234,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.selection = textSelection{}
 	case tea.KeyPressMsg:
+		var handled bool
 		if m.selection.down || m.selection.active() {
-			var handled bool
 			if handled, cmd = m.handleSelectionKey(msg); handled {
 				break
 			}
@@ -243,6 +243,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+k" && !m.dialogOpen() && m.focus != focusSearch && m.showConversation() {
 			cmd = m.copyCode()
 			return m, cmd
+		}
+		if msg.String() == "enter" && m.focus == focusComposer && !m.dialogOpen() && m.skills == nil {
+			if handled, cmd = m.handleSlashCommand(); handled {
+				break
+			}
 		}
 		if m.handleKey(msg) {
 			return m, tea.Quit
@@ -528,6 +533,24 @@ func (m *model) dismissReply() {
 	m.dismissedReplies[m.chat().ID] = m.chat().RunID
 }
 
+func (m *model) handleSlashCommand() (bool, tea.Cmd) {
+	c := m.chat()
+	switch strings.TrimSpace(c.Draft) {
+	case "/copy":
+		c.Draft, c.Cursor = "", 0
+		return true, m.copyReply()
+	case "/quit-all":
+		c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
+		m.queue(session.Command{Kind: session.QuitAll})
+	case "/new":
+		c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
+		m.openForm()
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
 func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	chat := m.chat()
 	switch key.String() {
@@ -554,16 +577,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	case "shift+enter", "ctrl+j":
 		chat.insert("\n")
 	case "enter":
-		switch strings.TrimSpace(chat.Draft) {
-		case "/quit-all":
-			chat.Draft, chat.Cursor = "", 0
-			m.queue(session.Command{Kind: session.QuitAll})
-		case "/new":
-			chat.Draft, chat.Cursor = "", 0
-			m.openForm()
-		default:
-			m.send()
-		}
+		m.send()
 		m.skills = nil
 		return false
 	case "backspace":
