@@ -82,6 +82,7 @@ read -r thread
 echo '{"id":1,"result":{"thread":{"id":"thread1"}}}'
 read -r turn
 printf '%s\n' "$init" "$initialized" "$thread" "$turn" > requests
+printf '%s' "$thread" > thread
 printf '%s' "$turn" > turn
 cat <<'EVENTS'
 {"id":2,"result":{"turn":{"id":"turn1"}}}
@@ -101,11 +102,12 @@ cat <<'EVENTS'
 {"method":"turn/completed","params":{"threadId":"thread1","turn":{"id":"turn1","status":"completed"}}}
 EVENTS
 `)
-	for _, tc := range []struct{ id, thinking string }{
-		{"", ""}, {"", "high"}, {"thread1", ""}, {"thread1", "xhigh"},
+	for _, tc := range []struct{ id, thinking, reviewer string }{
+		{"", "", "user"}, {"", "high", "auto_review"}, {"thread1", "", "auto_review"}, {"thread1", "xhigh", "user"},
 	} {
 		var got []string
 		req := Request{Agent: session.Codex, Prompt: "-test\n界", Directory: dir, SessionID: tc.id, Model: "example", Thinking: tc.thinking}
+		req.AutoReview = tc.reviewer == "auto_review"
 		req.MCP = &MCP{Socket: "test-socket", Token: "test-grant"}
 		err := (Local{}).Run(t.Context(), req, func(e Event) {
 			got = append(got, e.Kind+":"+e.Text+e.SessionID)
@@ -135,6 +137,13 @@ EVENTS
 			t.Errorf("%s, thinking %q: turn params = %v", method, tc.thinking, turn.Params)
 		}
 		requests := readFixture(t, dir, "requests")
+		var thread struct{ Params object }
+		if err := json.Unmarshal([]byte(readFixture(t, dir, "thread")), &thread); err != nil {
+			t.Fatal(err)
+		}
+		if thread.Params["approvalsReviewer"] != tc.reviewer || thread.Params["approvalPolicy"] != "on-request" || thread.Params["sandbox"] != nil {
+			t.Fatalf("wrong approval settings on %s: %v", method, thread.Params)
+		}
 		if !strings.Contains(requests, `"mcp_servers.moshpit"`) || !strings.Contains(requests, `"PIT_MCP_TOKEN":"test-grant"`) {
 			t.Fatalf("missing MCP configuration on %s", method)
 		}

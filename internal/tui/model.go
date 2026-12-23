@@ -397,8 +397,21 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	if m.focus == focusSearch {
 		return m.handleSearchKey(key)
 	}
-	if c := m.chat(); c.Approval != nil && (m.focus == focusComposer || m.focus == focusChat) {
-		if key.String() == "ctrl+y" || key.String() == "ctrl+n" {
+	if m.focus == focusComposer && m.skills != nil && m.handleSkillKey(key.String()) {
+		return false
+	}
+	if m.focus == focusComposer || m.focus == focusChat {
+		c := m.chat()
+		if key.String() == "shift+tab" {
+			if !session.SupportsAutoReview(c.Agent) {
+				m.notice = "Pi has no Auto mode"
+				return false
+			}
+			m.notice = ""
+			m.queue(session.Command{Kind: session.SetAutoReview, ID: c.ID, Enabled: !c.AutoReview})
+			return false
+		}
+		if c.Approval != nil && (key.String() == "ctrl+y" || key.String() == "ctrl+n") {
 			m.queue(session.Command{Kind: session.Decide, ID: c.ID, RunID: c.RunID, ApprovalID: c.Approval.ID, Enabled: key.String() == "ctrl+y"})
 			c.Scroll = session.Latest
 			return false
@@ -512,9 +525,6 @@ func (m *model) dismissReply() {
 }
 
 func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
-	if m.skills != nil && m.handleSkillKey(key.String()) {
-		return false
-	}
 	chat := m.chat()
 	switch key.String() {
 	case "ctrl+c":

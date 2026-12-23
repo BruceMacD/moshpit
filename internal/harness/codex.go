@@ -93,7 +93,13 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 		w.approve = req.Approve
 		w.suggest = req.Suggest
 		method := "thread/start"
-		params := object{"cwd": req.Directory}
+		// Select the reviewer on both start and resume. Keep the configured
+		// sandbox and let any remaining approval requests reach the user.
+		reviewer := "user"
+		if req.AutoReview {
+			reviewer = "auto_review"
+		}
+		params := object{"cwd": req.Directory, "approvalPolicy": "on-request", "approvalsReviewer": reviewer}
 		if req.MCP != nil {
 			config, err := req.MCP.config()
 			if err != nil {

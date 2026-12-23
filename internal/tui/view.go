@@ -749,6 +749,31 @@ func (m model) scrollOffset() int {
 	return max(0, min(m.chats[m.selected].Scroll, m.maxScroll()))
 }
 
+func reviewMode(auto bool) string {
+	if auto {
+		return "Auto"
+	}
+	return "Ask"
+}
+
+func (m model) reviewLabel() string {
+	if (m.focus != focusComposer && m.focus != focusChat) || m.dialogOpen() || !session.SupportsAutoReview(m.chat().Agent) {
+		return ""
+	}
+	if s := m.skills; s != nil && (s.loading || len(s.matches) > 0) {
+		return ""
+	}
+	c := m.chat()
+	mode := reviewMode(c.AutoReview)
+	if c.Status == "working" && c.RunAutoReview != c.AutoReview {
+		if m.narrow() {
+			return mode + " next"
+		}
+		return reviewMode(c.RunAutoReview) + " → " + mode + " next"
+	}
+	return mode
+}
+
 func (m model) statusBar(c *canvas) {
 	y, inset := m.statusY(), 2
 	if m.width < 40 {
@@ -769,6 +794,7 @@ func (m model) statusBar(c *canvas) {
 		}
 	}
 	title := "MOSHPIT  /  " + m.displayTitle(m.chat())
+	mode := m.reviewLabel()
 	label := ""
 	hint := "/ Search   p Pin   d Delete   u Updates   ? Help"
 	switch m.focus {
@@ -784,11 +810,15 @@ func (m model) statusBar(c *canvas) {
 	case focusSearch:
 		hint = "Enter Open   Esc Cancel"
 	}
+	if m.narrow() && unread > 0 {
+		label = fmt.Sprintf("● %d", unread)
+	}
+	room := width - runewidth.StringWidth(label) - 1
+	available := room
+	if mode != "" {
+		available -= runewidth.StringWidth(mode) + 2
+	}
 	if m.narrow() {
-		if unread > 0 {
-			label = fmt.Sprintf("● %d", unread)
-		}
-		available := width - runewidth.StringWidth(label) - 1
 		hints := []string{hint, "/ Search   d Delete   u Updates   ? Help", "/ Search   d Delete   ? Help", "d Delete   ? Help", "? Help"}
 		switch m.focus {
 		case focusChat:
@@ -810,7 +840,7 @@ func (m model) statusBar(c *canvas) {
 		hint = m.notice
 	}
 	if m.replySuffix() != "" {
-		hint = fittingHint(width-runewidth.StringWidth(label)-1, "→ Accept   Esc Clear   Tab Chats", "→ Accept   Tab Chats", "→ Accept")
+		hint = fittingHint(available, "→ Accept   Esc Clear   Tab Chats", "→ Accept   Tab Chats", "→ Accept")
 	}
 	if s := m.skills; s != nil {
 		if s.loading {
@@ -828,6 +858,9 @@ func (m model) statusBar(c *canvas) {
 		if m.width < 37 {
 			hint = "^Y Allow once  ^N Deny"
 		}
+	}
+	if mode != "" {
+		hint = fittingHint(room, mode+" (Shift+Tab)   "+hint, mode+"  "+hint, hint)
 	}
 	hintWidth := min(width, runewidth.StringWidth(hint))
 	labelWidth := max(0, width-hintWidth-1)
@@ -1004,6 +1037,7 @@ var helpEntries = []helpEntry{
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
 	{"→ at end", "Fill in the suggested reply"},
 	{"Esc (composer)", "Clear the draft and suggestion when idle"},
+	{"Shift+Tab", "Switch Ask / Auto for Claude Code or Codex"},
 	{"$ in composer", "Find skills, then Tab or Enter to insert"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},

@@ -113,6 +113,9 @@ func keyPress(key string) tea.KeyPressMsg {
 	if key == "ctrl+enter" {
 		return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModCtrl}
 	}
+	if key == "shift+tab" {
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	}
 	if len(key) == 1 && key[0] >= ' ' {
 		return tea.KeyPressMsg{Code: rune(key[0]), Text: key}
 	}
@@ -186,6 +189,59 @@ func TestTabReturnsToChatsDuringTurn(t *testing.T) {
 		if footer := plainRows(m)[m.statusY()]; !strings.Contains(footer, "Tab Chats") || strings.Contains(footer, "Esc") {
 			t.Fatalf("unexpected idle footer at width %d: %q", width, footer)
 		}
+	}
+}
+
+func TestShiftTabSwitchesReviewForOneChat(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	c := m.chat()
+	c.Status = "ready"
+	c.insert("keep me")
+	footer := func() string { return plainRows(m)[m.statusY()] }
+	if !strings.Contains(footer(), "Ask (Shift+Tab)") {
+		t.Fatalf("missing Ask shortcut: %s", footer())
+	}
+	press(&m, "shift+tab")
+	if len(m.outbox) != 1 || !sent(m, session.SetAutoReview, c.ID) || !m.outbox[0].Enabled {
+		t.Fatalf("expected Auto request, got %+v", m.outbox)
+	}
+	changed := session.Chat(*c)
+	changed.AutoReview, changed.Messages, changed.Draft, changed.Cursor = true, nil, "", 0
+	m.apply(session.Event{Kind: session.Changed, Chat: &changed})
+	if !strings.Contains(footer(), "Auto (Shift+Tab)") || c.Draft != "keep me" || c.Cursor != len(c.Draft) || m.focus != focusComposer || m.chats[1].AutoReview {
+		t.Fatalf("mode switch lost focus or changed another chat: %s", footer())
+	}
+	m.focus = focusChat
+	c.Status = "working"
+	c.Approval = &session.Approval{ID: 1, Text: "Edit file"}
+	if !strings.Contains(footer(), "Ask → Auto next") || !strings.Contains(footer(), "Ctrl+N Deny") {
+		t.Fatalf("missing queued mode or approval controls: %s", footer())
+	}
+	press(&m, "shift+tab")
+	if len(m.outbox) != 2 || m.outbox[1].Kind != session.SetAutoReview || m.outbox[1].Enabled {
+		t.Fatalf("expected Ask request, got %+v", m.outbox)
+	}
+}
+
+func TestReviewModeShortcutRespectsContext(t *testing.T) {
+	m := testModel()
+	press(&m, "shift+tab")
+	if len(m.outbox) != 0 {
+		t.Fatal("Shift+Tab changed a setting from the sidebar")
+	}
+	m.focus = focusComposer
+	press(&m, "$")
+	m.apply(skillResults(m.chat().ID))
+	press(&m, "shift+tab")
+	if m.skills.selected != len(m.skills.matches)-1 || sent(m, session.SetAutoReview, m.chat().ID) {
+		t.Fatal("Shift+Tab should navigate the skill picker")
+	}
+	press(&m, "esc")
+	m.selected = 2
+	press(&m, "shift+tab")
+	if sent(m, session.SetAutoReview, m.chat().ID) || !strings.Contains(plainRows(m)[m.statusY()], "Pi has no Auto mode") {
+		t.Fatal("Pi should keep its extension approval prompts")
 	}
 }
 

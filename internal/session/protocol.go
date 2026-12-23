@@ -3,21 +3,22 @@ package session
 // Commands and events are ordered JSON streams on a single local connection.
 // IDs are server-assigned; a client's selection index never goes over the wire.
 const (
-	Attach      = "attach"
-	MCP         = "mcp"
-	ListDirs    = "list-dirs"
-	ListSkills  = "list-skills"
-	AddProject  = "add-project"
-	Create      = "create"
-	Prompt      = "prompt"
-	Cancel      = "cancel"
-	Decide      = "decide"
-	Delete      = "delete"
-	Discard     = "discard"
-	Pin         = "pin"
-	Discover    = "discover"
-	Preferences = "preferences"
-	QuitAll     = "quit-all"
+	Attach        = "attach"
+	MCP           = "mcp"
+	ListDirs      = "list-dirs"
+	ListSkills    = "list-skills"
+	AddProject    = "add-project"
+	Create        = "create"
+	Prompt        = "prompt"
+	Cancel        = "cancel"
+	Decide        = "decide"
+	SetAutoReview = "set-auto-review"
+	Delete        = "delete"
+	Discard       = "discard"
+	Pin           = "pin"
+	Discover      = "discover"
+	Preferences   = "preferences"
+	QuitAll       = "quit-all"
 )
 
 type Command struct {

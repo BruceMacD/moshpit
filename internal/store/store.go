@@ -155,6 +155,8 @@ func (s *Store) migrate(ctx context.Context) error {
 			status TEXT NOT NULL,
 			PRIMARY KEY (chat_id, run_id)
 		);
+	`, `
+		ALTER TABLE chats ADD COLUMN auto_review INTEGER NOT NULL DEFAULT 0;
 	`}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -208,14 +210,14 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 		c := &state.Chats[i]
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chats(
 			id, title, agent, model, worktree, status, draft, cursor, scroll, project, project_path,
-			pinned, unread, run_id, session_id, thinking, parent_id, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pinned, unread, run_id, session_id, thinking, parent_id, auto_review, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent=excluded.agent, model=excluded.model,
 			worktree=excluded.worktree, status=excluded.status, draft=excluded.draft, cursor=excluded.cursor,
 			scroll=excluded.scroll, pinned=excluded.pinned, unread=excluded.unread, run_id=excluded.run_id,
-			session_id=excluded.session_id, thinking=excluded.thinking, updated_at=excluded.updated_at`,
+			session_id=excluded.session_id, thinking=excluded.thinking, auto_review=excluded.auto_review, updated_at=excluded.updated_at`,
 			c.ID, c.Title, c.Agent, c.Model, c.Worktree, c.Status, c.Draft, c.Cursor, c.Scroll, c.Project, c.ProjectPath,
-			c.Pinned, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, now); err != nil {
+			c.Pinned, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, c.AutoReview, now); err != nil {
 			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
 		saved := s.saved[c.ID]
@@ -312,7 +314,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
-		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id
+		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, auto_review
 		FROM chats ORDER BY id`)
 	if err != nil {
 		return err
@@ -322,7 +324,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		var chat session.Chat
 		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
 			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
-			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID); err != nil {
+			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.AutoReview); err != nil {
 			return err
 		}
 		state.LastChatID = max(chat.ID, state.LastChatID)

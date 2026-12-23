@@ -12,8 +12,12 @@ import (
 )
 
 func runClaude(ctx context.Context, req Request, emit func(Event)) error {
+	mode := "default"
+	if req.AutoReview {
+		mode = "auto"
+	}
 	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio"}
+		"--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode}
 	if req.Model != "" {
 		args = append(args, "--model", claudeModel(req.Model))
 	}

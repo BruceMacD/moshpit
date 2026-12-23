@@ -146,6 +146,61 @@ func TestParallelRunSteps(t *testing.T) {
 	}
 }
 
+func TestAutoReviewFollowsChatAndKeepsPendingApproval(t *testing.T) {
+	dir := t.TempDir()
+	runs := make(chan bool, 2)
+	s := start(t, dir, testRunner(func(ctx context.Context, req harness.Request, emit func(harness.Event)) error {
+		runs <- req.AutoReview
+		if req.Prompt == "first" {
+			req.Approve("Edit file")
+		}
+		return nil
+	}))
+	a := s.attach(t, dir)
+	c := a.create(session.Codex)
+	if !c.AutoReview || !c.Empty() {
+		t.Fatal("new Codex chats should start in Auto with an empty composer")
+	}
+	b := s.attach(t, dir)
+	if len(b.state.Chats) != 0 {
+		t.Fatal("the empty composer was shared with another terminal")
+	}
+	a.send(prompt(c, "first"))
+	working := a.expect(session.Changed).Chat
+	if !working.RunAutoReview || !b.expect(session.Created).Chat.AutoReview {
+		t.Fatal("Auto mode was lost when the chat entered history")
+	}
+	pending := a.expect(session.Changed).Chat
+	if pending.Approval == nil || b.expect(session.Changed).Chat.Approval == nil {
+		t.Fatal("a request from the harness still needs a decision in Auto")
+	}
+	b.send(session.Command{Kind: session.SetAutoReview, ID: c.ID, Enabled: false})
+	for _, client := range []*terminal{a, b} {
+		changed := client.expect(session.Changed).Chat
+		if changed.AutoReview || !changed.RunAutoReview || changed.Approval == nil || changed.Approval.ID != pending.Approval.ID {
+			t.Fatalf("changing next turn's mode affected the active turn: %+v", changed)
+		}
+	}
+	a.send(session.Command{Kind: session.Decide, ID: c.ID, RunID: working.RunID, ApprovalID: pending.Approval.ID})
+	a.expect(session.Changed)
+	done := a.expect(session.Changed).Chat
+	if done.Status != "done" || done.RunAutoReview || done.AutoReview {
+		t.Fatalf("wrong approval mode at completion: %+v", done)
+	}
+	a.send(prompt(done, "second"))
+	a.expect(session.Changed)
+	a.expect(session.Changed)
+	if first, second := <-runs, <-runs; !first || second {
+		t.Fatal("expected Auto on the first turn and Ask on the second")
+	}
+	pi := a.create(session.Pi)
+	if pi.AutoReview {
+		t.Fatal("Pi has no native Auto mode")
+	}
+	a.send(session.Command{Kind: session.SetAutoReview, ID: pi.ID, Enabled: true})
+	a.expect(session.Failure)
+}
+
 func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	dir := t.TempDir()
 	requests := make(chan harness.Request, 2)
@@ -174,6 +229,13 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	a.expect(session.Failure)
 	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "Sonnet", Thinking: "high"})
 	chat := a.expect(session.Created).Chat
+	if !chat.AutoReview {
+		t.Fatal("new Claude chats should start in Auto")
+	}
+	a.send(session.Command{Kind: session.SetAutoReview, ID: chat.ID, Enabled: false})
+	if changed := a.expect(session.Changed).Chat; changed.AutoReview || !changed.Empty() {
+		t.Fatal("switching to Ask should keep an empty composer private")
+	}
 	a.send(prompt(chat, "hello"))
 	working := a.expect(session.Changed).Chat
 	if working.Status != "working" || working.Title != "hello" || working.RunStartedAt.IsZero() {
@@ -238,6 +300,9 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 		t.Fatal("resume not started")
 	}
 	first, second := <-requests, <-requests
+	if first.AutoReview || second.AutoReview || resumed.AutoReview {
+		t.Fatal("the first turn and resumed chat should honor the user's Ask setting")
+	}
 	if first.Thinking != "high" || second.Thinking != "high" {
 		t.Fatalf("thinking level lost across restart: %q then %q", first.Thinking, second.Thinking)
 	}

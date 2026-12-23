@@ -121,22 +121,25 @@ read -r decision
 printf '%s' "$decision" > approval
 echo '{"type":"result","subtype":"success","result":"OK"}'
 `)
-	for _, yes := range []bool{true, false} {
+	for _, tc := range []struct {
+		mode  string
+		allow bool
+	}{{"default", true}, {"default", false}, {"auto", true}, {"auto", false}} {
 		var events []Event
-		req := Request{Prompt: "--help", Model: "Sonnet 4.6", Directory: dir, SessionID: "claude-test",
-			Approve: func(detail string) bool { return yes && strings.Contains(detail, "ok.txt") }}
+		req := Request{Prompt: "--help", Model: "Sonnet 4.6", Directory: dir, SessionID: "claude-test", AutoReview: tc.mode == "auto",
+			Approve: func(detail string) bool { return tc.allow && strings.Contains(detail, "ok.txt") }}
 		err := (Local{}).Run(t.Context(), req, func(event Event) { events = append(events, event) })
 		if err != nil {
 			t.Fatal(err)
 		}
 		args := strings.Join(strings.Fields(readFixture(t, dir, "args")), " ")
-		for _, want := range []string{"--resume claude-test", "--model sonnet", "--permission-prompt-tool stdio", "--input-format stream-json"} {
+		for _, want := range []string{"--resume claude-test", "--model sonnet", "--permission-prompt-tool stdio", "--input-format stream-json", "--permission-mode " + tc.mode} {
 			if !strings.Contains(args, want) {
 				t.Errorf("arguments %q do not include %q", args, want)
 			}
 		}
 		approval := readFixture(t, dir, "approval")
-		if strings.Contains(approval, "updatedInput") != yes || !strings.Contains(approval, `"request_id":"r"`) {
+		if strings.Contains(approval, "updatedInput") != tc.allow || !strings.Contains(approval, `"request_id":"r"`) {
 			t.Fatalf("approval = %s", approval)
 		}
 		if !strings.Contains(readFixture(t, dir, "prompt"), "--help") || len(events) != 2 || events[1].Text != "OK" {
