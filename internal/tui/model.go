@@ -72,6 +72,7 @@ type model struct {
 	theme             *theme
 	form              sessionForm
 	skills            *skillMenu
+	review            *approvalReview
 	showHelp          bool
 	helpScroll        int
 	showNotifications bool
@@ -226,7 +227,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		} else if len(m.chats) > 0 && m.focus == focusComposer && !m.dialogOpen() {
 			m.selection.deleteDraft(m.chat())
-			m.chat().insert(msg.Content)
+			text := strings.ReplaceAll(msg.Content, "\r\n", "\n")
+			m.chat().insert(strings.ReplaceAll(text, "\r", "\n"))
 			m.chat().Scroll = session.Latest
 			m.matchSkills()
 		}
@@ -279,6 +281,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		typing := m.typingTitles != nil
 		m.apply(msg)
+		if m.review != nil && (len(m.chats) == 0 || m.chat().Approval == nil || m.chat().Approval.ID != m.review.id) {
+			m.review = nil
+			m.selection = textSelection{}
+		}
 		if after := m.preferences(); before.id != after.id || before.draft != after.draft {
 			m.selection = textSelection{}
 		}
@@ -397,6 +403,9 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	if m.focus == focusSearch {
 		return m.handleSearchKey(key)
 	}
+	if (m.focus == focusComposer || m.focus == focusChat) && m.chat().Approval != nil && m.handleApprovalKey(key.String()) {
+		return false
+	}
 	if m.focus == focusComposer && m.skills != nil && m.handleSkillKey(key.String()) {
 		return false
 	}
@@ -409,11 +418,6 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 			}
 			m.notice = ""
 			m.queue(session.Command{Kind: session.SetAutoReview, ID: c.ID, Enabled: !c.AutoReview})
-			return false
-		}
-		if c.Approval != nil && (key.String() == "ctrl+y" || key.String() == "ctrl+n") {
-			m.queue(session.Command{Kind: session.Decide, ID: c.ID, RunID: c.RunID, ApprovalID: c.Approval.ID, Enabled: key.String() == "ctrl+y"})
-			c.Scroll = session.Latest
 			return false
 		}
 	}
@@ -547,6 +551,8 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	}
 	chat.Scroll = session.Latest
 	switch key.String() {
+	case "shift+enter", "ctrl+j":
+		chat.insert("\n")
 	case "enter":
 		switch strings.TrimSpace(chat.Draft) {
 		case "/quit-all":
@@ -566,6 +572,8 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 		chat.deleteWordBeforeCursor()
 	case "delete":
 		chat.deleteAtCursor()
+	case "up", "down":
+		chat.moveLine(key.Code == tea.KeyUp)
 	case "left":
 		chat.moveCursor(-1)
 	case "right":
@@ -872,6 +880,12 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 	if m.handleDialogClick(mouse) {
 		return
 	}
+	if m.review != nil {
+		if mouse.X >= m.conversationX() {
+			return
+		}
+		m.review = nil
+	}
 	if m.skills != nil {
 		l := m.skillLayout()
 		if l.contains(mouse.X, mouse.Y) {
@@ -937,10 +951,11 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 	// Any click in the conversation focuses the input. Keep the reading
 	// position unless the input is scrolled out of view.
 	m.focus = focusComposer
-	if y := m.composerInputY(); y < transcriptTop || y > m.paneBottom() {
+	layout := m.composerLayout()
+	if offset := layout.offset(mouse.X, mouse.Y); offset >= 0 {
+		m.chat().Cursor = offset
+	} else if layout.cursorY < transcriptTop || layout.cursorY > m.paneBottom() {
 		m.chat().Scroll = session.Latest
-	} else if mouse.Y == y {
-		m.chat().Cursor = m.composerOffset(mouse.X)
 	}
 }
 
@@ -992,6 +1007,10 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 	case tea.MouseWheelUp:
 		direction = -1
 	default:
+		return
+	}
+	if m.review != nil {
+		m.scrollReview(direction * 2)
 		return
 	}
 	if m.showHelp {
@@ -1079,6 +1098,25 @@ func (c *chat) moveCursor(direction int) {
 	} else {
 		c.Cursor = nextRune(c.Draft, c.Cursor)
 	}
+}
+
+func (c *chat) moveLine(up bool) {
+	start := strings.LastIndexByte(c.Draft[:c.Cursor], '\n') + 1
+	column := ansi.StringWidth(c.Draft[start:c.Cursor])
+	if up {
+		if start == 0 {
+			return
+		}
+		start = strings.LastIndexByte(c.Draft[:start-1], '\n') + 1
+	} else {
+		next := strings.IndexByte(c.Draft[c.Cursor:], '\n')
+		if next < 0 {
+			return
+		}
+		start = c.Cursor + next + 1
+	}
+	line, _, _ := strings.Cut(c.Draft[start:], "\n")
+	c.Cursor = start + byteOffsetForCell(line, column)
 }
 
 func previousRune(text string, offset int) int {

@@ -90,7 +90,7 @@ func TestSessionTools(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		case strings.HasSuffix(r.Prompt, "approval"):
-			r.Approve("example")
+			r.Approve(session.Approval{Text: "example"})
 		}
 		emit(harness.Event{Kind: "thinking", Text: "private"})
 		emit(harness.Event{Kind: "text", Text: "answer: " + r.Prompt})

@@ -101,9 +101,10 @@ func (m model) skillLayout() pickerLayout {
 	s := m.skills
 	margin, width := m.conversationLayout()
 	y := m.composerInputY()
-	above, below := y-2-transcriptTop, m.paneBottom()-y-1
+	_, height := m.composerWindow()
+	above, below := y-2-transcriptTop, m.paneBottom()-y-height
 	rows := min(6, len(s.matches), max(0, above, below))
-	r := rect{x: m.conversationX() + margin, y: y + 2, width: width, height: rows}
+	r := rect{x: m.conversationX() + margin, y: y + height + 1, width: width, height: rows}
 	if below < rows {
 		r.y = y - 2 - rows
 	}

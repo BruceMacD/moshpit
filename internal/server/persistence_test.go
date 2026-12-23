@@ -152,7 +152,7 @@ func TestAutoReviewFollowsChatAndKeepsPendingApproval(t *testing.T) {
 	s := start(t, dir, testRunner(func(ctx context.Context, req harness.Request, emit func(harness.Event)) error {
 		runs <- req.AutoReview
 		if req.Prompt == "first" {
-			req.Approve("Edit file")
+			req.Approve(session.Approval{Text: "Edit file"})
 		}
 		return nil
 	}))
@@ -214,7 +214,7 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 		}
 		emit(harness.Event{Kind: "session", SessionID: "claude-resume"})
 		emit(harness.Event{Kind: "text", Text: "Hello"})
-		if !r.Approve("Edit file") {
+		if !r.Approve(session.Approval{Title: "Allow Edit?", Reason: "Fix a typo", Text: "Edit file"}) {
 			return errors.New("declined")
 		}
 		emit(harness.Event{Kind: "text", Text: " world"})
@@ -261,7 +261,7 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	a.Close()
 	b := s.attach(t, "/other")
 	got := b.state.Chats[0]
-	if got.Status != "working" || got.Approval == nil || got.Approval.Text != "Edit file" || got.Messages[1].Text != "Hello" || got.Draft != "follow up" || b.state.SidebarWidth != 42 || !got.Pinned {
+	if got.Status != "working" || got.Approval == nil || *got.Approval != *pending.Approval || got.Approval.Reason != "Fix a typo" || got.Messages[1].Text != "Hello" || got.Draft != "follow up" || b.state.SidebarWidth != 42 || !got.Pinned {
 		t.Fatalf("lost live state: %+v", got)
 	}
 	if !got.RunStartedAt.Equal(working.RunStartedAt) || got.RunStep != "Writing reply" {
@@ -323,7 +323,7 @@ func TestConcurrentStreamsAndApprovals(t *testing.T) {
 	dir := t.TempDir()
 	s := start(t, dir, testRunner(func(ctx context.Context, r harness.Request, emit func(harness.Event)) error {
 		emit(harness.Event{Kind: "session", SessionID: fmt.Sprint(r.Agent)})
-		if !r.Approve("Edit " + r.Prompt) {
+		if !r.Approve(session.Approval{Text: "Edit " + r.Prompt}) {
 			return ctx.Err()
 		}
 		for range 300 {

@@ -127,7 +127,7 @@ echo '{"type":"result","subtype":"success","result":"OK"}'
 	}{{"default", true}, {"default", false}, {"auto", true}, {"auto", false}} {
 		var events []Event
 		req := Request{Prompt: "--help", Model: "Sonnet 4.6", Directory: dir, SessionID: "claude-test", AutoReview: tc.mode == "auto",
-			Approve: func(detail string) bool { return tc.allow && strings.Contains(detail, "ok.txt") }}
+			Approve: func(detail session.Approval) bool { return tc.allow && strings.Contains(detail.Text, "ok.txt") }}
 		err := (Local{}).Run(t.Context(), req, func(event Event) { events = append(events, event) })
 		if err != nil {
 			t.Fatal(err)

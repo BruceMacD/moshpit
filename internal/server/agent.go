@@ -148,8 +148,8 @@ func (s *server) runAgent(r *run, runID int, req harness.Request, suggestions bo
 		case <-r.ctx.Done():
 		}
 	}
-	req.Approve = func(detail string) bool {
-		emit(harness.Event{Kind: "approval", Text: detail})
+	req.Approve = func(detail session.Approval) bool {
+		emit(harness.Event{Kind: "approval", Approval: &detail})
 		select {
 		case yes := <-r.reply:
 			return yes
@@ -255,7 +255,8 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 			}
 		case "approval":
 			s.nextApproval++
-			c.Approval = &session.Approval{ID: s.nextApproval, Text: e.Text}
+			c.Approval = e.Approval
+			c.Approval.ID = s.nextApproval
 			c.Unread = true
 			close(r.changed)
 			r.changed = make(chan struct{})

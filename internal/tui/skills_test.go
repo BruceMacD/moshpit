@@ -81,6 +81,22 @@ func TestSkillCompletionWithinDraft(t *testing.T) {
 	}
 }
 
+func TestSkillMenuWithMultilineDraft(t *testing.T) {
+	m := testModel()
+	m.selected = 1
+	m.openSelectedChat()
+	m.chat().insert("first\nsecond\n")
+	press(&m, "$")
+	m.apply(skillResults(m.chat().ID))
+	if menu := m.skillLayout(); menu.y < m.composerInputY()+4 || menu.rows == 0 {
+		t.Fatalf("expected skill results below the draft, got %+v", menu)
+	}
+	press(&m, "shift+enter")
+	if m.skills != nil || m.chat().Draft != "first\nsecond\n$\n" || sent(m, session.Prompt, m.chat().ID) {
+		t.Fatalf("Shift+Enter with skills open left %q, menu %+v", m.chat().Draft, m.skills)
+	}
+}
+
 func TestSkillClickAndLateResults(t *testing.T) {
 	for _, size := range [][2]int{{32, 12}, {82, 18}, {120, 36}} {
 		m := resized(testModel(), size[0], size[1])

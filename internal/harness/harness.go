@@ -19,6 +19,7 @@ import (
 )
 
 type Event struct {
+	Approval              *session.Approval
 	Kind, Text, SessionID string
 	ToolID, Step          string // Live activity only, not part of the transcript.
 }
@@ -26,7 +27,7 @@ type Event struct {
 type Request struct {
 	AutoReview                          bool
 	MCP                                 *MCP
-	Approve                             func(string) bool
+	Approve                             func(session.Approval) bool
 	Agent                               int
 	Prompt, Model, Directory, SessionID string
 	Thinking                            string
@@ -99,7 +100,7 @@ func (Local) Run(ctx context.Context, req Request, emit func(Event)) error {
 type object = map[string]any
 
 type wire struct {
-	approve func(string) bool
+	approve func(session.Approval) bool
 	suggest func(func() string)
 	stdin   io.Closer
 	*json.Encoder
@@ -216,23 +217,19 @@ func (p partials) complete(key, kind, text string, emit func(Event)) {
 	delete(p, key)
 }
 
-// Keep the prompt readable without dropping command arguments, paths or edits.
-func approvalDetail(name string, raw json.RawMessage) string {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return name + "\n" + string(raw)
-	}
-	rows := []string{name}
+// Preserve unrecognized tool arguments, including paths and edit contents.
+func approvalFields(fields map[string]json.RawMessage) string {
+	var rows []string
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		value := fields[key]
-		if string(value) == "null" || key == "threadId" || key == "turnId" || key == "itemId" {
+		if string(value) == "null" {
 			continue
 		}
 		var text string
-		if json.Unmarshal(value, &text) != nil || strings.ContainsAny(text, "\r\x1b") {
+		if json.Unmarshal(value, &text) != nil {
 			text = string(value)
 		}
-		rows = append(rows, strings.ReplaceAll(key, "_", " ")+"  "+strings.ReplaceAll(text, "\t", "    "))
+		rows = append(rows, strings.ReplaceAll(key, "_", " ")+"  "+text)
 	}
 	return strings.Join(rows, "\n")
 }

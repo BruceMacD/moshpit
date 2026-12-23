@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"moshpit/internal/session"
+
 	"cmp"
 	"context"
 	"encoding/json"
@@ -149,6 +151,26 @@ func claudeModel(model string) string {
 	return model
 }
 
+func claudeApproval(name string, input json.RawMessage) session.Approval {
+	a := session.Approval{Title: "Allow " + name + "?"}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(input, &args) != nil {
+		a.Text = string(input)
+		return a
+	}
+	if name == "Bash" && json.Unmarshal(args["command"], &a.Text) == nil && a.Text != "" {
+		a.Title, a.IsCommand = "Run this command?", true
+		delete(args, "command")
+		if json.Unmarshal(args["description"], &a.Reason) == nil {
+			delete(args, "description")
+		}
+		a.Context = approvalFields(args)
+	} else {
+		a.Text = approvalFields(args)
+	}
+	return a
+}
+
 func (w wire) claudeStream(emit func(Event)) error {
 	session := ""
 	suggestion := ""
@@ -203,7 +225,7 @@ func (w wire) claudeStream(emit func(Event)) error {
 		case "control_request":
 			r := frame.Request
 			decision := object{"behavior": "deny", "message": "Moshpit declined this request."}
-			if r.Subtype == "can_use_tool" && r.Name != "AskUserQuestion" && w.approve != nil && w.approve(approvalDetail(r.Name, r.Input)) {
+			if r.Subtype == "can_use_tool" && r.Name != "AskUserQuestion" && w.approve != nil && w.approve(claudeApproval(r.Name, r.Input)) {
 				decision = object{"behavior": "allow", "updatedInput": r.Input}
 			}
 			response := object{"subtype": "success", "request_id": frame.RequestID, "response": decision}
