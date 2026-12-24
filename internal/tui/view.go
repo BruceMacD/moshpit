@@ -728,6 +728,8 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 		}
 		c.progress(y, x, m.spinner)
 		c.put(y, x+2, label+timer, "activity", max(0, width-2), 0)
+	case chat.Status == "waiting":
+		c.put(y, x, "Waiting for child results", "activity", width, 0)
 	case chat.Status == "error":
 		c.put(y, x, "× Run failed", "notice", width, 0)
 	case chat.Loop != nil:
@@ -924,6 +926,8 @@ func (m model) statusBar(c *canvas) {
 		hint = "Enter Send   Tab Chats"
 		if m.chat().Status == "working" {
 			hint = "Esc Cancel   Tab Chats"
+		} else if m.chat().Status == "waiting" {
+			hint = "Esc Stop waiting   Tab Chats"
 		} else if m.chat().Draft != "" {
 			hint = "Enter Send   Esc Clear   Tab Chats"
 		}
@@ -945,7 +949,9 @@ func (m model) statusBar(c *canvas) {
 			hints = []string{"Enter Write   Tab Chats   ? Help", "Enter Write   Tab Chats", "Tab Chats"}
 		case focusComposer:
 			hints = []string{hint, "Tab Chats"}
-			if m.chat().Status != "working" {
+			if m.chat().Status == "waiting" {
+				hints = []string{hint, "Esc Stop waiting", "Esc Stop"}
+			} else if m.chat().Status != "working" {
 				hints = []string{hint, "↵ Send   Tab Chats", "Tab Chats"}
 			}
 		case focusSearch:

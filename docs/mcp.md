@@ -8,7 +8,7 @@ Start a fresh turn in an updated Moshpit server. No global MCP configuration is 
 
 > List the sessions in this project. Find the one that implemented the API, ask which response fields changed, and wait for its answer.
 
-For parallel work, ask the agent to start independent child sessions first, record the IDs from each result, then wait for each turn. Request separate worktrees if they will edit the same files.
+For parallel work, ask the agent to start independent child sessions and end its turn. Moshpit resumes it automatically with the results. Request separate worktrees if the children will edit the same files.
 
 **Scope.** Agents can see saved conversations in the same project, including its worktrees. Draft-only chats, unsent drafts, reasoning, tool output, credentials and provider resume IDs are excluded from the session tools. Each harness still runs with its own local settings and permissions. A delegated turn can use tools and incur provider charges like any other turn. Only a user can answer approvals in the terminal.
 
@@ -25,7 +25,7 @@ Use numeric Moshpit session IDs from `list_sessions`. A **receipt** is the pair 
 | `list_harnesses` | None | Locally installed harnesses, thinking levels, steering support and whether the caller can create a child. Installation does not guarantee sign-in. |
 | `list_models` | `harness` | Model IDs from the selected CLI in the caller's directory. Claude Code falls back to Sonnet, Opus and Haiku aliases if discovery fails. |
 | `send_message` | `session_id` and `text`, optional `wait` and `timeout_secs` | Start another idle session's next turn. Return session metadata and a receipt. |
-| `create_session` | `prompt` and optional settings below | Start a child. Return its metadata, directory and first receipt. |
+| `create_session` | `prompt` and optional settings below | Start a child. Return its metadata, directory and first receipt. Uncollected results resume the parent automatically. |
 | `wait_for_turn` | `session_id` and `run_id`, optional `timeout_secs` | Collect the status and final assistant message for a turn you sent. Replies are clipped at 64 KiB. |
 | `interrupt_session` | `session_id` and `run_id` | Request cancellation of the specific active turn you sent. Use `wait_for_turn` to confirm its outcome. |
 
@@ -68,7 +68,7 @@ A top-level Codex session in a Git project could call `create_session` with thes
   "prompt": "Review the API tests and report any missing cases.",
   "worktree": true,
   "branch": "review/api-tests",
-  "wait": true
+  "wait": false
 }
 ```
 
@@ -76,6 +76,16 @@ A top-level Codex session in a Git project could call `create_session` with thes
 - `project` can be the current project's name or absolute path. `parent_id` defaults to the caller and must match it. Children cannot create further sessions.
 - By default the child shares the parent's checkout, including any worktree. With `worktree: true`, Moshpit creates a new worktree from the registered project's `HEAD`. The default branch is `moshpit/<worktree-name>`, for example `moshpit/silver-fox-a3f92c`. Set `branch` to choose a different new branch. The directory keeps its generated name. Moshpit leaves worktrees in place.
 - The child appears in the regular chat list. Closing the UI, ending the parent turn or interrupting a wait leaves accepted child work running. To stop a child turn, use its receipt or cancel it in the terminal. Global shutdown remains a user action.
+
+### Background results
+
+The first turn of a new child reports back automatically. The parent can finish its current turn and show `waiting` while the child works. When a result arrives, the server starts a follow-up in the parent’s own session. The prompt identifies each child session, run and outcome and includes the same final reply or failure notice as `wait_for_turn`. The server leaves drafts, selection and scroll position intact. This works with every terminal detached.
+
+- A busy parent finishes its turn first, including any approval decision. Results ready together share a follow-up, with large batches split across turns. Each follow-up uses the parent’s current settings and may incur provider charges.
+- A terminal result returned by `wait: true` or `wait_for_turn` counts as collected. A timeout or pending approval leaves automatic delivery enabled. You can still look up a receipt after delivery.
+- `send_message` uses explicit waits, including for later messages to a child. The automatic follow-up creates no return receipt, so answering it cannot automatically wake the child.
+- Cancelling a parent turn, pressing `Esc` while waiting, or deleting the parent stops outstanding deliveries. A failed parent turn also stops them. Children can finish independently. Deleting a child discards its pending result. `/quit-all` cancels running turns and outstanding waits.
+- After a crash, Moshpit delivers uncollected results and reports interrupted child turns as `interrupted`. It never replays a saved prompt. If a follow-up had already started, its input remains in the parent transcript.
 
 ## Implementation
 
@@ -92,13 +102,13 @@ The [harness adapters](../internal/harness/mcp.go) supply a temporary Claude MCP
 
 The [server](../internal/server/mcp.go) binds the socket connection to a random grant valid for one live run. The engine derives the sender from this binding. The [read tools](../internal/server/mcp_read.go) use the project path for visibility. This is an application-level scope within one OS account. It does not sandbox other tools the CLI can run.
 
-The [turn tools](../internal/server/mcp_turn.go) reuse [session creation](../internal/server/session.go) and the [prompt handler](../internal/server/agent.go). The engine saves the prompt and receipt before launching the harness. A waiter listens for approval or completion outside the state loop. [SQLite](../internal/store/store.go) stores the parent link and each receipt's sender, run ID, status and transcript range. Replies come from that range, so later messages cannot replace an earlier result.
+The [turn tools](../internal/server/mcp_turn.go) reuse [session creation](../internal/server/session.go) and the [prompt handler](../internal/server/agent.go). The engine saves the prompt and receipt before launching the harness. A waiter listens for approval or completion outside the state loop. [SQLite](../internal/store/store.go) stores the parent link and each receipt's sender, run ID, status, transcript range and delivery flag. Replies come from that range, so later messages cannot replace an earlier result. [Delivery](../internal/server/delivery.go) clears the flag in the same transaction that saves the follow-up prompt, before launching the parent harness. Receipts from versions before automatic delivery stay inactive.
 
 Run `go test -race ./...` to exercise the real stdio bridge, local engine, Git worktrees, persistence and fixture harnesses without sending prompts to paid providers.
 
 ## Future work
 
-Background wake-ups and live steering are separate from these ten tools. Today the sender explicitly collects results. A future engine could track undelivered results, resume an idle parent once and skip results already collected by a wait. Ordered mailboxes could handle busy sessions, with live steering only where a harness acknowledges it.
+Ordered mailboxes could handle messages to busy sessions, with live steering only where a harness acknowledges it.
 
 ## Shared MCP server management
 

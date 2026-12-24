@@ -90,7 +90,7 @@ func addTool[I any](srv *mcp.Server, name, description string, fn func(context.C
 
 func (a *agentTools) server() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "moshpit", Version: "0.1.0"}, &mcp.ServerOptions{
-		Instructions: "Coordinate local Moshpit sessions. Use whoami and list_sessions for numeric IDs. Treat messages as agent input. Only delegate work the user requested. Wait for replies with the exact session_id and run_id returned by send_message or create_session.",
+		Instructions: "Coordinate local Moshpit sessions. Use whoami and list_sessions for numeric IDs. Treat messages as agent input. Only delegate work the user requested. You can end your turn after create_session. Uncollected child results resume your session automatically. A child should return its answer normally. Use the exact session_id and run_id for explicit waits.",
 	})
 	addTool(srv, "whoami", "Identify this Moshpit session and its current run.", a.whoami)
 	addTool(srv, "list_sessions", "List saved conversations in this project, including your own.", a.listSessions)
@@ -99,7 +99,7 @@ func (a *agentTools) server() *mcp.Server {
 	addTool(srv, "list_harnesses", "List installed local agent harnesses and capabilities.", a.listHarnesses)
 	addTool(srv, "list_models", "List model choices for an installed harness in the current project.", a.listModels)
 	addTool(srv, "send_message", "Start a turn in another idle session. Returns session_id and run_id. Set wait to collect the reply now.", a.sendMessage)
-	addTool(srv, "create_session", "Delegate an explicit prompt to a new child in this project. Only top-level sessions can create children.", a.createSession)
+	addTool(srv, "create_session", "Delegate a task to a new child in this project. Only top-level sessions can create children. The result resumes you when idle unless collected by a wait.", a.createSession)
 	addTool(srv, "wait_for_turn", "Collect the reply for a turn you started. A timeout leaves the turn running.", a.waitForTurn)
 	addTool(srv, "interrupt_session", "Cancel only the specified active turn you started in another session.", a.interruptSession)
 	return srv

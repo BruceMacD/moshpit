@@ -132,8 +132,8 @@ func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 8 {
-		t.Fatalf("schema version = %d, want 8", version)
+	if version != 9 {
+		t.Fatalf("schema version = %d, want 9", version)
 	}
 	for _, table := range []string{"projects", "chats", "messages", "app_state", "receipts", "draft_attachments"} {
 		var name string
@@ -196,8 +196,8 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 8 {
-		t.Fatalf("schema version = %d, want 8", version)
+	if version != 9 {
+		t.Fatalf("schema version = %d, want 9", version)
 	}
 	state := loadState(t, s)
 	if len(state.Chats) != 2 || len(state.Projects) != 1 || state.SelectedID != 3 ||
@@ -407,5 +407,53 @@ func TestDatabaseEnforcesMessageForeignKeys(t *testing.T) {
 	_, err := s.db.Exec(`INSERT INTO messages(chat_id, position, role, text) VALUES (999, 0, 'user', 'orphan')`)
 	if err == nil {
 		t.Fatal("orphaned message was accepted")
+	}
+}
+
+func TestDeliveryAndParentPromptCommitTogether(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	parent := &state.Chats[0]
+	parent.Status, parent.RunID = "waiting", 1
+	parent.Append(session.Message{Role: "user", Text: "delegate"})
+	child := session.Chat{
+		ID: 2, ParentID: 1, Project: "pit", ProjectPath: "/repo", Status: "done", RunID: 3,
+		Messages: []session.Message{
+			{Role: "user", Text: "task"}, {Role: "agent", Text: "result"},
+			{Role: "user", Text: "follow-up"}, {Role: "agent", Text: "later reply"},
+		},
+		Receipts: []session.Receipt{
+			{RunID: 2, SenderID: 1, End: 2, Status: "done", PendingDelivery: true},
+			{RunID: 3, SenderID: 1, Start: 2, End: 4, Status: "done"},
+		},
+	}
+	state.Chats = append(state.Chats, child)
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	state = loadState(t, s)
+	state.Chats[1].Receipts[0].PendingDelivery = false
+	state.Chats[0].Append(session.Message{Role: "user", Text: "result"})
+	state.Chats[0].RunID, state.Chats[0].Status = 4, "working"
+
+	// Reject the checkpoint after both the transcript and the receipt write.
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_delivery BEFORE INSERT ON app_state
+		BEGIN SELECT RAISE(ABORT, 'write failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(t.Context(), &state, 0); err == nil {
+		t.Fatal("expected delivery failure")
+	}
+	if got := loadState(t, s); !got.Chats[1].Receipts[0].PendingDelivery || len(got.Chats[0].Messages) != 1 {
+		t.Fatalf("partial delivery persisted: %+v", got)
+	}
+	if _, err := s.db.Exec("DROP TRIGGER reject_delivery"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadState(t, s); got.Chats[1].Receipts[0].PendingDelivery || len(got.Chats[0].Messages) != 2 {
+		t.Fatalf("retry did not commit the pending result: %+v", got)
 	}
 }

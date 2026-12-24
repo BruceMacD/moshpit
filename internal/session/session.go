@@ -88,6 +88,8 @@ type Receipt struct {
 	RunID, SenderID int
 	Start, End      int
 	Status          string
+	// PendingDelivery is set only for an uncollected create_session turn.
+	PendingDelivery bool
 }
 
 // Loop is live only for the lifetime of the server. Its first run identifies

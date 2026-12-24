@@ -1677,3 +1677,22 @@ func TestClickingConversationFocusesInput(t *testing.T) {
 		t.Fatalf("focused input row %d is off screen", y)
 	}
 }
+
+func TestStopWaitingForChildResults(t *testing.T) {
+	for _, width := range []int{36, 100} {
+		m := resized(testModel(), width, 30)
+		m.openSelectedChat()
+		c := m.chat()
+		c.Status = "waiting"
+		c.insert("unfinished")
+		rows := plainRows(m)
+		if !strings.Contains(strings.Join(rows, "\n"), "Waiting for child results") ||
+			!strings.Contains(rows[m.statusY()], "Esc Stop") {
+			t.Fatalf("missing wait status or action: %v", rows)
+		}
+		press(&m, "esc")
+		if !sent(m, session.Cancel, c.ID) || m.outbox[0].RunID != c.RunID || m.chat().Draft != "unfinished" {
+			t.Fatalf("Esc should stop the wait without discarding the draft: %+v", m.outbox)
+		}
+	}
+}
