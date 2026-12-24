@@ -731,6 +731,7 @@ func (m *model) welcomeRecents(c *canvas, l welcomeLayout) {
 			detail = ansi.TruncateLeft(detail, n-width+2, "…")
 		}
 		tile.put(l.combo, item.x, " "+name, nameRole, width, 0)
+		tile.agentIcon(l.combo, item.x)
 		tile.put(l.combo+1, item.x, " "+detail, modelRole, width, 0)
 	}
 
@@ -920,6 +921,9 @@ func (m *model) welcomeStrip(c *canvas, l welcomeLayout, y, field int, label str
 			}
 		}
 		c.put(y, item.x, item.label, item.role, item.width, 0)
+		if field == agentField {
+			c.agentIcon(y, item.x)
+		}
 	}
 }
 

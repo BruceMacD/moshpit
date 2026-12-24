@@ -24,6 +24,8 @@ The first nonblank line of your draft appears as a live title. Once the agent st
 
 The chat header shows the harness and model. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
 
+In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, and a pi symbol for Pi. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, and `π`.
+
 The welcome screen lists the current project first, followed by previously opened projects.
 
 ## Settings and colors

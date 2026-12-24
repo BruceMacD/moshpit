@@ -226,7 +226,8 @@ func (s textSelection) text() string {
 		// Copy a preview as one local path, never as terminal placeholders.
 		imageID := 0
 		for _, cell := range row[left:right] {
-			if imageID = s.frame.theme.styles[cell.style].key.imageID; imageID != 0 {
+			if id := s.frame.theme.styles[cell.style].key.imageID; s.frame.imagePaths[id] != "" {
+				imageID = id
 				break
 			}
 		}
@@ -250,7 +251,9 @@ func (s textSelection) text() string {
 			out.WriteString(s.frame.imagePaths[imageID])
 		} else {
 			for _, cell := range row[left:right] {
-				out.WriteString(cell.text)
+				if s.frame.theme.styles[cell.style].key.imageID == 0 {
+					out.WriteString(cell.text)
+				}
 			}
 		}
 	}
