@@ -433,14 +433,41 @@ func TestPinnedChatsAppearFirst(t *testing.T) {
 }
 
 func TestSidebarSeparatesPinnedAndRecentSections(t *testing.T) {
-	m := testModel()
-	rows := m.sidebarRows()
-	if len(rows) != 4 || rows[0].y != 7 || rows[1].y != 12 || rows[1].y-rows[0].y != 5 {
-		t.Fatalf("unexpected section spacing: %+v", rows)
+	m := resized(testModel(), 44, 24)
+	rows := plainRows(m)
+	// Check the rendered sidebar, including the space around each heading.
+	want := []string{
+		sidebarLogo[2], "", "/ Search chats", "", "PINNED", "",
+		m.chats[0].Title, "Codex", "", "RECENT", "", m.chats[3].Title,
 	}
-	plain := ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "PINNED") || !strings.Contains(plain, "RECENT") {
-		t.Fatal("sidebar sections are not labeled")
+	for i, text := range want {
+		row := rows[panePadding+len(sidebarLogo)-1+i]
+		if !strings.Contains(row, text) || (text == "" && strings.TrimSpace(row) != "") {
+			t.Fatalf("expected %q on sidebar row %d:\n%s", text, i, strings.Join(rows, "\n"))
+		}
+	}
+}
+
+func TestSidebarSearchSpacing(t *testing.T) {
+	for _, size := range [][2]int{{44, 24}, {26, 14}, {24, 10}} {
+		m := resized(testModel(), size[0], size[1])
+		m.chats[0].Pinned = false
+		m.selected = 3
+		rows := plainRows(m)
+		y := m.sidebarSearchY()
+		if !strings.Contains(rows[y], "Search chats") || strings.TrimSpace(rows[y-2]) == "" ||
+			strings.TrimSpace(rows[y-1]+rows[y+1]) != "" || !strings.Contains(rows[y+2], "Normalize") {
+			t.Fatalf("uneven search spacing at %v:\n%s", size, strings.Join(rows, "\n"))
+		}
+		click(&m, 5, y)
+		if cursor := m.View().Cursor; m.focus != focusSearch || cursor == nil || cursor.Y != y {
+			t.Fatalf("search click and cursor missed row %d at %v", y, size)
+		}
+		m.searchQuery = "no-such-chat"
+		rows = plainRows(m)
+		if strings.TrimSpace(rows[y+1]) != "" || !strings.Contains(rows[y+2], "No matching chats") {
+			t.Fatalf("empty search spacing at %v:\n%s", size, strings.Join(rows, "\n"))
+		}
 	}
 }
 
@@ -591,8 +618,8 @@ func TestSidebarBoundsAndResize(t *testing.T) {
 			t.Fatalf("clipped wordmark at minimum sidebar width: %q", rows[panePadding+i])
 		}
 	}
-	if !strings.Contains(rows[sidebarSearchY], "Search chats") || !strings.Contains(rows[sidebarSearchY], " 1│") {
-		t.Fatalf("search and running count overlap: %q", rows[sidebarSearchY])
+	if search := rows[m.sidebarSearchY()]; !strings.Contains(search, "Search chats") || !strings.Contains(search, " 1│") {
+		t.Fatalf("search and running count overlap: %q", search)
 	}
 	m.sidebarWidth = 120
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 38})
@@ -1034,7 +1061,7 @@ func TestSlashNewOpensFormWithoutSending(t *testing.T) {
 func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 	m := testModel()
 	m.chats[3].Unread = true
-	click(&m, 5, 12)
+	click(&m, 5, m.sidebarRows()[1].y)
 	if m.chat().ID != 4 || m.focus != focusSidebar || m.chat().Unread {
 		t.Errorf("selection = %d, focus = %v, unread = %v", m.selected, m.focus, m.chat().Unread)
 	}
@@ -1269,16 +1296,24 @@ func TestComposerStaysVisibleOnShortTerminal(t *testing.T) {
 }
 
 func TestSidebarKeepsSelectionVisible(t *testing.T) {
-	m := resized(testModel(), 40, 14)
-	for range len(m.chats) {
-		press(&m, "j")
-	}
-	found := false
-	for _, row := range m.sidebarRows() {
-		found = found || row.chatIndex == m.selected
-	}
-	if !found {
-		t.Fatalf("selected chat %d is not in the visible sidebar rows", m.selected)
+	for height := 10; height <= 24; height++ {
+		m := resized(testModel(), 40, height)
+		for range m.chats {
+			rows := m.sidebarRows()
+			found := false
+			for _, row := range rows {
+				found = found || row.chatIndex == m.selected
+			}
+			if !found {
+				t.Fatalf("height %d hid selected chat %d", height, m.selected)
+			}
+			screen := plainRows(m)
+			y := m.sidebarSearchY()
+			if strings.TrimSpace(screen[y+1]) != "" || strings.TrimSpace(screen[y+2]) == "" {
+				t.Fatalf("uneven gap after scrolling at height %d:\n%s", height, strings.Join(screen, "\n"))
+			}
+			press(&m, "j")
+		}
 	}
 }
 

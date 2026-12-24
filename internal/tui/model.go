@@ -836,14 +836,15 @@ func (m model) runningCount() int {
 func (m model) sidebarRows() []sidebarRow {
 	visible := m.visibleChats()
 	all := make([]sidebarRow, 0, len(visible))
-	y := 6
+	top := m.sidebarListY()
+	y := top
 	previousPinned := false
 	selectedBottom := 0
 	for position, index := range visible {
 		header := ""
 		if m.searchQuery == "" {
 			if position == 0 && m.chats[index].Pinned {
-				y++ // Blank row after PINNED.
+				y += 2 // PINNED and a blank row before the first chat.
 				header = "PINNED"
 			} else if position > 0 && previousPinned && !m.chats[index].Pinned {
 				y += 3 // Blank rows around RECENT.
@@ -859,21 +860,29 @@ func (m model) sidebarRows() []sidebarRow {
 	}
 	// Leave space above New chat, scrolling to keep the selection visible.
 	last := m.paneBottom() - 2
-	if last < 6 { // A two-row chat needs rows 5 and 6.
+	if last < top+1 { // Give the last blank row to the chat if needed.
 		last++
 	}
 	offset := max(0, selectedBottom-last)
-	rows := make([]sidebarRow, 0, len(all))
+	rows := all[:0]
 	for _, row := range all {
-		row.y -= offset
-		if row.y < 5 {
+		if row.y-offset < top {
 			continue
 		}
+		if row.y-2-offset < top {
+			row.header = ""
+		}
+		// Scroll by whole rows so a clipped chat or heading never leaves
+		// extra space below the search field.
+		if len(rows) == 0 {
+			offset = row.y - top
+			if row.header != "" {
+				offset -= 2
+			}
+		}
+		row.y -= offset
 		if row.y+1 > last {
 			break
-		}
-		if row.y-2 < 5 {
-			row.header = ""
 		}
 		rows = append(rows, row)
 	}
@@ -932,7 +941,7 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 }
 
 func (m *model) handleSidebarClick(mouse tea.Mouse) {
-	if mouse.Y == sidebarSearchY {
+	if mouse.Y == m.sidebarSearchY() {
 		m.form, m.notice = sessionForm{}, ""
 		m.focus = focusSidebar
 		m.openSearch()
