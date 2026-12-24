@@ -111,6 +111,7 @@ type Chat struct {
 	Pinned       bool
 	Unread       bool
 	RunID        int
+	LastUsedAt   time.Time `json:",omitzero"` // Latest accepted prompt, including delegated turns.
 	RunStartedAt time.Time `json:",omitzero"` // Live run only; runs do not survive a server restart.
 	RunStep      string    `json:",omitempty"`
 	SessionID    string

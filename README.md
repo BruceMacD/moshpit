@@ -22,7 +22,7 @@ The welcome screen doubles as the **New session** screen. Choose a project, a ha
 
 The first nonblank line of your draft appears as a live title. Once the agent starts responding, Moshpit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Moshpit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
-The chat header shows the harness and model. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
+The chat header shows the harness, model, and how long ago the last prompt was sent. Sending a message hides the time until you leave the chat and return. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
 
 In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, and a pi symbol for Pi. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, and `π`.
 
@@ -91,7 +91,7 @@ From either view, press `Ctrl+Y` to allow the action once or `Ctrl+N` to decline
 
 ## Local history
 
-The sidebar lists pinned chats first, followed by recent chats from newest to oldest. Moshpit opens **New session** when there are no saved chats to show.
+Each sidebar row shows the harness icon and chat title. Unread chats appear first with a solid dot on the right. Running chats follow, newest run first. A dotted ring spins while the chat generates a reply and fills when it finishes. The dot stays until you open the chat, or for about a second if you’re already reading it. Idle pinned chats stay together above the remaining recent chats. Moshpit opens **New session** when there are no saved chats to show.
 
 Text fades at the top or bottom of the conversation when there’s more to scroll to. Long titles fade at the right edge of the sidebar. On terminals with fewer than 256 colors, titles use an ellipsis instead and the conversation stays at full brightness.
 

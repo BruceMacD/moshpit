@@ -36,6 +36,7 @@ type canvas struct {
 	draft      composerLayout
 	imagePaths map[int]string
 	logos      agentLogos
+	spinnerID  int
 }
 
 func newCanvas(width, height int, t *theme) *canvas {
@@ -176,6 +177,7 @@ func (m model) renderCanvas() *canvas {
 	c := newCanvas(m.width, m.height, m.theme)
 	if m.images != nil && m.trueColor {
 		c.logos = m.images.logos
+		c.spinnerID = m.images.spinnerID
 	}
 	if m.showSidebar() {
 		m.sidebar(c)
@@ -284,7 +286,7 @@ func (m model) sidebarWordmark() []string {
 	right := m.sidebarRight()
 	switch {
 	case right-3 < 19 || m.height < 12:
-		// Leave room for search and at least one two-line chat.
+		// Leave room for search and at least one chat.
 		return []string{"MOSHPIT"}
 	case right-4 < 29:
 		return compactLogo[:]
@@ -313,12 +315,13 @@ func (m model) sidebar(c *canvas) {
 	c.put(searchY, 2, "/ "+fit(search, right-6, true), role, right-3, 0)
 	if running := m.runningCount(); running > 0 {
 		space := right - 1 - (4 + runewidth.StringWidth(search) + 1)
-		label := fmt.Sprintf("%s %d running", spinnerFrames[m.spinner], running)
-		if runewidth.StringWidth(label) > space {
-			label = fmt.Sprintf("%s %d", spinnerFrames[m.spinner], running)
+		label := fmt.Sprintf("%d running", running)
+		if len(label)+2 > space {
+			label = fmt.Sprint(running)
 		}
-		if width := runewidth.StringWidth(label); width <= space {
-			c.put(searchY, right-1-width, label, "agent", width, 1)
+		if len(label)+2 <= space {
+			c.progress(searchY, right-3-len(label), m.spinner)
+			c.put(searchY, right-1-len(label), label, "activity", len(label), 0)
 		}
 	}
 	rows := m.sidebarRows()
@@ -342,41 +345,25 @@ func (m model) sidebar(c *canvas) {
 		if m.glow != nil && m.glow.id == chat.ID {
 			item.glow = m.glow.strength
 		}
-		if item.bg == selectionBG || item.glow > 0 {
-			item.put(row.y+1, 0, "", "muted", right, 0)
-		}
-		pin := " "
-		if chat.Pinned {
-			pin = "⌖"
-		}
 		mark := session.Agents[chat.Agent].Mark
 		markWidth := runewidth.StringWidth(mark)
 		titleWidth := right - 4 - markWidth
-		if chat.Unread {
-			titleWidth = right - 7 - markWidth
+		filled := chat.Unread || (row.chatIndex == m.selected && m.doneTicks > 0)
+		if filled || chat.Status == "working" {
+			titleWidth -= 3
 		}
 		title := m.displayTitle(&chat)
 		visible := fit(title, titleWidth, m.lowColor)
-		item.put(row.y, 0, "  "+mark+pin+visible, titleRole, right, 0)
+		item.put(row.y, 0, "  "+mark+" "+visible, titleRole, right, 0)
 		if !m.lowColor && visible != "" && len(visible) < len(title) {
 			item.fadeTitle(row.y, 3+markWidth, ansi.StringWidth(visible))
 		}
 		item.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
 		item.agentIcon(row.y, 1)
-		item.put(row.y, 2+markWidth, pin, "muted", 1, 0)
-		statusRole := "muted"
-		status := chat.Status
-		if chat.Approval != nil {
-			statusRole = "notice"
-			status = "approval"
+		if filled {
+			item.progress(row.y, right-3, filledFrame)
 		} else if chat.Status == "working" {
-			statusRole = "agent"
-			status = spinnerFrames[m.spinner] + " running"
-		}
-		item.put(row.y+1, 4, session.Agents[chat.Agent].Name, "muted", min(9, right-4), chat.Agent)
-		item.put(row.y+1, 13, "· "+status, statusRole, right-14, chat.Agent)
-		if chat.Unread {
-			item.put(row.y, right-3, "●", "accent", 1, 0)
+			item.progress(row.y, right-3, m.spinner)
 		}
 	}
 	if m.form.open {
@@ -584,6 +571,25 @@ func (m model) mobileHeader(c *canvas, title string) rect {
 	return side
 }
 
+func timeAgo(elapsed time.Duration) string {
+	const day = 24 * time.Hour
+	for _, unit := range []struct {
+		size time.Duration
+		name string
+	}{
+		{365 * day, "year"}, {30 * day, "month"}, {day, "day"},
+		{time.Hour, "hour"}, {time.Minute, "minute"},
+	} {
+		if count := elapsed / unit.size; count > 0 {
+			if count == 1 {
+				return "1 " + unit.name + " ago"
+			}
+			return fmt.Sprintf("%d %ss ago", count, unit.name)
+		}
+	}
+	return "just now"
+}
+
 func (m model) transcriptHeader(c *canvas, x, width int) {
 	chat := m.chats[m.selected]
 	agent := session.Agents[chat.Agent]
@@ -595,16 +601,29 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 		modelName = agent.Name
 	}
 	markWidth := ansi.StringWidth(agent.Mark) + 1
+	titleWidth, titleY, right := width, panePadding, x+width
+	var age string
+	if !chat.LastUsedAt.IsZero() && chat.ID != m.hideLastUsed {
+		label := timeAgo(time.Since(chat.LastUsedAt))
+		if room := width - len(label) - 2; room >= 4 {
+			titleWidth, age = room, label
+		}
+	}
+	title := fit(m.displayTitle(&chat), titleWidth, true)
 	y := 2
 	if m.narrow() {
-		side := m.mobileHeader(c, m.displayTitle(&chat))
+		side := m.mobileHeader(c, title)
+		titleY = side.y + 1
 		if markWidth+ansi.StringWidth(modelLabel) > side.width {
 			modelLabel = modelName
 		}
 		width = min(side.width, markWidth+ansi.StringWidth(modelLabel))
 		x, y = side.x+side.width-width, side.y
 	} else {
-		c.put(panePadding, x, fit(m.displayTitle(&chat), width, true), "title", width, 0)
+		c.put(titleY, x, title, "title", titleWidth, 0)
+	}
+	if age != "" {
+		c.put(titleY, right-len(age), age, "metadata", len(age), 0)
 	}
 	if width > markWidth {
 		c.put(y, x, agent.Mark, "agent", markWidth, chat.Agent)
@@ -698,7 +717,7 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 		} else {
 			label = ""
 		}
-		c.put(y, x, spinnerFrames[m.spinner], "activity", 1, 0)
+		c.progress(y, x, m.spinner)
 		c.put(y, x+2, label+timer, "activity", max(0, width-2), 0)
 	case chat.Status == "error":
 		c.put(y, x, "× Run failed", "notice", width, 0)

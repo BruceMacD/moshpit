@@ -515,7 +515,7 @@ func TestNewSessionSidebar(t *testing.T) {
 	m := resized(testModel(), 80, 24)
 	press(&m, "n")
 	rows := plainRows(m)
-	if !strings.Contains(rows[m.sidebarRows()[0].y], m.chat().Title) || m.welcomeLayout().x <= m.sidebarWidth {
+	if !strings.Contains(rows[m.sidebarRows()[1].y], m.chat().Title) || m.welcomeLayout().x <= m.sidebarWidth {
 		t.Fatalf("new session did not fit beside the chat list:\n%s", strings.Join(rows, "\n"))
 	}
 	mouseDown(&m, m.sidebarWidth-1, 2)
@@ -531,7 +531,7 @@ func TestNewSessionSidebar(t *testing.T) {
 		t.Fatal("project picker covered the sidebar")
 	}
 	press(&m, "esc")
-	click(&m, 5, m.sidebarRows()[1].y)
+	click(&m, 5, m.sidebarRows()[2].y)
 	if m.form.open || m.chat().ID != 4 || m.focus != focusSidebar || m.chat().Unread {
 		t.Fatal("clicking a chat did not leave the form and open the chat")
 	}
@@ -776,7 +776,7 @@ func TestProjectPageScrollAndBack(t *testing.T) {
 	m = resized(m, 120, 38)
 	press(&m, "enter")
 	press(&m, "a")
-	click(&m, 4, m.sidebarRows()[1].y)
+	click(&m, 4, m.sidebarRows()[2].y)
 	if m.form.open || m.form.picking || m.form.dir != nil || m.chat().ID != 4 {
 		t.Fatal("clicking a chat should leave project setup")
 	}

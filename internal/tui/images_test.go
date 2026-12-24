@@ -101,8 +101,12 @@ func TestHarnessLogos(t *testing.T) {
 	m = next.(model)
 	raw := runImageCommands(t, &m, cmd)
 	logos := m.images.logos
-	if len(logos) != session.AgentCount || strings.Count(raw, "U=1") != 2*session.AgentCount || strings.Count(raw, "c=2,r=1") != 2*session.AgentCount {
+	if len(logos) != session.AgentCount || strings.Count(raw, "c=2,r=1") != 2*session.AgentCount {
 		t.Fatalf("expected two reusable two-cell placements per harness: %+v", logos)
+	}
+	if m.images.spinnerID == 0 || strings.Count(raw, "U=1") != 2*session.AgentCount+1 ||
+		!strings.Contains(raw, fmt.Sprintf("c=2,r=%d", filledFrame+1)) {
+		t.Fatal("expected one reusable placement for all spinner frames")
 	}
 	if _, cmd := m.Update(ok); cmd != nil {
 		t.Fatal("repeated capability response reuploaded the logo")
@@ -131,12 +135,12 @@ func TestHarnessLogos(t *testing.T) {
 		}
 	}
 	logo := logos[session.Agents[session.Codex].Mark]
-	y := m.sidebarRows()[0].y
+	y := m.sidebarRows()[1].y
 	margin, _ := m.conversationLayout()
 	x := m.conversationX() + margin
 	check(x, 2, logo.onDark)
 	drag(&m, 1, y, 3+len(m.chat().Title), y)
-	if got := m.selection.text(); got != "⌖"+m.chat().Title {
+	if got := strings.TrimSpace(m.selection.text()); got != m.chat().Title {
 		t.Fatalf("logo interfered with copying a pinned chat: %q", got)
 	}
 	press(&m, "esc")

@@ -74,6 +74,7 @@ func replyImagePath(dir, destination string) string {
 type imagePreviews struct {
 	cell          image.Point
 	logos         agentLogos
+	spinnerID     int
 	chatID, runID int
 	sizes         map[string]image.Point
 	placed        map[imageBlock]int
