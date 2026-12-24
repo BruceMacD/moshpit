@@ -75,6 +75,8 @@ type model struct {
 	theme             *theme
 	form              sessionForm
 	completion        *completionMenu
+	waitingSlash      *completionMenu
+	commands          map[int]commandCatalog
 	review            *approvalReview
 	showHelp          bool
 	helpScroll        int
@@ -351,8 +353,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, m.glowChat(m.chat()))
 	}
 	m.syncPreferences(before)
-	if m.completion != nil && (m.focus != focusComposer || m.dialogOpen() || len(m.chats) == 0 || m.chat().ID != m.completion.id) {
-		m.completion = nil
+	if m.focus != focusComposer || m.dialogOpen() || len(m.chats) == 0 || m.chat().ID != before.id {
+		m.completion, m.waitingSlash = nil, nil
 	}
 	leftComposer := m.focus == focusSidebar || m.focus == focusSearch || len(m.chats) == 0 || m.chat().ID != before.id
 	if wasEditing && before.id != 0 && leftComposer {
@@ -435,6 +437,17 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	}
 	if m.focus == focusComposer && m.completion != nil && m.handleCompletionKey(key.String()) {
 		return false
+	}
+	if m.waitingSlash != nil {
+		switch key.String() {
+		case "tab":
+			m.waitingSlash.accept = true
+			return false
+		case "esc":
+			m.waitingSlash = nil
+			return false
+		}
+		m.waitingSlash = nil
 	}
 	if m.focus == focusComposer || m.focus == focusChat {
 		c := m.chat()
@@ -788,6 +801,7 @@ func (m *model) removeChat(index int) {
 		m.form.closePicker()
 	}
 	delete(m.typingTitles, m.chats[index].ID)
+	delete(m.commands, m.chats[index].ID)
 	delete(m.dismissedReplies, m.chats[index].ID)
 	position := slices.Index(m.visibleChats(), index)
 	m.chats = slices.Delete(m.chats, index, index+1)

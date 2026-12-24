@@ -34,6 +34,53 @@ func readFixture(t *testing.T, dir, file string) string {
 	return string(data)
 }
 
+func TestClaudeSlashCommands(t *testing.T) {
+	dir := fixtureCLI(t, "claude", `
+read -r request
+printf '%s' "$request" > request
+cat <<'EVENTS'
+{"type":"control_response","response":{"request_id":"moshpit-models","subtype":"success","response":{"commands":[
+  {"name":"loop","description":"Check\n repeatedly","aliases":["proactive","review"]},
+  {"name":"review","description":"Check a PR"},
+  {"name":"review","description":"Duplicate"},
+  {"name":"__remote-workflow","builtin":true},{"name":"agents","builtin":true,"description":"(removed) Use /other"},
+  {"name":"bad command"},{"name":"path/name"},{"name":"bad\u001b"},{"name":""},
+  {"name":"local:build","description":"bad\u001b[31m"}
+]}}}
+EVENTS
+`)
+	got, err := SlashCommands(t.Context(), session.Claude, dir)
+	want := []session.SlashCommand{
+		{Name: "local:build"},
+		{Name: "loop", Description: "Check repeatedly"},
+		{Name: "proactive", Description: "Check repeatedly"},
+		{Name: "review", Description: "Check a PR"},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("commands: %+v, error: %v", got, err)
+	}
+	if !strings.Contains(readFixture(t, dir, "request"), `"subtype":"initialize"`) {
+		t.Fatal("command discovery should only send initialize")
+	}
+}
+
+func TestPiSlashCommands(t *testing.T) {
+	dir := fixtureCLI(t, "pi", `
+read -r request
+printf '%s' "$request" > request
+echo '{"type":"response","id":"get_commands","success":true,"data":{"commands":[{"name":"skill:review","description":"Review a change","source":"skill"},{"name":"deploy","source":"extension"}]}}'
+`)
+	got, err := SlashCommands(t.Context(), session.Pi, dir)
+	want := []session.SlashCommand{{Name: "deploy"}, {Name: "skill:review", Description: "Review a change"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("commands: %+v, error: %v", got, err)
+	}
+	if !strings.Contains(readFixture(t, dir, "request"), `"type":"get_commands"`) ||
+		!strings.Contains(readFixture(t, dir, "args"), "--no-session") {
+		t.Fatal("expected a sessionless get_commands request")
+	}
+}
+
 func TestThinkingArgs(t *testing.T) {
 	for _, tc := range []struct {
 		agent                     int

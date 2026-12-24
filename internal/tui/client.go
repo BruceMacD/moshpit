@@ -233,8 +233,10 @@ func (m *model) apply(e session.Event) {
 	switch e.Kind {
 	case session.Directories:
 		m.receiveDirectories(e)
+	case session.Commands:
+		m.receiveCommands(e)
 	case session.Skills:
-		if s := m.completion; s != nil && s.loading && s.id == e.ID {
+		if s := m.completion; s != nil && !s.slash && s.loading && s.id == e.ID {
 			s.loading, s.skills = false, e.Skills
 			s.filterSkills()
 			if s.accept && len(s.matches) > 0 {
@@ -252,8 +254,12 @@ func (m *model) apply(e session.Event) {
 			m.notice = ""
 		}
 	case session.Failure:
+		if e.Failed != nil && e.Failed.Kind == session.ListCommands {
+			m.receiveCommands(session.Event{ID: e.Failed.ID, Notice: e.Notice})
+			return
+		}
 		if e.Failed != nil && e.Failed.Kind == session.ListSkills {
-			if s := m.completion; s != nil && s.loading && s.id == e.Failed.ID {
+			if s := m.completion; s != nil && !s.slash && s.loading && s.id == e.Failed.ID {
 				m.completion = nil
 				m.notice = "Restart Moshpit server for skill completion"
 			}

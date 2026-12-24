@@ -79,28 +79,43 @@ var claudeAliases = []string{"Sonnet", "Opus", "Haiku"}
 // claudeModels asks the CLI which models it offers. Each alias resolves to a
 // concrete ID such as claude-opus-5-5, and the CLI's default comes first.
 func claudeModels(ctx context.Context, dir string) ModelCatalog {
-	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--verbose", "--strict-mcp-config", "--no-session-persistence", "--settings", `{"disableAllHooks":true}`}
-	var catalog ModelCatalog
-	err := runCLI(ctx, dir, "claude", args, func(w wire) error {
-		var err error
-		catalog, err = w.claudeModels()
-		return err
-	}, "CLAUDE_CODE_AUTO_CONNECT_IDE=0")
+	info, err := claudeInitialize(ctx, dir)
+	catalog := claudeCatalog(info.Models)
 	if err != nil || len(catalog.IDs) == 0 {
 		return ModelCatalog{IDs: slices.Clone(claudeAliases)}
 	}
 	return catalog
 }
 
+type claudeInfo struct {
+	Models   []claudeModelEntry
+	Commands []struct {
+		session.SlashCommand
+		Aliases []string
+		Builtin bool
+	}
+}
+
+func claudeInitialize(ctx context.Context, dir string) (claudeInfo, error) {
+	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json",
+		"--verbose", "--strict-mcp-config", "--no-session-persistence", "--settings", `{"disableAllHooks":true}`}
+	var info claudeInfo
+	err := runCLI(ctx, dir, "claude", args, func(w wire) error {
+		var err error
+		info, err = w.claudeInitialize()
+		return err
+	}, "CLAUDE_CODE_AUTO_CONNECT_IDE=0")
+	return info, err
+}
+
 type claudeModelEntry struct {
 	Value, ResolvedModel, DisplayName string
 }
 
-func (w wire) claudeModels() (ModelCatalog, error) {
+func (w wire) claudeInitialize() (claudeInfo, error) {
 	const id = "moshpit-models"
 	if err := w.Encode(object{"type": "control_request", "request_id": id, "request": object{"subtype": "initialize"}}); err != nil {
-		return ModelCatalog{}, err
+		return claudeInfo{}, err
 	}
 	for {
 		var frame struct {
@@ -108,19 +123,19 @@ func (w wire) claudeModels() (ModelCatalog, error) {
 			Response struct {
 				Subtype, Error string
 				RequestID      string `json:"request_id"`
-				Response       struct{ Models []claudeModelEntry }
+				Response       claudeInfo
 			}
 		}
 		if err := w.Decode(&frame); err != nil {
-			return ModelCatalog{}, err
+			return claudeInfo{}, err
 		}
 		if frame.Type != "control_response" || frame.Response.RequestID != id {
 			continue
 		}
 		if frame.Response.Subtype != "success" {
-			return ModelCatalog{}, errors.New(frame.Response.Error)
+			return claudeInfo{}, errors.New(frame.Response.Error)
 		}
-		return claudeCatalog(frame.Response.Response.Models), nil
+		return frame.Response.Response, nil
 	}
 }
 

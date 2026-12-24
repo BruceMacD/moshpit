@@ -7,6 +7,7 @@ const (
 	MCP           = "mcp"
 	ListDirs      = "list-dirs"
 	ListSkills    = "list-skills"
+	ListCommands  = "list-commands"
 	AddProject    = "add-project"
 	Create        = "create"
 	Prompt        = "prompt"
@@ -43,10 +44,17 @@ type Draft struct {
 	ReuseAttachments bool `json:",omitempty"`
 }
 
+// SlashCommand describes a command the harness accepts as a prompt.
+// Name excludes the leading slash.
+type SlashCommand struct {
+	Name, Description string
+}
+
 const (
 	Snapshot     = "snapshot"
 	Directories  = "directories"
 	Skills       = "skills"
+	Commands     = "commands"
 	ProjectAdded = "project-added"
 	Created      = "created"
 	Changed      = "changed"
@@ -72,6 +80,7 @@ type Event struct {
 	Path         string            `json:",omitempty"`
 	Dirs         []string          `json:",omitempty"`
 	Skills       []Skill           `json:",omitempty"`
+	Commands     []SlashCommand    `json:",omitempty"`
 	Project      *Project          `json:",omitempty"`
 	Notice       string            `json:",omitempty"`
 	Failed       *Command          `json:",omitempty"`
