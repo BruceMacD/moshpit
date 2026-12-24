@@ -91,7 +91,9 @@ From either view, press `Ctrl+Y` to allow the action once or `Ctrl+N` to decline
 
 ## Local history
 
-Each sidebar row shows the harness icon and chat title. Unread chats appear first with a solid dot on the right. Running chats follow, newest run first. A dotted ring spins while the chat generates a reply and fills when it finishes. The dot stays until you open the chat, or for about a second if you’re already reading it. Idle pinned chats stay together above the remaining recent chats. Moshpit opens **New session** when there are no saved chats to show.
+Pinned chats stay above recent chats. Within each section, unread chats come first, followed by running chats and then idle chats. Unread and running chats each sort by newest run first.
+
+Each sidebar row shows the harness icon and chat title. A dotted ring spins while the chat generates a reply and fills when it finishes. The dot stays until you open the chat, or for about a second if you’re already reading it. Moshpit opens **New session** when there are no saved chats to show.
 
 Text fades at the top or bottom of the conversation when there’s more to scroll to. Long titles fade at the right edge of the sidebar. On terminals with fewer than 256 colors, titles use an ellipsis instead and the conversation stays at full brightness.
 

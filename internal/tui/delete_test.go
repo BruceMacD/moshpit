@@ -79,7 +79,7 @@ func TestDeleteChatConfirmation(t *testing.T) {
 	if m.showDelete || len(m.chats) != 4 {
 		t.Fatal("clicking outside should cancel")
 	}
-	// Deleting the last pin should select the newest recent chat.
+	// Deleting the bottom pin should select the unread chat at the top of Recent.
 	m.chats[2].Pinned = true
 	press(&m, "down")
 	press(&m, "d")
@@ -88,7 +88,7 @@ func TestDeleteChatConfirmation(t *testing.T) {
 		t.Fatal("deletion must await confirmation from the server")
 	}
 	m.apply(session.Event{Kind: session.Deleted, ID: 3})
-	if m.chat().ID != 4 || len(m.chats) != 3 || m.showDelete {
+	if m.chat().ID != 2 || len(m.chats) != 3 || m.showDelete {
 		t.Fatal("did not select the next visible chat")
 	}
 }

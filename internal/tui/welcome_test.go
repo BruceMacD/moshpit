@@ -515,7 +515,7 @@ func TestNewSessionSidebar(t *testing.T) {
 	m := resized(testModel(), 80, 24)
 	press(&m, "n")
 	rows := plainRows(m)
-	if !strings.Contains(rows[m.sidebarRows()[1].y], m.chat().Title) || m.welcomeLayout().x <= m.sidebarWidth {
+	if !strings.Contains(rows[m.sidebarRows()[0].y], m.chat().Title) || m.welcomeLayout().x <= m.sidebarWidth {
 		t.Fatalf("new session did not fit beside the chat list:\n%s", strings.Join(rows, "\n"))
 	}
 	mouseDown(&m, m.sidebarWidth-1, 2)

@@ -863,20 +863,17 @@ func (m *model) hiddenChat(c *chat) bool { return c.ID != m.submitting && c.empt
 const (
 	sidebarUnread = iota
 	sidebarWorking
-	sidebarPinned
-	sidebarRecent
+	sidebarIdle
 )
 
-func (c *chat) sidebarGroup() int {
+func (c *chat) sidebarPriority() int {
 	switch {
 	case c.Unread:
 		return sidebarUnread
 	case c.Status == "working":
 		return sidebarWorking
-	case c.Pinned:
-		return sidebarPinned
 	default:
-		return sidebarRecent
+		return sidebarIdle
 	}
 }
 
@@ -892,17 +889,20 @@ func (m *model) visibleChats() []int {
 	}
 	sort.SliceStable(indices, func(i, j int) bool {
 		a, b := &m.chats[indices[i]], &m.chats[indices[j]]
-		group := a.sidebarGroup()
-		if other := b.sidebarGroup(); group != other {
-			return group < other
+		if a.Pinned != b.Pinned {
+			return a.Pinned
 		}
-		if group == sidebarPinned {
+		priority := a.sidebarPriority()
+		if other := b.sidebarPriority(); priority != other {
+			return priority < other
+		}
+		if a.Pinned && priority == sidebarIdle {
 			return false // Keep the order of idle pins stable.
 		}
 		// Run IDs increase across all chats. Streaming deltas and late
 		// completions must never promote an older run over a newer one.
 		if a.RunID != b.RunID {
-			if group == sidebarRecent && (a.RunID == 0 || b.RunID == 0) {
+			if priority == sidebarIdle && (a.RunID == 0 || b.RunID == 0) {
 				return a.RunID == 0 // Keep unsent drafts visible.
 			}
 			return a.RunID > b.RunID
@@ -950,29 +950,27 @@ func (m model) sidebarRows() []sidebarRow {
 	all := make([]sidebarRow, 0, len(visible))
 	top := m.sidebarListY()
 	y := top
-	previous := -1
+	wasPinned := false
 	selectedY := 0
 	for position, index := range visible {
 		header := ""
-		group := m.chats[index].sidebarGroup()
-		if m.searchQuery == "" {
-			if group == sidebarPinned && previous != sidebarPinned {
+		pinned := m.chats[index].Pinned
+		if m.searchQuery == "" && pinned != wasPinned {
+			if pinned {
 				header = "PINNED"
-			} else if previous == sidebarPinned && group == sidebarRecent {
+			} else {
 				header = "RECENT"
 			}
-			if header != "" {
-				if position > 0 {
-					y++
-				}
-				y += 2 // Heading and a blank row before the first title.
+			if position > 0 {
+				y++
 			}
+			y += 2 // Heading and a blank row before the first title.
 		}
 		all = append(all, sidebarRow{chatIndex: index, y: y, header: header})
 		if index == m.selected {
 			selectedY = y
 		}
-		previous = group
+		wasPinned = pinned
 		y++
 	}
 	// Leave space above New chat, scrolling to keep the selection visible.
