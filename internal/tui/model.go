@@ -69,6 +69,7 @@ type model struct {
 	typingTitles      map[int]titleReveal
 	dismissedReplies  map[int]int // Chat ID to the run dismissed in this terminal.
 	lowColor          bool
+	legacyPaste       bool // An older server can only persist and send plain text.
 	theme             *theme
 	form              sessionForm
 	skills            *skillMenu
@@ -226,11 +227,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.openModelSearch(text)
 			}
 		} else if len(m.chats) > 0 && m.focus == focusComposer && !m.dialogOpen() {
-			m.selection.deleteDraft(m.chat())
-			text := strings.ReplaceAll(msg.Content, "\r\n", "\n")
-			m.chat().insert(strings.ReplaceAll(text, "\r", "\n"))
-			m.chat().Scroll = session.Latest
-			m.matchSkills()
+			m.pasteComposer(msg.Content)
 		}
 		m.selection = textSelection{}
 	case tea.KeyPressMsg:
@@ -553,6 +550,9 @@ func (m *model) handleSlashCommand() (bool, tea.Cmd) {
 
 func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	chat := m.chat()
+	if chat.Attachments != nil {
+		m.notice = ""
+	}
 	switch key.String() {
 	case "ctrl+c":
 		return true
@@ -561,7 +561,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 			m.cancelAgent()
 			return false
 		}
-		chat.Draft, chat.Cursor = "", 0
+		chat.Draft, chat.Cursor, chat.Attachments = "", 0, nil
 		m.skills = nil
 		// Clearing a nonmatching draft can reveal the suggestion again.
 		if m.replySuffix() != "" {
@@ -602,7 +602,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	case "ctrl+e", "end":
 		chat.Cursor = len(chat.Draft)
 	case "ctrl+u":
-		chat.Draft, chat.Cursor = "", 0
+		chat.Draft, chat.Cursor, chat.Attachments = "", 0, nil
 	default:
 		if key.Text != "" {
 			chat.insert(key.Text)
@@ -678,9 +678,14 @@ func (m *model) send() {
 		m.notice = "This agent is already working"
 		return
 	}
-	m.queue(session.Command{Kind: session.Prompt, ID: c.ID, RunID: c.RunID, Agent: c.Agent, Model: c.Model, Text: c.Draft})
+	cmd, err := c.prompt()
+	if err != nil {
+		m.notice = err.Error()
+		return
+	}
+	m.queue(cmd)
 	m.dismissReply()
-	c.Draft, c.Cursor = "", 0
+	c.Draft, c.Cursor, c.Attachments = "", 0, nil
 	if len(c.Messages) == 0 && c.SessionID == "" {
 		// Keep the row and live title until the server accepts the first prompt.
 		m.submitting = c.ID
@@ -965,9 +970,22 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 	// Any click in the conversation focuses the input. Keep the reading
 	// position unless the input is scrolled out of view.
 	m.focus = focusComposer
+	for _, card := range m.attachmentCards() {
+		if card.contains(mouse.X, mouse.Y) {
+			a := card.item
+			if mouse.Y == card.y && mouse.X >= card.x+card.width-4 && mouse.X < card.x+card.width-1 {
+				m.chat().replace(a.Start, a.End(), "")
+				m.notice = ""
+			} else {
+				m.chat().Cursor = a.End()
+			}
+			m.chat().Scroll = session.Latest
+			return
+		}
+	}
 	layout := m.composerLayout()
 	if offset := layout.offset(mouse.X, mouse.Y); offset >= 0 {
-		m.chat().Cursor = offset
+		m.chat().Cursor = m.chat().snap(offset, true)
 	} else if layout.cursorY < transcriptTop || layout.cursorY > m.paneBottom() {
 		m.chat().Scroll = session.Latest
 	}
@@ -1058,25 +1076,20 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 }
 
 func (c *chat) insert(text string) {
-	c.Draft = c.Draft[:c.Cursor] + text + c.Draft[c.Cursor:]
-	c.Cursor += len(text)
+	c.replace(c.Cursor, c.Cursor, text)
 }
 
 func (c *chat) deleteBeforeCursor() {
 	if c.Cursor == 0 {
 		return
 	}
-	start := previousRune(c.Draft, c.Cursor)
-	c.Draft = c.Draft[:start] + c.Draft[c.Cursor:]
-	c.Cursor = start
+	c.replace(previousRune(c.Draft, c.Cursor), c.Cursor, "")
 }
 
 // deleteWordBeforeCursor deletes back to the start of the previous word,
 // including any spaces between that word and the cursor.
 func (c *chat) deleteWordBeforeCursor() {
-	start := previousWord(c.Draft, c.Cursor)
-	c.Draft = c.Draft[:start] + c.Draft[c.Cursor:]
-	c.Cursor = start
+	c.replace(previousWord(c.Draft, c.Cursor), c.Cursor, "")
 }
 
 // previousWord returns the byte offset where the word before offset begins.
@@ -1102,15 +1115,14 @@ func (c *chat) deleteAtCursor() {
 	if c.Cursor == len(c.Draft) {
 		return
 	}
-	end := nextRune(c.Draft, c.Cursor)
-	c.Draft = c.Draft[:c.Cursor] + c.Draft[end:]
+	c.replace(c.Cursor, nextRune(c.Draft, c.Cursor), "")
 }
 
 func (c *chat) moveCursor(direction int) {
 	if direction < 0 {
-		c.Cursor = previousRune(c.Draft, c.Cursor)
+		c.Cursor = c.snap(previousRune(c.Draft, c.Cursor), false)
 	} else {
-		c.Cursor = nextRune(c.Draft, c.Cursor)
+		c.Cursor = c.snap(nextRune(c.Draft, c.Cursor), true)
 	}
 }
 
@@ -1130,7 +1142,7 @@ func (c *chat) moveLine(up bool) {
 		start = c.Cursor + next + 1
 	}
 	line, _, _ := strings.Cut(c.Draft[start:], "\n")
-	c.Cursor = start + byteOffsetForCell(line, column)
+	c.Cursor = c.snap(start+byteOffsetForCell(line, column), true)
 }
 
 func previousRune(text string, offset int) int {

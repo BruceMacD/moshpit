@@ -111,6 +111,14 @@ Type `/copy` and press `Enter` to copy the latest agent reply in the current cha
 
 The footer briefly shows **Copied text**, **Copied code** or **Copied reply** when the local clipboard tool succeeds. In Rex, over SSH, or without a local tool, **Sent to terminal clipboard** means Moshpit asked the viewing terminal to copy the text using OSC 52. This requires clipboard writes to be enabled in the terminal.
 
+## Composer attachments
+
+In Rex, paste a screenshot with `Cmd+V` or drag an image into the composer. You can also paste an absolute image path or a local `file://` URL. Moshpit recognizes PNG, JPEG, GIF and WebP files up to 20 MiB each. Your terminal must send the paths as a bracketed paste. Only a paste made up entirely of image paths triggers image attachment.
+
+Pastes over 10 lines or 1,000 characters become text cards. Shorter pastes and text you type stay inline. Text cards show a document icon and a line count, or a character count for single-line pastes. Image cards show a picture icon and the image dimensions. Each card has a matching marker such as `[Text #2]`. Click a card to move the cursor after its marker. Click `×` or press `Backspace` after the marker to remove it. Selecting and copying a complete text marker copies the full paste.
+
+Press `Enter` to send. Moshpit expands text in place and sends images through the harness’s native image input. Choose a model that supports images. Drafts save pasted text and reference image files by path. Keep those files available until you send. If an image changes or disappears, Moshpit keeps the draft and asks you to paste the image again.
+
 ## Session tools
 
 Moshpit connects Claude Code, Codex and Pi to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”

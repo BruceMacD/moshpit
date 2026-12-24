@@ -83,12 +83,12 @@ func (m *model) handleSkillKey(key string) bool {
 
 func (m *model) insertSkill(index int) {
 	s, c := m.skills, m.chat()
-	before, after := c.Draft[:s.start], c.Draft[s.end:]
-	before += "$" + s.matches[index].Name
+	after := c.Draft[s.end:]
+	value := "$" + s.matches[index].Name
 	if after == "" {
-		before += " "
+		value += " "
 	}
-	c.Draft, c.Cursor = before+after, len(before)
+	c.replace(s.start, s.end, value)
 	if strings.HasPrefix(after, " ") {
 		c.Cursor++
 	}

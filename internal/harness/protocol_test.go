@@ -297,3 +297,57 @@ func TestMissingExecutableAndEarlyExit(t *testing.T) {
 		t.Fatalf("early exit: %v", err)
 	}
 }
+
+func TestNativeImagePrompts(t *testing.T) {
+	images := []session.Image{{MimeType: "image/png", Data: []byte("abc")}, {MimeType: "image/jpeg", Data: []byte("def")}}
+	req := Request{Prompt: "describe", Images: images}
+	codex := req.codexInput()
+	if len(codex) != 3 || codex[0]["text"] != "describe" || codex[1]["type"] != "image" || codex[1]["url"] != "data:image/png;base64,YWJj" || codex[2]["url"] != "data:image/jpeg;base64,ZGVm" {
+		t.Fatalf("Codex input = %+v", codex)
+	}
+	for _, agent := range []int{session.Claude, session.Pi} {
+		var out bytes.Buffer
+		var response string
+		if agent == session.Claude {
+			response = `{"type":"result","subtype":"success","result":"OK"}`
+		} else {
+			response = `{"type":"response","id":"accepted","success":true,"data":{"isStreaming":false}}`
+		}
+		w := wire{Encoder: json.NewEncoder(&out), Decoder: json.NewDecoder(strings.NewReader(response))}
+		var err error
+		if agent == session.Claude {
+			err = w.claudePrompt(req.Prompt, func(Event) {}, images...)
+		} else {
+			err = w.piPrompt(req.Prompt, func(Event) {}, images...)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Message json.RawMessage
+			Images  []struct{ Type, Data, MimeType string }
+		}
+		if err := json.Unmarshal(out.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if agent == session.Claude {
+			var msg struct {
+				Content []struct {
+					Type, Text string
+					Source     struct {
+						Type, Data string
+						Media      string `json:"media_type"`
+					}
+				}
+			}
+			if err := json.Unmarshal(body.Message, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if len(msg.Content) != 3 || msg.Content[0].Text != "describe" || msg.Content[1].Type != "image" || msg.Content[1].Source.Type != "base64" || msg.Content[1].Source.Media != "image/png" || msg.Content[1].Source.Data != "YWJj" || msg.Content[2].Source.Data != "ZGVm" {
+				t.Fatal(out.String())
+			}
+		} else if string(body.Message) != `"describe"` || len(body.Images) != 2 || body.Images[0].Type != "image" || body.Images[0].MimeType != "image/png" || body.Images[0].Data != "YWJj" || body.Images[1].Data != "ZGVm" {
+			t.Fatal(out.String())
+		}
+	}
+}

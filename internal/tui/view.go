@@ -458,7 +458,7 @@ func (m model) transcriptLines() []transcriptLine {
 	if chat.Approval != nil {
 		_, rows := m.composerWindow()
 		// Leave the composer and a little conversation visible on short screens.
-		key.previewRows = max(2, min(8, m.paneBottom()-transcriptTop-rows-4))
+		key.previewRows = max(2, min(8, m.paneBottom()-transcriptTop-rows-4-m.attachmentHeight()))
 	}
 	cache := m.lines
 	if cache == nil {
@@ -685,11 +685,14 @@ func (m model) composer(c *canvas) {
 	draft := m.composerLayout()
 	top := draft.y - 1
 	bottom := m.paneBottom()
-	if top-1 > bottom {
+	if top-1-m.attachmentHeight() > bottom {
 		return
 	}
-	if top-1 >= transcriptTop {
-		m.runStatus(c, top-1, x+margin, inner)
+	if status := top - 1 - m.attachmentHeight(); status >= transcriptTop {
+		m.runStatus(c, status, x+margin, inner)
+	}
+	for _, card := range m.attachmentCards() {
+		card.draw(c)
 	}
 	role, muted := "text", "muted"
 	if m.focus == focusComposer {
@@ -708,7 +711,7 @@ func (m model) composer(c *canvas) {
 		if m.chat().Draft == "" && suffix == "" {
 			c.band(y, x, draft.x, fit("Message…", draft.width, true), muted)
 		} else {
-			c.band(y, x, draft.x, row.text, role)
+			c.band(y, x, draft.x, row.text, role, m.attachmentSpans(row)...)
 		}
 	}
 	if y := draft.y + len(draft.rows); m.focus == focusComposer && y <= bottom {
@@ -798,7 +801,7 @@ func (m model) composerInputX() int {
 
 // Reserve the activity row even when idle so completion never moves the draft.
 func (m model) composerScreenY() int {
-	return transcriptTop + len(m.transcriptLines()) - m.scrollOffset() + 1
+	return transcriptTop + len(m.transcriptLines()) - m.scrollOffset() + 1 + m.attachmentHeight()
 }
 
 func (m model) composerInputY() int { return m.composerScreenY() + 1 }
@@ -806,7 +809,7 @@ func (m model) composerInputY() int { return m.composerScreenY() + 1 }
 func (m model) maxScroll() int {
 	viewport := m.paneBottom() - transcriptTop + 1
 	_, rows := m.composerWindow()
-	height := rows + 3 // Activity and one row of padding on each side.
+	height := rows + 3 + m.attachmentHeight() // Activity, cards and padding.
 	if viewport < height {
 		height-- // Drop bottom padding before scrolling the activity row out of view.
 	}
@@ -1101,6 +1104,8 @@ var helpEntries = []helpEntry{
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
 	{"Shift+Enter", "Insert a new line (also Ctrl+J)"},
+	{"Paste", "Attach screenshots or long text"},
+	{"Backspace", "Remove the preceding attachment or character"},
 	{"→ at end", "Fill in the suggested reply"},
 	{"Esc (composer)", "Clear the draft and suggestion when idle"},
 	{"Shift+Tab", "Switch Ask / Auto for Claude Code or Codex"},

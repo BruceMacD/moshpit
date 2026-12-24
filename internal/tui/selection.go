@@ -241,8 +241,7 @@ func (s textSelection) text() string {
 
 func (s textSelection) deleteDraft(c *chat) {
 	if s.from < s.to {
-		c.Draft = c.Draft[:s.from] + c.Draft[s.to:]
-		c.Cursor = s.from
+		c.replace(s.from, s.to, "")
 	}
 }
 
@@ -261,7 +260,7 @@ func (m *model) handleSelectionKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "ctrl+c", "ctrl+shift+c", "super+c", "meta+c":
 		text := s.text()
 		if s.from < s.to && m.replySuffix() == "" {
-			text = m.chat().Draft[s.from:s.to]
+			text = m.chat().expandedText(s.from, s.to)
 		}
 		if text == "" {
 			return true, nil
@@ -278,9 +277,9 @@ func (m *model) handleSelectionKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 	case "backspace", "delete", "shift+backspace", "alt+backspace", "ctrl+backspace", "ctrl+w":
 		s.deleteDraft(c)
 	case "left":
-		c.Cursor = s.from
+		c.Cursor = c.snap(s.from, false)
 	case "right":
-		c.Cursor = s.to
+		c.Cursor = c.snap(s.to, true)
 	default:
 		if key.Text != "" || key.String() == "shift+enter" || key.String() == "ctrl+j" {
 			s.deleteDraft(c)

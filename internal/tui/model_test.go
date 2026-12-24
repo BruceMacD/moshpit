@@ -927,8 +927,10 @@ func TestComposerNewline(t *testing.T) {
 func TestComposerMultilineViewport(t *testing.T) {
 	m := resized(testModel(), 32, 12)
 	m.openSelectedChat()
-	updated, _ := m.Update(tea.PasteMsg{Content: strings.Repeat("界abc\r\n", 20)})
-	m = updated.(model)
+	for range 2 {
+		updated, _ := m.Update(tea.PasteMsg{Content: strings.Repeat("界abc\r\n", 10)})
+		m = updated.(model)
+	}
 	press(&m, "shift+enter")
 	press(&m, "a")
 	press(&m, "b")

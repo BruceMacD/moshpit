@@ -18,10 +18,11 @@ import (
 // receives ordered updates for every chat, regardless of which one has focus.
 type client struct {
 	model
-	conn net.Conn
-	in   *json.Decoder
-	out  *json.Encoder
-	err  error
+	lastAttachments *session.Attachments
+	conn            net.Conn
+	in              *json.Decoder
+	out             *json.Encoder
+	err             error
 }
 
 func Run(conn net.Conn, project string) error {
@@ -45,6 +46,7 @@ func Run(conn net.Conn, project string) error {
 		return fmt.Errorf("expected workspace from Moshpit server: %s", initial.Notice)
 	}
 	c.model = newModel(project, initial, newTheme(colors, prefs))
+	c.legacyPaste = !initial.SupportsAttachments
 	_, err = tea.NewProgram(c).Run()
 	return errors.Join(err, c.err)
 }
@@ -73,6 +75,18 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Only the update loop writes. Concurrent Bubble Tea commands could
 	// otherwise reorder draft changes, submissions and approvals.
 	for _, req := range c.outbox {
+		// Avoid resending an entire paste for every keystroke or cursor move.
+		if d := req.Draft; d != nil {
+			if d.Attachments != nil && d.Attachments == c.lastAttachments {
+				small := *d
+				small.Attachments, small.ReuseAttachments = nil, true
+				req.Draft = &small
+			}
+			c.lastAttachments = d.Attachments
+		}
+		if req.Kind == session.Prompt {
+			c.lastAttachments = nil
+		}
 		c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if err := c.out.Encode(req); err != nil {
 			c.err = fmt.Errorf("send to Moshpit server: %w", err)
@@ -274,8 +288,7 @@ func (m *model) apply(e session.Event) {
 			}
 			if i := m.index(e.Failed.ID); i >= 0 {
 				c := &m.chats[i]
-				c.Draft = e.Failed.Text + c.Draft
-				c.Cursor += len(e.Failed.Text)
+				c.restorePrompt(e.Failed)
 			}
 		}
 	case session.Catalog:
@@ -341,6 +354,7 @@ func (m *model) apply(e session.Event) {
 		c := e.Chat
 		delta := c.Messages
 		c.Messages, c.Draft, c.Cursor, c.Scroll = old.Messages, old.Draft, old.Cursor, old.Scroll
+		c.Attachments = old.Attachments
 		c.Append(delta...)
 		m.chats[i] = localChat(c, &old)
 		// Only a rename after submission is a generated title. Draft edits,
@@ -375,7 +389,7 @@ func (m *model) preferences() preferences {
 		return preferences{}
 	}
 	c := m.chat()
-	return preferences{c.ID, c.Scroll, m.sidebarWidth, c.Unread, session.Draft{Text: c.Draft, Cursor: c.Cursor}}
+	return preferences{c.ID, c.Scroll, m.sidebarWidth, c.Unread, session.Draft{Text: c.Draft, Cursor: c.Cursor, Attachments: c.Attachments}}
 }
 
 func (m *model) preferenceCommand(read bool) session.Command {
