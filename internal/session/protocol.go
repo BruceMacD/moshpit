@@ -13,6 +13,7 @@ const (
 	Cancel        = "cancel"
 	Decide        = "decide"
 	SetAutoReview = "set-auto-review"
+	SetModel      = "set-model"
 	Delete        = "delete"
 	Discard       = "discard"
 	Pin           = "pin"

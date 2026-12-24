@@ -126,11 +126,27 @@ func (f *sessionForm) move(direction int, wrap bool) {
 	}
 }
 
+// Models from chat history may be visible before the harness responds.
+type catalogState int
+
+const (
+	catalogIdle catalogState = iota
+	catalogLoading
+	catalogReady
+)
+
 func (m *model) requestModels(agent int) {
-	if m.installed[agent] && !m.catalogRequested[agent] {
-		m.catalogRequested[agent] = true
-		m.queue(session.Command{Kind: session.Discover, Agent: agent, Path: m.projects[m.form.project].Path})
+	if !m.installed[agent] || m.catalog[agent] != catalogIdle {
+		return
 	}
+	var path string
+	if m.form.chatID != 0 {
+		path = m.chat().ProjectPath
+	} else {
+		path = m.projects[m.form.project].Path
+	}
+	m.catalog[agent] = catalogLoading
+	m.queue(session.Command{Kind: session.Discover, Agent: agent, Path: path})
 }
 
 func (m model) selectedModel() string {
@@ -670,7 +686,7 @@ func (l welcomeLayout) modelBounds() (left, right int) {
 }
 
 func (m *model) modelStatus(agent int) string {
-	if m.catalogRequested[agent] {
+	if m.catalog[agent] == catalogLoading {
 		return "Loading…"
 	}
 	return "No models"
@@ -962,7 +978,7 @@ func (m model) welcomeActions(width int) []welcomeAction {
 		primary = "Apply"
 	}
 	if len(m.models[f.agent]) == 0 {
-		if m.catalogRequested[f.agent] {
+		if m.catalog[f.agent] == catalogLoading {
 			return actions
 		}
 		primary = "Retry"

@@ -41,7 +41,7 @@ Usage: %s
 Run moshpit or its short alias pit to attach or start the local server.
 Use pit serve to run it in the foreground.
 Use pit mcp for the stdio session tools. Moshpit connects each agent automatically.
-Quit the UI to detach. /quit-all stops all agents and clients.
+Use /exit to detach this UI. /quit-all stops all agents and clients.
 --restart-server stops all agents and clients before starting the new server.
 `, usage)
 		return nil

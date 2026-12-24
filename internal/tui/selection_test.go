@@ -218,7 +218,7 @@ func TestDragSkillAndFooter(t *testing.T) {
 	m.apply(skillResults(m.chat().ID))
 	x, y := position(t, m, "$code-review")
 	drag(&m, x, y, x+11, y)
-	if m.selection.text() != "$code-review" || m.skills == nil || m.chat().Draft != "$" {
+	if m.selection.text() != "$code-review" || m.completion == nil || m.chat().Draft != "$" {
 		t.Fatal("a drag inserted a skill or dismissed the menu")
 	}
 	press(&m, "esc")

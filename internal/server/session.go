@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -90,6 +91,14 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		return s.prompt(p, c, cmd)
 	case session.Cancel:
 		return s.cancelRun(c, cmd.RunID)
+	case session.SetModel:
+		if cmd.Agent != c.Agent || strings.TrimSpace(cmd.Model) == "" || strings.EqualFold(cmd.Model, session.DefaultModel) {
+			return errors.New("choose a model for this harness")
+		}
+		// Each run has its own request. Keep the session and apply the
+		// selection when the harness starts the next turn.
+		c.Model = cmd.Model
+		s.updateSettings(p, c)
 	case session.SetAutoReview:
 		if !session.SupportsAutoReview(c.Agent) {
 			return errors.New("this harness has no native Auto mode")

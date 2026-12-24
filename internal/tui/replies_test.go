@@ -93,11 +93,11 @@ func TestLateReplyPreservesDraft(t *testing.T) {
 	if m.chat().Draft != "run " || m.replySuffix() != "tests" {
 		t.Fatal("a delayed suggestion should match against the current draft")
 	}
-	m.skills = &skillMenu{loading: true}
+	m.completion = &completionMenu{loading: true}
 	if m.replySuffix() != "" {
 		t.Fatal("skill completion has priority over predictions")
 	}
-	m.skills = nil
+	m.completion = nil
 	m.chat().Status = "working"
 	if m.replySuffix() != "" {
 		t.Fatal("a running turn cannot show a previous prediction")

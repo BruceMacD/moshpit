@@ -86,8 +86,8 @@ func (m model) selectionBounds(mouse tea.Mouse) rect {
 		overlay, _ = m.helpRect()
 	case m.form.picking:
 		overlay = m.pickerLayout().rect
-	case m.skills != nil:
-		overlay = m.skillLayout().rect
+	case m.completion != nil:
+		overlay = m.completionLayout().rect
 	}
 	if overlay.contains(mouse.X, mouse.Y) {
 		// The new-session layout can extend past very short terminals.
@@ -129,8 +129,8 @@ func (m model) selectionWraps() map[int]softWrap {
 		return nil
 	}
 	var menu rect
-	if m.skills != nil {
-		menu = m.skillLayout().rect
+	if m.completion != nil {
+		menu = m.completionLayout().rect
 	}
 	margin, _ := m.conversationLayout()
 	x := m.conversationX() + margin
@@ -305,6 +305,6 @@ func (m *model) handleSelectionKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
 		return false, nil
 	}
 	c.Scroll = session.Latest
-	m.matchSkills()
+	m.matchCompletions()
 	return true, nil
 }

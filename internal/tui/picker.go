@@ -61,11 +61,22 @@ func (m *model) filterModels(query string) {
 }
 
 func (f *sessionForm) closePicker() {
+	if f.chatID != 0 {
+		*f = sessionForm{}
+		return
+	}
 	f.picking, f.query, f.matches = false, "", nil
 }
 
 func (f *sessionForm) choosingProject() bool {
 	return f.picking && f.field == projectField
+}
+
+func (f *sessionForm) acceptsModelSearch() bool {
+	if f.picking {
+		return f.field == modelField
+	}
+	return f.open && f.previous != nil
 }
 
 func thinkingLabel(level string) string {
@@ -79,12 +90,26 @@ func thinkingLabel(level string) string {
 	}
 }
 
+// Reuse the searchable picker without opening the new-session screen.
+func (m *model) openChatModels() {
+	c := m.chat()
+	if !m.installed[c.Agent] {
+		m.notice = session.Agents[c.Agent].Name + " is not installed"
+		return
+	}
+	name := m.recentModel(c.Agent, c.Model)
+	m.addModel(c.Agent, name)
+	m.form = sessionForm{
+		chatID: c.ID,
+		combo:  combo{agent: c.Agent, model: max(0, slices.Index(m.models[c.Agent], name))},
+	}
+	m.openModelSearch("")
+}
+
 // Keep the first keystroke even if the CLI hasn't returned its catalog yet.
 func (m *model) openModelSearch(query string) {
 	f := &m.form
-	if len(m.models[f.agent]) == 0 {
-		m.requestModels(f.agent)
-	}
+	m.requestModels(f.agent)
 	f.field, f.choice, f.picking, f.more = modelField, f.model, true, false
 	m.filterModels(query)
 }
@@ -126,7 +151,12 @@ func (m *model) choose(index int) {
 		m.form.thinking = index
 	} else {
 		m.form.model = m.form.modelIndex(index)
-		if m.form.picking {
+		if m.form.chatID != 0 {
+			name := m.selectedModel()
+			if name != m.chat().Model {
+				m.queue(session.Command{Kind: session.SetModel, ID: m.form.chatID, Agent: m.form.agent, Model: name})
+			}
+		} else if m.form.picking {
 			m.fitModels()
 		}
 	}
@@ -291,6 +321,9 @@ func (m model) pickerView(c *canvas) {
 	width := l.width - 4
 	f := m.form
 	title := " Choose model "
+	if f.chatID != 0 {
+		title = " Choose model for next turn "
+	}
 	var agents []int
 	if f.field == modelField {
 		x, y := l.x+2, l.y+1
@@ -305,7 +338,9 @@ func (m model) pickerView(c *canvas) {
 		} else {
 			c.put(y, x+inset, visible, "text", room, 0)
 		}
-		if l.rows == 0 {
+		if m.catalog[f.agent] == catalogLoading && l.rows < l.height-5 {
+			c.put(y+1+l.rows, x, fit("Loading models…", width, true), "muted", width, 0)
+		} else if l.rows == 0 {
 			status := "No matching models"
 			if len(m.models[f.agent]) == 0 {
 				status = m.modelStatus(f.agent)
@@ -330,6 +365,9 @@ func (m model) pickerView(c *canvas) {
 			label = m.modelLabel(f.agent, id)
 			if label != id && ansi.StringWidth(label)+ansi.StringWidth(id)+4 <= width {
 				label += "  " + id
+			}
+			if f.chatID != 0 && id == m.recentModel(f.agent, m.chat().Model) && ansi.StringWidth(label)+12 <= width {
+				label += " (current)"
 			}
 		}
 		prefix, role := "  ", "text"

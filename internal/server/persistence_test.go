@@ -200,6 +200,67 @@ func TestAutoReviewFollowsChatAndKeepsPendingApproval(t *testing.T) {
 	a.expect(session.Failure)
 }
 
+func TestModelChangeFollowsChatAcrossTurns(t *testing.T) {
+	dir := t.TempDir()
+	requests := make(chan harness.Request, 2)
+	runner := testRunner(func(ctx context.Context, req harness.Request, emit func(harness.Event)) error {
+		requests <- req
+		if req.Prompt == "first" {
+			emit(harness.Event{Kind: "session", SessionID: "resume-id"})
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	})
+	s := start(t, dir, runner)
+	a := s.attach(t, dir)
+	c := a.create(session.Codex)
+	set := session.Command{Kind: session.SetModel, ID: c.ID, Agent: c.Agent, Model: "first-model"}
+	a.send(set)
+	c = a.expect(session.Changed).Chat
+	if c.Model != set.Model || !c.Empty() {
+		t.Fatalf("model change should keep a blank composer private: %+v", c)
+	}
+	b := s.attach(t, dir)
+	if len(b.state.Chats) != 0 {
+		t.Fatal("empty chat was shared")
+	}
+	a.send(prompt(c, "first"))
+	working := a.expect(session.Changed).Chat
+	b.expect(session.Created)
+	a.expect(session.Changed)
+	b.expect(session.Changed)
+	set.Model = "second-model"
+	b.send(set)
+	for _, client := range []*terminal{a, b} {
+		changed := client.expect(session.Changed).Chat
+		if changed.Model != set.Model || changed.SessionID != "resume-id" || changed.Status != "working" || changed.RunID != working.RunID || len(changed.Messages) != 0 {
+			t.Fatalf("changing the model disturbed the running chat: %+v", changed)
+		}
+	}
+	a.send(session.Command{Kind: session.Cancel, ID: c.ID, RunID: working.RunID})
+	if stopped := a.expect(session.Changed).Chat; stopped.Status != "cancelled" || stopped.Model != set.Model {
+		t.Fatalf("cancellation lost the new model: %+v", stopped)
+	}
+	a.send(session.Command{Kind: session.QuitAll})
+	a.expect(session.Stopped)
+	s.wait(t)
+
+	s = start(t, dir, runner)
+	a = s.attach(t, dir)
+	saved := a.state.Chats[0]
+	if saved.Model != set.Model || saved.SessionID != "resume-id" || saved.ID != c.ID {
+		t.Fatalf("model or session lost on restart: %+v", saved)
+	}
+	a.send(prompt(&saved, "second"))
+	a.expect(session.Changed)
+	a.expect(session.Changed)
+	first, second := <-requests, <-requests
+	if first.Model != "first-model" || second.Model != "second-model" || second.SessionID != "resume-id" {
+		t.Fatalf("unexpected run models %q and %q, resume ID %q", first.Model, second.Model, second.SessionID)
+	}
+}
+
 func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	dir := t.TempDir()
 	requests := make(chan harness.Request, 2)

@@ -36,7 +36,7 @@ func TestSkillCompletion(t *testing.T) {
 		t.Fatalf("expected one skill lookup, got %d", requests)
 	}
 	m.apply(skillResults(c.ID))
-	l := m.skillLayout()
+	l := m.completionLayout()
 	rows := plainRows(m)
 	if l.rows != 2 || !strings.Contains(rows[l.y], "› $review") || !strings.Contains(rows[l.y], "Review changes") ||
 		!strings.Contains(rows[l.y+1], "$code-review") {
@@ -44,7 +44,7 @@ func TestSkillCompletion(t *testing.T) {
 	}
 	press(&m, "down")
 	press(&m, "enter")
-	if c.Draft != "界 use $code-review " || c.Cursor != len(c.Draft) || m.skills != nil ||
+	if c.Draft != "界 use $code-review " || c.Cursor != len(c.Draft) || m.completion != nil ||
 		m.focus != focusComposer || sent(m, session.Prompt, c.ID) {
 		t.Fatalf("completion should only edit the draft: %q, cursor %d", c.Draft, c.Cursor)
 	}
@@ -72,7 +72,7 @@ func TestSkillCompletionWithinDraft(t *testing.T) {
 	press(&m, "$")
 	m.apply(skillResults(c.ID))
 	press(&m, "esc")
-	if m.focus != focusComposer || m.skills != nil || sent(m, session.Cancel, c.ID) {
+	if m.focus != focusComposer || m.completion != nil || sent(m, session.Cancel, c.ID) {
 		t.Fatal("Esc should dismiss suggestions without cancelling the run")
 	}
 	press(&m, "esc")
@@ -88,12 +88,12 @@ func TestSkillMenuWithMultilineDraft(t *testing.T) {
 	m.chat().insert("first\nsecond\n")
 	press(&m, "$")
 	m.apply(skillResults(m.chat().ID))
-	if menu := m.skillLayout(); menu.y < m.composerInputY()+4 || menu.rows == 0 {
+	if menu := m.completionLayout(); menu.y < m.composerInputY()+4 || menu.rows == 0 {
 		t.Fatalf("expected skill results below the draft, got %+v", menu)
 	}
 	press(&m, "shift+enter")
-	if m.skills != nil || m.chat().Draft != "first\nsecond\n$\n" || sent(m, session.Prompt, m.chat().ID) {
-		t.Fatalf("Shift+Enter with skills open left %q, menu %+v", m.chat().Draft, m.skills)
+	if m.completion != nil || m.chat().Draft != "first\nsecond\n$\n" || sent(m, session.Prompt, m.chat().ID) {
+		t.Fatalf("Shift+Enter with skills open left %q, menu %+v", m.chat().Draft, m.completion)
 	}
 }
 
@@ -104,11 +104,11 @@ func TestSkillClickAndLateResults(t *testing.T) {
 		updated, _ := m.Update(tea.PasteMsg{Content: "Try $"})
 		m = updated.(model)
 		m.apply(skillResults(m.chat().ID + 1))
-		if !m.skills.loading {
+		if !m.completion.loading {
 			t.Fatal("accepted another chat's skill catalog")
 		}
 		m.apply(skillResults(m.chat().ID))
-		l := m.skillLayout()
+		l := m.completionLayout()
 		if l.rows < 1 || l.x < m.conversationX() || l.y < transcriptTop || l.y+l.rows > m.paneBottom()+1 ||
 			l.contains(l.x, m.composerInputY()) || m.View().Cursor == nil {
 			t.Fatalf("invalid menu bounds at %v: %+v", size, l)
@@ -119,13 +119,13 @@ func TestSkillClickAndLateResults(t *testing.T) {
 			}
 		}
 		click(&m, l.x+2, l.y)
-		if m.chat().Draft != "Try $code-review " || m.skills != nil {
+		if m.chat().Draft != "Try $code-review " || m.completion != nil {
 			t.Fatalf("click at %v: %q", size, m.chat().Draft)
 		}
 		press(&m, "$")
 		press(&m, "esc")
 		m.apply(skillResults(m.chat().ID))
-		if m.skills != nil {
+		if m.completion != nil {
 			t.Fatal("late results reopened a dismissed menu")
 		}
 	}
@@ -152,7 +152,7 @@ func TestSkillCompletionWhileLoading(t *testing.T) {
 	press(&m, "tab")
 	updated, _ := m.Update(skillResults(m.chat().ID))
 	m = updated.(model)
-	if m.chat().Draft != "$docs " || m.skills != nil || m.focus != focusComposer {
+	if m.chat().Draft != "$docs " || m.completion != nil || m.focus != focusComposer {
 		t.Fatalf("Tab before lookup finished: %q", m.chat().Draft)
 	}
 	press(&m, "$")
