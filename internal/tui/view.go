@@ -377,9 +377,11 @@ func (m model) sidebar(c *canvas) {
 		if m.focus == focusSidebar {
 			shortcut = "n"
 		}
+		const inset = 2
 		shortcutWidth := runewidth.StringWidth(shortcut)
-		c.put(m.paneBottom(), 2, "+ New chat", "accent", right-5-shortcutWidth, 0)
-		c.put(m.paneBottom(), right-1-shortcutWidth, shortcut, "muted", shortcutWidth, 0)
+		shortcutX := right - inset - shortcutWidth
+		c.put(m.paneBottom(), inset, "+ New chat", "accent", shortcutX-inset-1, 0)
+		c.put(m.paneBottom(), shortcutX, shortcut, "muted", shortcutWidth, 0)
 	}
 	if m.draggingSidebar && !m.narrow() {
 		for y := range m.statusY() {
