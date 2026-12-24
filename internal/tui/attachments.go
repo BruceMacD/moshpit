@@ -138,7 +138,7 @@ func (m *model) pasteComposer(text string) {
 		c.attach(a)
 	}
 	c.Scroll = session.Latest
-	m.matchSkills()
+	m.matchCompletions()
 }
 
 func (c *chat) attach(a session.Attachment) {

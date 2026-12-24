@@ -168,7 +168,7 @@ func (m model) conversationX() int {
 }
 
 func (m model) dialogOpen() bool {
-	return m.form.open || m.showHelp || m.showNotifications || m.showQuit || m.showDelete || m.review != nil
+	return m.form.open || m.form.picking || m.showHelp || m.showNotifications || m.showQuit || m.showDelete || m.review != nil
 }
 
 func (m model) renderCanvas() *canvas {
@@ -745,8 +745,8 @@ func (m model) composer(c *canvas) {
 		room := draft.width - (c.inputX - draft.x)
 		c.put(c.inputY, c.inputX, fit(suffix, room, true), "inputMuted", room, 0)
 	}
-	if m.skills != nil {
-		m.skillView(c)
+	if m.completion != nil {
+		m.completionView(c)
 	}
 }
 
@@ -851,7 +851,7 @@ func (m model) reviewLabel() string {
 	if (m.focus != focusComposer && m.focus != focusChat) || m.dialogOpen() || !session.SupportsAutoReview(m.chat().Agent) {
 		return ""
 	}
-	if s := m.skills; s != nil && (s.loading || len(s.matches) > 0) {
+	if s := m.completion; s != nil && (s.loading || len(s.matches) > 0) {
 		return ""
 	}
 	c := m.chat()
@@ -872,7 +872,7 @@ func (m model) statusBar(c *canvas) {
 	}
 	width := max(0, m.width-2*inset)
 	c.put(y, 0, "", "text", m.width, 0)
-	if m.form.open {
+	if m.form.open || m.form.chatID != 0 {
 		c.put(y, inset, fit(m.notice, width, true), "notice", width, 0)
 		return
 	}
@@ -933,7 +933,12 @@ func (m model) statusBar(c *canvas) {
 	if m.replySuffix() != "" {
 		hint = fittingHint(available, "→ Accept   Esc Clear   Tab Chats", "→ Accept   Tab Chats", "→ Accept")
 	}
-	if s := m.skills; s != nil {
+	if m.focus == focusComposer && m.completion == nil {
+		if cmd := m.chat().slashCommand(); cmd != "" {
+			hint = fittingHint(available, "Enter Run "+cmd+"   Tab Chats", "Enter Run "+cmd, "Enter Run")
+		}
+	}
+	if s := m.completion; s != nil {
 		if s.loading {
 			hint = "Loading skills…"
 		} else if len(s.matches) > 0 {
@@ -1135,7 +1140,11 @@ var helpEntries = []helpEntry{
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
 	{"Cmd+C / Ctrl+C", "Copy selected text. Esc clears the selection."},
 	{"/copy", "Copy the latest agent reply as Markdown"},
+	{"/chats", "Focus the chat list"},
+	{"/model", "Choose a model for the next turn"},
+	{"/stop", "Stop the current run"},
 	{"Ctrl+K", "Copy the last code block at or above the viewport"},
+	{"/exit", "Detach this UI and keep agents running"},
 	{"/quit-all", "Stop all agents, the server and every UI"},
 	{"Esc", "Close a dialog"}, {"q / Esc (list)", "Quit"},
 }

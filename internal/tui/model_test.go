@@ -239,7 +239,7 @@ func TestReviewModeShortcutRespectsContext(t *testing.T) {
 	press(&m, "$")
 	m.apply(skillResults(m.chat().ID))
 	press(&m, "shift+tab")
-	if m.skills.selected != len(m.skills.matches)-1 || sent(m, session.SetAutoReview, m.chat().ID) {
+	if m.completion.selected != len(m.completion.matches)-1 || sent(m, session.SetAutoReview, m.chat().ID) {
 		t.Fatal("Shift+Tab should navigate the skill picker")
 	}
 	press(&m, "esc")

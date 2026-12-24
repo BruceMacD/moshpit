@@ -37,6 +37,7 @@ func (c combo) thinkingLevel() string {
 
 type sessionForm struct {
 	combo
+	chatID int // Nonzero when the model picker edits an existing chat.
 	recent []combo
 	more   bool
 	// Fixed until the layout, catalog or full-picker selection changes.
@@ -73,7 +74,7 @@ type model struct {
 	legacyPaste       bool // An older server can only persist and send plain text.
 	theme             *theme
 	form              sessionForm
-	skills            *skillMenu
+	completion        *completionMenu
 	review            *approvalReview
 	showHelp          bool
 	helpScroll        int
@@ -82,26 +83,26 @@ type model struct {
 	showDelete        bool
 	notificationIndex int
 
-	searchQuery      string
-	searchReturn     focus
-	expanded         bool
-	draggingSidebar  bool
-	selection        textSelection
-	notice           string
-	copyFeedback     *copyFeedback
-	outbox           []session.Command
-	spinner          int
-	spinnerTime      time.Time
-	ticking          bool
-	welcomeFrame     int
-	welcomeTicking   bool
-	models           [session.AgentCount][]string
-	claudeAliases    map[string]string
-	claudeLabels     map[string]string
-	catalogRequested [session.AgentCount]bool
-	lines            *lineCache
-	images           *imagePreviews
-	trueColor        bool
+	searchQuery     string
+	searchReturn    focus
+	expanded        bool
+	draggingSidebar bool
+	selection       textSelection
+	notice          string
+	copyFeedback    *copyFeedback
+	outbox          []session.Command
+	spinner         int
+	spinnerTime     time.Time
+	ticking         bool
+	welcomeFrame    int
+	welcomeTicking  bool
+	models          [session.AgentCount][]string
+	claudeAliases   map[string]string
+	claudeLabels    map[string]string
+	catalog         [session.AgentCount]catalogState
+	lines           *lineCache
+	images          *imagePreviews
+	trueColor       bool
 }
 
 type sidebarRow struct {
@@ -240,7 +241,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !d.saving {
 				m.insertPath(strings.TrimRight(msg.Content, "\r\n"))
 			}
-		} else if m.form.open && m.form.previous != nil && !m.showHelp && (!m.form.picking || m.form.field == modelField) {
+		} else if !m.showHelp && m.form.acceptsModelSearch() {
 			text := strings.Join(strings.Fields(msg.Content), " ")
 			if m.form.picking {
 				m.filterModels(m.form.query + text)
@@ -262,7 +263,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.copyCode()
 			return m, cmd
 		}
-		if msg.String() == "enter" && m.focus == focusComposer && !m.dialogOpen() && m.skills == nil {
+		if msg.String() == "enter" && m.focus == focusComposer && !m.dialogOpen() && m.completion == nil {
 			if handled, cmd = m.handleSlashCommand(); handled {
 				break
 			}
@@ -350,8 +351,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, m.glowChat(m.chat()))
 	}
 	m.syncPreferences(before)
-	if m.skills != nil && (m.focus != focusComposer || m.dialogOpen() || len(m.chats) == 0 || m.chat().ID != m.skills.id) {
-		m.skills = nil
+	if m.completion != nil && (m.focus != focusComposer || m.dialogOpen() || len(m.chats) == 0 || m.chat().ID != m.completion.id) {
+		m.completion = nil
 	}
 	leftComposer := m.focus == focusSidebar || m.focus == focusSearch || len(m.chats) == 0 || m.chat().ID != before.id
 	if wasEditing && before.id != 0 && leftComposer {
@@ -432,7 +433,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	if (m.focus == focusComposer || m.focus == focusChat) && m.chat().Approval != nil && m.handleApprovalKey(key.String()) {
 		return false
 	}
-	if m.focus == focusComposer && m.skills != nil && m.handleSkillKey(key.String()) {
+	if m.focus == focusComposer && m.completion != nil && m.handleCompletionKey(key.String()) {
 		return false
 	}
 	if m.focus == focusComposer || m.focus == focusChat {
@@ -531,7 +532,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 
 // The renderer and Right Arrow must agree on exactly what would be inserted.
 func (m model) replySuffix() string {
-	if m.focus != focusComposer || m.dialogOpen() || m.skills != nil {
+	if m.focus != focusComposer || m.dialogOpen() || m.completion != nil {
 		return ""
 	}
 	c := m.chat()
@@ -556,18 +557,33 @@ func (m *model) dismissReply() {
 
 func (m *model) handleSlashCommand() (bool, tea.Cmd) {
 	c := m.chat()
-	switch strings.TrimSpace(c.Draft) {
+	command := c.slashCommand()
+	if command == "" {
+		return false, nil
+	}
+	c.Draft, c.Cursor, c.Attachments = "", 0, nil
+	m.notice = ""
+	switch command {
 	case "/copy":
-		c.Draft, c.Cursor = "", 0
 		return true, m.copyReply()
+	case "/chats":
+		m.focus = focusSidebar
+	case "/model":
+		m.openChatModels()
+	case "/stop":
+		if c.Status == "working" {
+			m.cancelAgent()
+		} else {
+			m.notice = "No active run in this chat"
+		}
+	case "/exit":
+		return true, tea.Quit
 	case "/quit-all":
-		c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
+		c.Scroll = session.Latest
 		m.queue(session.Command{Kind: session.QuitAll})
 	case "/new":
-		c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
+		c.Scroll = session.Latest
 		m.openForm()
-	default:
-		return false, nil
 	}
 	return true, nil
 }
@@ -586,7 +602,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 			return false
 		}
 		chat.Draft, chat.Cursor, chat.Attachments = "", 0, nil
-		m.skills = nil
+		m.completion = nil
 		// Clearing a nonmatching draft can reveal the suggestion again.
 		if m.replySuffix() != "" {
 			m.dismissReply()
@@ -602,7 +618,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 		chat.insert("\n")
 	case "enter":
 		m.send()
-		m.skills = nil
+		m.completion = nil
 		return false
 	case "backspace":
 		chat.deleteBeforeCursor()
@@ -632,7 +648,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 			chat.insert(key.Text)
 		}
 	}
-	m.matchSkills()
+	m.matchCompletions()
 	return false
 }
 
@@ -768,6 +784,9 @@ func (m *model) openSelectedChat() {
 }
 
 func (m *model) removeChat(index int) {
+	if m.form.chatID == m.chats[index].ID {
+		m.form.closePicker()
+	}
 	delete(m.typingTitles, m.chats[index].ID)
 	delete(m.dismissedReplies, m.chats[index].ID)
 	position := slices.Index(m.visibleChats(), index)
@@ -938,13 +957,13 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 		}
 		m.review = nil
 	}
-	if m.skills != nil {
-		l := m.skillLayout()
+	if m.completion != nil {
+		l := m.completionLayout()
 		if l.contains(mouse.X, mouse.Y) {
-			m.insertSkill(l.first + mouse.Y - l.y)
+			m.insertCompletion(l.first + mouse.Y - l.y)
 			return
 		}
-		m.skills = nil
+		m.completion = nil
 	}
 	if m.form.open && mouse.X >= m.conversationX() {
 		m.clickWelcome(mouse.X, mouse.Y)
@@ -1094,8 +1113,8 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 		m.form.move(direction, false)
 		return
 	}
-	if m.skills != nil && m.skillLayout().contains(mouse.X, mouse.Y) {
-		m.skills.move(direction)
+	if m.completion != nil && m.completionLayout().contains(mouse.X, mouse.Y) {
+		m.completion.move(direction)
 		return
 	}
 	if m.showConversation() && mouse.X >= m.conversationX() {

@@ -174,8 +174,8 @@ func (m *model) modelLabel(agent int, id string) string {
 	return id
 }
 
-// Resolve old shortcuts only for new sessions. An existing chat keeps the
-// exact model it was started with, including a floating alias.
+// Resolve old shortcuts for display in the pickers. Keep the saved model
+// (including a floating alias) until the user explicitly chooses a model.
 func (m *model) recentModel(agent int, name string) string {
 	if agent == session.Claude {
 		if id := m.claudeAliases[strings.ToLower(name)]; id != "" {
@@ -234,11 +234,11 @@ func (m *model) apply(e session.Event) {
 	case session.Directories:
 		m.receiveDirectories(e)
 	case session.Skills:
-		if s := m.skills; s != nil && s.loading && s.id == e.ID {
-			s.loading, s.all = false, e.Skills
-			s.filter()
+		if s := m.completion; s != nil && s.loading && s.id == e.ID {
+			s.loading, s.skills = false, e.Skills
+			s.filterSkills()
 			if s.accept && len(s.matches) > 0 {
-				m.insertSkill(s.selected)
+				m.insertCompletion(s.selected)
 			}
 		}
 	case session.ProjectAdded:
@@ -253,8 +253,8 @@ func (m *model) apply(e session.Event) {
 		}
 	case session.Failure:
 		if e.Failed != nil && e.Failed.Kind == session.ListSkills {
-			if m.skills != nil && m.skills.id == e.Failed.ID {
-				m.skills = nil
+			if s := m.completion; s != nil && s.loading && s.id == e.Failed.ID {
+				m.completion = nil
 				m.notice = "Restart Moshpit server for skill completion"
 			}
 			return
@@ -278,8 +278,12 @@ func (m *model) apply(e session.Event) {
 			return
 		}
 		switch e.Failed.Kind {
+		case session.SetModel:
+			if strings.Contains(e.Notice, "unknown command") {
+				m.notice = "Restart Moshpit server to change models"
+			}
 		case session.Discover:
-			m.catalogRequested[e.Failed.Agent] = false
+			m.catalog[e.Failed.Agent] = catalogIdle
 		case session.Create:
 			m.form.creating = false
 		case session.Prompt:
@@ -304,13 +308,21 @@ func (m *model) apply(e session.Event) {
 				m.addModel(e.Agent, name)
 			}
 		}
-		if m.form.previous != nil && m.form.agent == e.Agent && len(m.models[e.Agent]) > start {
-			m.fitModels()
+		if m.form.agent == e.Agent && len(m.models[e.Agent]) > start {
+			if m.form.previous != nil {
+				m.fitModels()
+			}
 			if m.form.query != "" {
 				m.matchModels(start)
 			}
 		}
-		m.catalogRequested[e.Agent] = e.Notice == "" && len(m.models[e.Agent]) > 0
+		if m.form.chatID != 0 && m.form.agent == e.Agent {
+			m.notice = e.Notice
+		}
+		m.catalog[e.Agent] = catalogIdle
+		if e.Notice == "" && slices.ContainsFunc(e.Models, namedModel) {
+			m.catalog[e.Agent] = catalogReady
+		}
 	case session.Created:
 		if !e.Self && e.Chat.Empty() {
 			return

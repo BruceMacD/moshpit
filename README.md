@@ -62,7 +62,7 @@ The sidebar, chat and footer use your terminal background. Sent messages are sli
 
 `pit` connects to the server for your data directory, starting one if needed. Run `pit serve` to host it in the foreground instead. Clients connect through a private Unix socket accessible only to your OS user. The server uses the environment and CLI paths it started with.
 
-- Quit the UI or close the terminal to detach. Run `pit` again to see live output or answer pending approvals. Multiple terminals can follow the same chats.
+- Enter `/exit` in the composer or close the terminal to detach. The server and active runs keep going. Run `pit` again to see live output or answer pending approvals. Multiple terminals can follow the same chats.
 - Enter `/quit-all` in a composer to cancel active runs, stop the server and close every attached UI. Use this before upgrading or changing the server environment.
 - If the server crashes, relaunch Moshpit to restore the last checkpoint. Interrupted runs return to ready, not running. A new prompt uses the saved native resume ID if available; Moshpit does not replay a prompt or reattach to a surviving child process.
 
@@ -135,13 +135,13 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 
 | Key | Action |
 | --- | --- |
-| `/` | Search chat titles, projects, harnesses, models, and messages |
+| `/` outside the composer | Search chat titles, projects, harnesses, models, and messages |
 | `p` | Pin or unpin the selected chat |
 | `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
 | `n` in the sidebar | Open the welcome screen for a new session |
 | `n` in the conversation, or `u` | Open agent updates |
 | `Tab` | Return to the chat list without cancelling the current turn. From the list, focus the conversation. |
-| `Shift+Tab` in a chat | Switch between Ask and Auto for Claude Code or Codex. In the skill picker, move to the previous skill. |
+| `Shift+Tab` in a chat | Switch between Ask and Auto for Claude Code or Codex. In the command or skill picker, move to the previous result. |
 | `h` or left arrow in the conversation | Return to the chat list |
 | `j`, `k`, or arrows | Select a chat |
 | `Enter` | Open the selected chat and focus the composer |
@@ -153,6 +153,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | Click outside a dialog | Close it |
 | `i` or `Enter` | Edit the composer |
 | `→` at the end of the draft | Accept the visible suggested reply and keep editing |
+| `/` at the start of a draft | Filter commands as you type. Move with `↑` or `↓`, insert with `Tab`, `Enter` or a click, or dismiss with `Esc`. Press `Enter` on a complete command to run it. |
 | `$` in the composer | Find a skill. Move with `↑` or `↓`, insert with `Tab` or `Enter`, or dismiss with `Esc`. |
 | `Enter` in the composer | Send the prompt to this chat’s harness |
 | `Shift+Enter` or `Ctrl+J` in the composer | Insert a new line at the cursor. Use `↑` and `↓` to move between lines. |
@@ -162,11 +163,14 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
 | `/copy`, then `Enter` | Copy the latest agent reply as Markdown |
+| `/chats`, then `Enter` | Focus the chat list and leave the current run going |
+| `/model`, then `Enter` | Search the current harness’s models. Press `Enter` to select one for this chat’s next turn or `Esc` to keep the current model. |
+| `/stop`, then `Enter` | Cancel the current chat’s active turn |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |
 | `e` | Expand tool activity |
 | `g` | Show the newest message |
 | `?` | Show the keyboard controls |
-| `q` | Detach this UI |
+| `/exit` in the composer or `q` outside it | Detach this UI and keep the server and agents running |
 | `/quit-all`, then `Enter` | Stop all runs, the server and every attached UI |
 
 Deleting a chat stops its active run and removes the transcript, draft, and resume link from Moshpit. Project files, Git worktrees, and the agent CLI’s own history stay in place. Deleting the last chat brings back the welcome screen.
