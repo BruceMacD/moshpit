@@ -842,6 +842,9 @@ func TestFooterSpacingAndUpdates(t *testing.T) {
 	if !strings.HasPrefix(rows[0], "╭─") || !strings.Contains(rows[1], sidebarLogo[0]) || !strings.Contains(rows[y-2], "+ New chat") {
 		t.Fatal("sidebar padding differs above the title and below New chat")
 	}
+	if row := rows[y-2]; !strings.HasPrefix(row, "│ + New chat") || !strings.Contains(row, "/new │") {
+		t.Fatalf("expected equal padding inside the sidebar borders: %q", row)
+	}
 	if m.composerInputY()+1 >= y-1 {
 		t.Fatal("composer touches the footer")
 	}
