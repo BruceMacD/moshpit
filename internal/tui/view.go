@@ -433,6 +433,7 @@ type softWrap struct {
 // lineCache keeps the last transcript layout. Layout helpers run several
 // times per keypress and frame, and rewrapping a long chat each time is slow.
 type lineCache struct {
+	draft     draftCache
 	key       lineCacheKey
 	messages  []session.Message
 	lines     []transcriptLine
@@ -473,7 +474,7 @@ func (m model) transcriptLines() []transcriptLine {
 		key.directory = (*session.Chat)(&chat).Directory()
 	}
 	if chat.Approval != nil {
-		_, rows := m.composerWindow()
+		rows := m.composerHeight()
 		// Leave the composer and a little conversation visible on short screens.
 		key.previewRows = max(2, min(8, m.paneBottom()-transcriptTop-rows-4-m.attachmentHeight()))
 	}
@@ -794,56 +795,21 @@ func (m model) composer(c *canvas) {
 
 const composerInset = 2
 
-type draftRow struct {
-	start int // Byte offset of the first visible character.
-	text  string
-}
-
 type composerLayout struct {
 	x, y, width      int
 	cursorX, cursorY int
 	rows             []draftRow
 }
 
-// Grow with the draft up to half the pane. Keep the cursor in view on longer drafts.
-func (m model) composerWindow() (first, rows int) {
-	c := m.chat()
-	above := strings.Count(c.Draft[:c.Cursor], "\n")
-	below := strings.Count(c.Draft[c.Cursor:], "\n")
-	total := above + 1 + below
-	viewport := m.paneBottom() - transcriptTop + 1
-	// Leave room for the activity row, padding and at least one skill result.
-	rows = min(total, max(1, min(viewport/2, viewport-4)))
-	return max(0, min(above-rows/2, total-rows)), rows
-}
-
 func (m model) composerLayout() composerLayout {
-	c := m.chat()
-	_, inner := m.conversationLayout()
-	l := composerLayout{x: m.composerInputX(), y: m.composerInputY(), width: max(1, inner-2*composerInset)}
-	first, rows := m.composerWindow()
-	rows = min(rows, m.paneBottom()-l.y+1)
-	if rows <= 0 {
-		return l
-	}
-	start := 0
-	for range first {
-		start += strings.IndexByte(c.Draft[start:], '\n') + 1
-	}
-	l.rows = make([]draftRow, rows)
-	for i := range rows {
-		line, _, _ := strings.Cut(c.Draft[start:], "\n")
-		end := start + len(line)
-		// Only the line being edited scrolls horizontally.
-		if c.Cursor >= start && c.Cursor <= end {
-			before := c.Draft[start:c.Cursor]
-			start += byteOffsetForCell(before, ansi.StringWidth(before)-l.width+1)
-			l.cursorX = l.x + ansi.StringWidth(c.Draft[start:c.Cursor])
-			l.cursorY = l.y + i
-		}
-		l.rows[i] = draftRow{start, fit(c.Draft[start:end], l.width, false)}
-		start = end + 1
-	}
+	scroll := m.scrollPosition()
+	l := composerLayout{x: m.composerInputX(), y: scroll.inputY, width: m.composerWidth()}
+	c, rows := m.chat(), m.draftRows()
+	current := c.cursorRow(rows)
+	visible := max(0, min(len(rows)-scroll.first, m.paneBottom()-l.y+1))
+	l.rows = rows[scroll.first : scroll.first+visible]
+	l.cursorX = l.x + ansi.StringWidth(c.Draft[rows[current].start:c.Cursor])
+	l.cursorY = l.y + current - scroll.first
 	return l
 }
 
@@ -861,25 +827,46 @@ func (m model) composerInputX() int {
 	return m.conversationX() + margin + composerInset
 }
 
-// Reserve the activity row even when idle so completion never moves the draft.
-func (m model) composerScreenY() int {
-	return transcriptTop + len(m.transcriptLines()) - m.scrollOffset() + 1 + m.attachmentHeight()
+func (m model) composerScreenY() int { return m.composerInputY() - 1 }
+func (m model) composerInputY() int  { return m.scrollPosition().inputY }
+func (m model) maxScroll() int       { return m.scrollPosition().maximum }
+func (m model) scrollOffset() int    { return m.scrollPosition().offset }
+
+type chatScroll struct {
+	offset  int // Rows scrolled past before the draft.
+	first   int // First visible draft row.
+	inputY  int // Screen position of that row.
+	maximum int // Maximum combined scroll distance.
 }
 
-func (m model) composerInputY() int { return m.composerScreenY() + 1 }
-
-func (m model) maxScroll() int {
-	viewport := m.paneBottom() - transcriptTop + 1
-	_, rows := m.composerWindow()
-	height := rows + 3 + m.attachmentHeight() // Activity, cards and padding.
-	if viewport < height {
-		height-- // Drop bottom padding before scrolling the activity row out of view.
+// The transcript and draft scroll together. Only start hiding draft rows
+// once the first line reaches the header or a pending approval.
+func (m model) scrollPosition() chatScroll {
+	c, rows := m.chat(), m.draftRows()
+	viewport := max(1, m.paneBottom()-transcriptTop+1)
+	leading := 2 + m.attachmentHeight() // Activity, cards and top padding.
+	start := len(m.transcriptLines()) + leading
+	preview := 0
+	if c.Approval != nil {
+		preview = min(len(m.lines.approval), m.lines.key.previewRows)
 	}
-	return max(0, len(m.transcriptLines())+height-viewport)
-}
-
-func (m model) scrollOffset() int {
-	return max(0, min(m.chats[m.selected].Scroll, m.maxScroll()))
+	// Keep the approval visible and drop bottom padding before hiding text.
+	keep := 0
+	if preview > 0 {
+		keep = min(viewport-1, preview+leading)
+	}
+	bottom := start + len(rows)
+	if preview+leading+len(rows) < viewport {
+		bottom++
+	}
+	maximum := max(0, bottom-viewport)
+	scroll := max(0, min(c.Scroll, maximum))
+	offset := min(scroll, start-keep)
+	first := scroll - offset
+	if first > 0 && m.focus == focusComposer && c.Scroll == session.Latest {
+		first = min(first, max(0, c.cursorRow(rows)-(viewport-keep)/2))
+	}
+	return chatScroll{offset: offset, first: first, inputY: transcriptTop + start - offset, maximum: maximum}
 }
 
 func reviewMode(auto bool) string {

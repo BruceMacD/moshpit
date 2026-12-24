@@ -254,23 +254,27 @@ func (m *model) insertCompletion(index int) {
 	m.completion = nil
 }
 
-// Use the room below a short conversation, or overlay the transcript above
-// the composer. Leave the input, activity row and pane borders untouched.
+// Prefer space outside the composer. When a draft fills the pane, show
+// results beside the current line without covering the caret.
 func (m model) completionLayout() pickerLayout {
 	s := m.completion
 	margin, width := m.conversationLayout()
 	y := m.composerInputY()
-	_, height := m.composerWindow()
-	above, below := y-2-transcriptTop, m.paneBottom()-y-height
+	top, bottom := y-2, y+m.composerHeight()+1
+	if top <= transcriptTop && bottom > m.paneBottom() {
+		cursor := m.composerLayout().cursorY
+		top, bottom = cursor, cursor+1
+	}
+	above, below := top-transcriptTop, m.paneBottom()-bottom+1
 	rows := min(len(s.matches), max(0, above, below))
 	if s.slash {
 		rows = min(10, rows)
 	} else {
 		rows = min(6, rows)
 	}
-	r := rect{x: m.conversationX() + margin, y: y + height + 1, width: width, height: rows}
+	r := rect{x: m.conversationX() + margin, y: bottom, width: width, height: rows}
 	if below < rows {
-		r.y = y - 2 - rows
+		r.y = top - rows
 	}
 	first := max(0, min(len(s.matches)-rows, s.selected-rows/2))
 	return pickerLayout{r, first, rows}

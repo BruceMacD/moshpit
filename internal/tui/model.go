@@ -658,7 +658,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	case "delete":
 		chat.deleteAtCursor()
 	case "up", "down":
-		chat.moveLine(key.Code == tea.KeyUp)
+		m.moveLine(key.Code == tea.KeyUp)
 	case "left":
 		chat.moveCursor(-1)
 	case "right":
@@ -845,8 +845,9 @@ func (m *model) removeChat(index int) {
 }
 
 func (m *model) scrollBy(rows int) {
-	next := max(0, m.scrollOffset()+rows)
-	if next >= m.maxScroll() {
+	scroll := m.scrollPosition()
+	next := max(0, scroll.offset+scroll.first+rows)
+	if next >= scroll.maximum {
 		next = session.Latest
 	}
 	m.chat().Scroll = next
@@ -1091,6 +1092,7 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 	}
 	// Any click in the conversation focuses the input. Keep the reading
 	// position unless the input is scrolled out of view.
+	layout := m.composerLayout()
 	m.focus = focusComposer
 	for _, card := range m.attachmentCards() {
 		if card.contains(mouse.X, mouse.Y) {
@@ -1105,9 +1107,9 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 			return
 		}
 	}
-	layout := m.composerLayout()
 	if offset := layout.offset(mouse.X, mouse.Y); offset >= 0 {
-		m.chat().Cursor = m.chat().snap(offset, true)
+		row := layout.rows[mouse.Y-layout.y]
+		m.chat().Cursor = m.chat().snap(min(row.last, offset), true)
 	} else if layout.cursorY < transcriptTop || layout.cursorY > m.paneBottom() {
 		m.chat().Scroll = session.Latest
 	}
@@ -1188,10 +1190,10 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 		return
 	}
 	if m.showConversation() && mouse.X >= m.conversationX() {
+		m.scrollBy(direction * 2)
 		if m.focus == focusComposer {
 			m.focus = focusChat
 		}
-		m.scrollBy(direction * 2)
 		return
 	}
 	m.moveSelection(direction)
@@ -1246,25 +1248,6 @@ func (c *chat) moveCursor(direction int) {
 	} else {
 		c.Cursor = c.snap(nextRune(c.Draft, c.Cursor), true)
 	}
-}
-
-func (c *chat) moveLine(up bool) {
-	start := strings.LastIndexByte(c.Draft[:c.Cursor], '\n') + 1
-	column := ansi.StringWidth(c.Draft[start:c.Cursor])
-	if up {
-		if start == 0 {
-			return
-		}
-		start = strings.LastIndexByte(c.Draft[:start-1], '\n') + 1
-	} else {
-		next := strings.IndexByte(c.Draft[c.Cursor:], '\n')
-		if next < 0 {
-			return
-		}
-		start = c.Cursor + next + 1
-	}
-	line, _, _ := strings.Cut(c.Draft[start:], "\n")
-	c.Cursor = c.snap(start+byteOffsetForCell(line, column), true)
 }
 
 func previousRune(text string, offset int) int {
