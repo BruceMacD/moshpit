@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"moshpit/internal/session"
@@ -220,15 +222,29 @@ type codexTurn struct {
 
 type codexItem struct {
 	ID, Type, Text, Command, Tool, Server, Query, AggregatedOutput, Status string
+	SavedPath                                                              string
 	Changes                                                                []struct{ Path, Diff string }
 	CommandActions                                                         []struct{ Type, Name, Query, Path string }
 	Summary                                                                []string
-	Result                                                                 struct{ Content []struct{ Text string } }
+	Result                                                                 codexToolResult
+}
+
+// Tool results are objects, but imageGeneration.result is a base64 string.
+// Skip the latter without making a second copy or dropping the entire item.
+type codexToolResult struct{ Content []struct{ Text string } }
+
+func (r *codexToolResult) UnmarshalJSON(data []byte) error {
+	if data[0] != '{' {
+		return nil
+	}
+	type result codexToolResult
+	return json.Unmarshal(data, (*result)(r))
 }
 
 func (w wire) codexTurn(thread string, emit func(Event)) error {
 	pending := partials{}
 	turnID := ""
+	var generated []string
 	for {
 		frame, err := w.nextCodex()
 		if err != nil {
@@ -298,8 +314,22 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 			}
 		case "item/completed":
 			switch item.Type {
+			case "imageGeneration":
+				if item.Status == "completed" && filepath.IsAbs(item.SavedPath) {
+					// Escape Markdown delimiters and literal HTML entities in filenames.
+					path := strings.ReplaceAll((&url.URL{Path: item.SavedPath}).EscapedPath(), "&", "%26")
+					if !slices.Contains(generated, path) {
+						generated = append(generated, path)
+					}
+				}
 			case "agentMessage", "plan":
 				pending.complete(item.ID, "text", item.Text, emit)
+				// Some replies already embed the saved image themselves.
+				if len(generated) > 0 && strings.Contains(item.Text, "![") {
+					generated = slices.DeleteFunc(generated, func(path string) bool {
+						return strings.Contains(item.Text, "]("+path+")") || strings.Contains(item.Text, "](file://"+path+")")
+					})
+				}
 			case "reasoning":
 				pending.complete(item.ID, "thinking", strings.Join(item.Summary, "\n"), emit)
 			case "commandExecution", "mcpToolCall", "fileChange", "dynamicToolCall", "webSearch":
@@ -317,6 +347,10 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 				return errors.New(p.Error.Message)
 			}
 		case "turn/completed", "turn/failed", "turn/aborted":
+			// Keep the saved path with the final reply, including after reconnect.
+			for _, path := range generated {
+				emit(Event{Kind: "text", Text: "\n\n![Generated image](" + path + ")"})
+			}
 			if p.Turn.Error != nil {
 				return errors.New(p.Turn.Error.Message)
 			}

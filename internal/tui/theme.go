@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"image/color"
 	"strings"
 
@@ -18,6 +19,7 @@ const (
 )
 
 type styleKey struct {
+	imageID  int
 	role     string
 	agent    int
 	token    chroma.TokenType
@@ -79,6 +81,9 @@ func (t *theme) setBackground(bg color.Color) {
 }
 
 func (t *theme) render(key styleKey) ansiStyle {
+	if id := key.imageID; id != 0 {
+		return ansiStyle{key, fmt.Sprintf("\x1b[38;2;%d;%d;%dm", id>>16, id>>8&255, id&255), "\x1b[0m"}
+	}
 	style := t.colors.style(key)
 	if key.markdown != 0 {
 		style = key.markdown.apply(style, &t.colors, t.colorfulMarkdown)

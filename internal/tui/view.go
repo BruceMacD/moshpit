@@ -24,16 +24,17 @@ type styleSpan struct {
 }
 
 type canvas struct {
-	rows     [][]cell
-	width    int
-	theme    *theme
-	bg       surface
-	glow     uint8
-	fade     uint8
-	inputX   int
-	inputY   int
-	hasInput bool
-	draft    composerLayout
+	rows       [][]cell
+	width      int
+	theme      *theme
+	bg         surface
+	glow       uint8
+	fade       uint8
+	inputX     int
+	inputY     int
+	hasInput   bool
+	draft      composerLayout
+	imagePaths map[int]string
 }
 
 func newCanvas(width, height int, t *theme) *canvas {
@@ -415,11 +416,13 @@ func (c *canvas) fadeTitle(y, start, width int) {
 }
 
 type transcriptLine struct {
-	text  string
-	role  string
-	spans []styleSpan
-	code  *codeBlock // Source shared by the fence and wrapped body rows.
-	wrap  *softWrap  // Non-nil when this row continues the preceding source line.
+	text     string
+	role     string
+	spans    []styleSpan
+	code     *codeBlock // Source shared by the fence and wrapped body rows.
+	wrap     *softWrap  // Non-nil when this row continues the preceding source line.
+	image    *imageBlock
+	imageRow int
 }
 
 type softWrap struct {
@@ -443,6 +446,8 @@ type lineCacheKey struct {
 	previewRows                       int
 	selected, agent, inner, codeWidth int
 	expanded                          bool
+	imageRows, cellWidth, cellHeight  int
+	directory                         string
 }
 
 // Code uses every interior cell, unlike prose which has a reading margin.
@@ -462,6 +467,11 @@ func (m model) transcriptLines() []transcriptLine {
 	_, inner := m.conversationLayout()
 	_, codeWidth := m.codeBounds()
 	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, inner: inner, codeWidth: codeWidth, expanded: m.expanded}
+	if m.images != nil && m.trueColor {
+		key.imageRows = m.imageRows()
+		key.cellWidth, key.cellHeight = m.images.cell.X, m.images.cell.Y
+		key.directory = (*session.Chat)(&chat).Directory()
+	}
 	if chat.Approval != nil {
 		_, rows := m.composerWindow()
 		// Leave the composer and a little conversation visible on short screens.
@@ -611,7 +621,7 @@ func (m model) transcript(c *canvas) {
 	}
 	end := min(len(lines), scroll+max(0, m.paneBottom()-transcriptTop+1))
 	// Trailing padding or a hidden composer alone isn't more transcript.
-	more := !m.lowColor && slices.ContainsFunc(lines[end:], func(l transcriptLine) bool { return l.text != "" })
+	more := !m.lowColor && slices.ContainsFunc(lines[end:], func(l transcriptLine) bool { return l.text != "" || l.image != nil })
 	edge := [...]uint8{100, 65, 30}
 	// On very short screens, keep at least one transcript row readable.
 	if end-scroll <= 2 {
@@ -629,6 +639,9 @@ func (m model) transcript(c *canvas) {
 		}
 		line := lines[i]
 		switch {
+		case line.image != nil && line.image.cells.X > 0:
+			body.put(y, x+margin, line.text, line.role, inner, 0)
+			c.imageRow(y, x+margin+ansi.StringWidth(line.text), line.imageRow, line.image.cells.X, m.images.placed[*line.image], line.image.path)
 		case line.code != nil:
 			body.put(y, codeX, line.text, line.role, codeWidth, 0, line.spans...)
 		case line.role == "user" || line.role == "userMuted":

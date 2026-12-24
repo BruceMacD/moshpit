@@ -187,7 +187,9 @@ func (s textSelection) draw(c *canvas) {
 		if y >= a.Y && y <= b.Y {
 			left, right := s.columns(y)
 			for x := left; x < right; x++ {
-				row[x].style = style
+				if c.theme.styles[row[x].style].key.imageID == 0 {
+					row[x].style = style
+				}
 			}
 		}
 	}
@@ -214,12 +216,24 @@ func (s textSelection) text() string {
 	}
 
 	var out strings.Builder
+	lastImage := 0
 	for y := first; y <= last; y++ {
 		left, right := s.columns(y)
 		row := s.frame.rows[y]
 		for right > left && row[right-1].text == " " {
 			right--
 		}
+		// Copy a preview as one local path, never as terminal placeholders.
+		imageID := 0
+		for _, cell := range row[left:right] {
+			if imageID = s.frame.theme.styles[cell.style].key.imageID; imageID != 0 {
+				break
+			}
+		}
+		if imageID != 0 && imageID == lastImage {
+			continue
+		}
+		lastImage = imageID
 		if y > first {
 			if w, ok := s.wraps[y]; ok {
 				// Skip display-only prefixes on list and quote continuations.
@@ -232,8 +246,12 @@ func (s textSelection) text() string {
 				left = min(right, left+indent)
 			}
 		}
-		for _, cell := range row[left:right] {
-			out.WriteString(cell.text)
+		if imageID != 0 {
+			out.WriteString(s.frame.imagePaths[imageID])
+		} else {
+			for _, cell := range row[left:right] {
+				out.WriteString(cell.text)
+			}
 		}
 	}
 	return out.String()
