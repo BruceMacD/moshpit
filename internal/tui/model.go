@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"moshpit/internal/session"
 )
@@ -99,6 +100,8 @@ type model struct {
 	claudeLabels     map[string]string
 	catalogRequested [session.AgentCount]bool
 	lines            *lineCache
+	images           *imagePreviews
+	trueColor        bool
 }
 
 type sidebarRow struct {
@@ -209,6 +212,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.theme.setBackground(msg.Color)
 	case tea.ColorProfileMsg:
 		m.lowColor = msg.Profile < colorprofile.ANSI256
+		m.trueColor = msg.Profile == colorprofile.TrueColor
+	case tea.KeyboardEnhancementsMsg:
+		// Bubble Tea queries the keyboard after entering the alternate screen.
+		// Kitty images uploaded before that switch belong to the main screen.
+		if m.trueColor && supportsImagePlaceholders() {
+			cmd = queryGraphics()
+		}
+	case uv.CellSizeEvent:
+		if m.images != nil && msg.Width > 0 && msg.Height > 0 {
+			m.images.cell.X, m.images.cell.Y = msg.Width, msg.Height
+		}
+	case uv.KittyGraphicsEvent:
+		if m.trueColor && m.images == nil && msg.Options.ID == graphicsQueryID && string(msg.Payload) == "OK" {
+			m.images = newImagePreviews()
+			cmd = tea.Raw(ansi.WindowOp(16))
+		}
+	case imageLoaded:
+		cmd = m.finishImage(msg)
 	case tea.WindowSizeMsg:
 		m.selection = textSelection{}
 		m.draggingSidebar = false
@@ -345,6 +366,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !m.welcomeTicking && m.form.open && m.showMosh() {
 		m.welcomeTicking = true
 		cmd = tea.Batch(cmd, welcomeTick())
+	}
+	if m.images != nil {
+		cmd = tea.Batch(cmd, m.loadVisibleImage())
 	}
 	return m, cmd
 }

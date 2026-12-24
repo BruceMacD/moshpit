@@ -15,6 +15,7 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+	"moshpit/internal/session"
 )
 
 var markdown = goldmark.New(
@@ -116,6 +117,9 @@ type markdownRenderer struct {
 	width, codeWidth int
 	lines            []transcriptLine
 	previous, blocks map[codeBlock][]transcriptLine
+	images           *imagePreviews
+	dir              string
+	imageRows        int
 }
 
 func (m model) messageLines(message, role string, inner int, blocks map[codeBlock][]transcriptLine) []transcriptLine {
@@ -131,6 +135,9 @@ func (m model) messageLines(message, role string, inner int, blocks map[codeBloc
 	}
 	if m.lines != nil {
 		r.previous = m.lines.blocks
+	}
+	if role == "text" && m.images != nil && m.trueColor {
+		r.images, r.dir, r.imageRows = m.images, (*session.Chat)(m.chat()).Directory(), m.imageRows()
 	}
 	r.render(markdown.Parse(text.NewReader(r.source)), prefix)
 	return r.lines
@@ -178,7 +185,7 @@ func (r *markdownRenderer) render(parent ast.Node, prefix string) {
 			}
 			r.prose(&p, prefix, width)
 		default:
-			var p paragraph
+			p := paragraph{prefix: prefix, width: width}
 			var style markdownStyle
 			if h, ok := n.(*ast.Heading); ok {
 				switch h.Level {
@@ -243,9 +250,12 @@ func (r *markdownRenderer) code(n ast.Node) {
 // Inline marks use display columns, not byte offsets. Wrap the whole paragraph
 // once so a change in emphasis never introduces a word break.
 type paragraph struct {
-	text    strings.Builder
-	columns int
-	spans   []styleSpan
+	text       strings.Builder
+	columns    int
+	spans      []styleSpan
+	prefix     string
+	width      int // Zero in table cells and image descriptions.
+	afterImage bool
 }
 
 func (p *paragraph) write(s string, style markdownStyle, r *markdownRenderer) {
@@ -299,6 +309,9 @@ func (r *markdownRenderer) inline(p *paragraph, parent ast.Node, style markdownS
 			r.inline(p, n, style|link)
 			p.write(" ("+string(n.Destination)+")", style, r)
 		case *ast.Image:
+			if r.images != nil && p.width > 0 && r.image(p, n) {
+				continue
+			}
 			r.inline(p, n, style)
 			p.write(" ("+string(n.Destination)+")", style, r)
 		case *ast.RawHTML:
@@ -309,13 +322,51 @@ func (r *markdownRenderer) inline(p *paragraph, parent ast.Node, style markdownS
 	}
 }
 
+func (r *markdownRenderer) image(p *paragraph, n *ast.Image) bool {
+	dest := util.UnescapePunctuations(n.Destination)
+	path := replyImagePath(r.dir, string(util.ResolveEntityNames(util.ResolveNumericReferences(dest))))
+	size, known := r.images.sizes[path]
+	if path == "" || known && size.X == 0 {
+		return false
+	}
+	r.wrapProse(strings.TrimRight(p.content(), " \n"), p.spans, p.prefix, p.width)
+	b := &imageBlock{path: path}
+	if known {
+		b.cells = imageCells(size, r.images.cell, p.width, r.imageRows)
+		for row := range b.cells.Y {
+			r.lines = append(r.lines, transcriptLine{role: r.role, text: p.prefix, image: b, imageRow: row})
+		}
+	} else {
+		// Keep a readable fallback until the image reaches the viewport.
+		var alt paragraph
+		r.inline(&alt, n, 0)
+		alt.write(" ("+string(n.Destination)+")", 0, r)
+		start := len(r.lines)
+		r.prose(&alt, p.prefix, p.width)
+		for i := start; i < len(r.lines); i++ {
+			r.lines[i].image = b
+		}
+	}
+	*p = paragraph{prefix: p.prefix, width: p.width, afterImage: true}
+	return true
+}
+
+func (p *paragraph) content() string {
+	if p.afterImage {
+		return strings.TrimPrefix(p.text.String(), "\n")
+	}
+	return p.text.String()
+}
+
 func (r *markdownRenderer) prose(p *paragraph, prefix string, width int) {
-	remaining := p.text.String()
+	r.wrapProse(p.content(), p.spans, prefix, width)
+}
+
+func (r *markdownRenderer) wrapProse(remaining string, spans []styleSpan, prefix string, width int) {
 	if remaining == "" {
 		return
 	}
 	indent, offset := ansi.StringWidth(prefix), 0
-	spans := p.spans
 	first := true
 	for row := range strings.SplitSeq(ansi.Wrap(remaining, width, ""), "\n") {
 		line := transcriptLine{text: prefix + row, role: r.role}

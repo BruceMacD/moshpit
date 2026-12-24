@@ -351,3 +351,58 @@ func TestNativeImagePrompts(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexGeneratedImage(t *testing.T) {
+	const frames = `
+{"id":2,"result":{"turn":{"id":"turn1"}}}
+{"method":"item/completed","params":{"threadId":"other","item":{"type":"imageGeneration","status":"completed","savedPath":"/tmp/other.png"}}}
+{"method":"item/completed","params":{"item":{"id":"tool","type":"mcpToolCall","result":{"content":[{"text":"original tool output"}]}}}}
+{"method":"item/completed","params":{"item":{"id":"failed","type":"imageGeneration","status":"failed","savedPath":"/tmp/failed.png"}}}
+{"method":"item/completed","params":{"item":{"id":"image","type":"imageGeneration","status":"completed","result":"iVBORw0KGgoAAAANSUhEUgAA","savedPath":"/tmp/seaside bike #1.png"}}}
+{"method":"item/completed","params":{"item":{"id":"image","type":"imageGeneration","status":"completed","savedPath":"/tmp/seaside bike #1.png"}}}
+{"method":"item/completed","params":{"item":{"id":"image2","type":"imageGeneration","status":"completed","fileId":"f","savedPath":"/tmp/another.png"}}}
+{"method":"item/agentMessage/delta","params":{"itemId":"reply","delta":"Here is "}}
+{"method":"item/completed","params":{"item":{"id":"reply","type":"agentMessage","text":"Here is your pelican!\n\n![Another](/tmp/another.png)"}}}
+{"method":"turn/completed","params":{"threadId":"thread1","turn":{"id":"turn1","status":"completed"}}}
+`
+	w := wire{Decoder: json.NewDecoder(strings.NewReader(frames))}
+	var chat session.Chat
+	err := w.codexTurn("thread1", func(e Event) {
+		role := e.Kind
+		if role == "text" {
+			role = "agent"
+		}
+		chat.Append(session.Message{Role: role, Text: e.Text})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []session.Message{
+		{Role: "result", Text: "original tool output"},
+		{Role: "agent", Text: "Here is your pelican!\n\n![Another](/tmp/another.png)\n\n![Generated image](/tmp/seaside%20bike%20%231.png)"},
+	}
+	if !slices.Equal(chat.Messages, want) {
+		t.Fatalf("got messages %+v, want %+v", chat.Messages, want)
+	}
+}
+
+func TestCodexGeneratedImageWithCaption(t *testing.T) {
+	// The model can send just a caption. The only image reference is on
+	// the separate completed generation, whose result is a base64 string.
+	w := wire{Decoder: json.NewDecoder(strings.NewReader(`
+{"method":"item/completed","params":{"item":{"type":"imageGeneration","id":"exec-1","status":"completed","savedPath":"/home/me/.codex/generated_images/thread/exec-1.png","result":"iVBORw0K"}}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"caption","text":"Here’s your pelican! 🚲"}}}
+{"method":"turn/completed","params":{"threadId":"thread","turn":{"status":"completed"}}}
+`))}
+	var reply strings.Builder
+	if err := w.codexTurn("thread", func(e Event) {
+		if e.Kind == "text" {
+			reply.WriteString(e.Text)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reply.String() != "Here’s your pelican! 🚲\n\n![Generated image](/home/me/.codex/generated_images/thread/exec-1.png)" {
+		t.Fatalf("unexpected reply %q", reply.String())
+	}
+}
