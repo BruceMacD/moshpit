@@ -536,8 +536,8 @@ func TestNewSessionSidebar(t *testing.T) {
 		t.Fatal("clicking a chat did not leave the form and open the chat")
 	}
 	press(&m, "n")
-	click(&m, 5, sidebarSearchY)
-	if cursor := m.View().Cursor; m.form.open || m.focus != focusSearch || cursor == nil || cursor.Y != sidebarSearchY {
+	click(&m, 5, m.sidebarSearchY())
+	if cursor := m.View().Cursor; m.form.open || m.focus != focusSearch || cursor == nil || cursor.Y != m.sidebarSearchY() {
 		t.Fatal("search was not accessible from the new session sidebar")
 	}
 }

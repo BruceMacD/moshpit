@@ -227,7 +227,7 @@ func (m model) View() tea.View {
 	}
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
-		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), sidebarSearchY)
+		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), m.sidebarSearchY())
 	} else if c.hasInput && (m.form.dir != nil || (m.form.picking && m.form.field == modelField) || (m.focus == focusComposer && !dialogOpen)) {
 		view.Cursor = tea.NewCursor(c.inputX, c.inputY)
 	}
@@ -275,21 +275,28 @@ var compactLogo = [...]string{
 	"⠘⠄⢸ ⠈⢞⠁⢳⠋ ⢇⠸ ⢇ ⠇⢈⠇",
 }
 
-const sidebarSearchY = panePadding + len(sidebarLogo)
+func (m model) sidebarWordmark() []string {
+	right := m.sidebarRight()
+	switch {
+	case right-3 < 19 || m.height < 12:
+		// Leave room for search and at least one two-line chat.
+		return []string{"MOSHPIT"}
+	case right-4 < 29:
+		return compactLogo[:]
+	default:
+		return sidebarLogo[:]
+	}
+}
+
+func (m model) sidebarSearchY() int { return panePadding + len(m.sidebarWordmark()) + 1 }
+func (m model) sidebarListY() int   { return m.sidebarSearchY() + 2 }
 
 func (m model) sidebar(c *canvas) {
 	right := m.sidebarRight()
-	logo := &sidebarLogo
-	if right-4 < 29 {
-		logo = &compactLogo
+	for i, line := range m.sidebarWordmark() {
+		c.put(panePadding+i, 2, line, "title", right-3, 0)
 	}
-	if right-3 < 19 {
-		c.put(panePadding+1, 2, "MOSHPIT", "title", right-3, 0)
-	} else {
-		for i, line := range logo {
-			c.put(panePadding+i, 2, line, "title", right-3, 0)
-		}
-	}
+	searchY := m.sidebarSearchY()
 	search := m.searchQuery
 	role := "muted"
 	if search == "" {
@@ -298,7 +305,7 @@ func (m model) sidebar(c *canvas) {
 	if m.focus == focusSearch {
 		role = "text"
 	}
-	c.put(sidebarSearchY, 2, "/ "+fit(search, right-6, true), role, right-3, 0)
+	c.put(searchY, 2, "/ "+fit(search, right-6, true), role, right-3, 0)
 	if running := m.runningCount(); running > 0 {
 		space := right - 1 - (4 + runewidth.StringWidth(search) + 1)
 		label := fmt.Sprintf("%s %d running", spinnerFrames[m.spinner], running)
@@ -306,12 +313,12 @@ func (m model) sidebar(c *canvas) {
 			label = fmt.Sprintf("%s %d", spinnerFrames[m.spinner], running)
 		}
 		if width := runewidth.StringWidth(label); width <= space {
-			c.put(sidebarSearchY, right-1-width, label, "agent", width, 1)
+			c.put(searchY, right-1-width, label, "agent", width, 1)
 		}
 	}
 	rows := m.sidebarRows()
-	if len(rows) == 0 && m.searchQuery != "" {
-		c.put(6, 2, "No matching chats", "muted", right-3, 0)
+	if top := m.sidebarListY(); len(rows) == 0 && m.searchQuery != "" && top < m.paneBottom() {
+		c.put(top, 2, "No matching chats", "muted", right-3, 0)
 	}
 	for _, row := range rows {
 		chat := m.chats[row.chatIndex]
