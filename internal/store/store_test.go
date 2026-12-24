@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"moshpit/internal/session"
 )
@@ -97,6 +98,28 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	}
 	if !slices.Equal(got.Projects, state.Projects) {
 		t.Errorf("projects were not restored: %+v", got.Projects)
+	}
+}
+
+func TestLastUseComesFromLatestPrompt(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	state.Chats[0].Messages = []session.Message{
+		{Role: "user", Text: "first"}, {Role: "agent", Text: "reply"},
+		{Role: "user", Text: "next"}, {Role: "agent", Text: "another reply"},
+	}
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE messages SET created_at = datetime('2026-01-01', '+' || position || ' minutes')`); err != nil {
+		t.Fatal(err)
+	}
+	state.Chats[0].Draft = "unsent"
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadState(t, s).Chats[0].LastUsedAt; !got.Equal(time.Date(2026, 1, 1, 0, 2, 0, 0, time.UTC)) {
+		t.Fatalf("last use changed with a reply or unrelated checkpoint: %v", got)
 	}
 }
 

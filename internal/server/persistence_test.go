@@ -301,6 +301,9 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	if working.Status != "working" || working.Title != "hello" || working.RunStartedAt.IsZero() {
 		t.Fatalf("prompt not accepted: %+v", working)
 	}
+	if !working.LastUsedAt.Equal(working.RunStartedAt) {
+		t.Fatal("accepted prompt did not advance last use")
+	}
 	pending := a.expect(session.Changed).Chat
 	if pending.Approval == nil || pending.SessionID != "claude-resume" {
 		t.Fatalf("missing approval: %+v", pending)
@@ -336,6 +339,9 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 		t.Fatalf("wrong delta: %+v", delta)
 	}
 	finished := b.expect(session.Changed).Chat
+	if !finished.LastUsedAt.Equal(working.RunStartedAt) {
+		t.Fatal("a reply or draft edit changed the last prompt time")
+	}
 	if finished.Status != "done" || !finished.Unread || finished.Approval != nil || !finished.RunStartedAt.IsZero() || finished.RunStep != "" {
 		t.Fatalf("not complete: %+v", finished)
 	}

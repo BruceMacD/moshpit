@@ -2,6 +2,7 @@ package tui
 
 import (
 	"image/color"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -269,9 +270,133 @@ func TestSlashCommandCreatesSession(t *testing.T) {
 	}
 }
 
+func TestSidebarActivityOrder(t *testing.T) {
+	m := testModel()
+	m.selected = 2
+	m.chats[2].Pinned = true
+	check := func(want ...int) {
+		t.Helper()
+		var ids []int
+		for _, row := range m.sidebarRows() {
+			ids = append(ids, m.chats[row.chatIndex].ID)
+		}
+		if !slices.Equal(ids, want) || m.chat().ID != 3 {
+			t.Fatalf("sidebar order %v, want %v, selected %d", ids, want, m.chat().ID)
+		}
+	}
+	check(2, 1, 3, 4)
+	m.chats[3].RunID = 2
+	change(&m, 3, "working")
+	check(2, 4, 1, 3)
+	change(&m, 0, "working", session.Message{Role: "agent", Text: "progress"})
+	check(2, 4, 1, 3)
+	change(&m, 0, "done")
+	check(1, 2, 4, 3)
+	m.chats[0].Unread = false
+	check(2, 4, 1, 3)
+	m.chats[1].RunID = 3
+	change(&m, 1, "working")
+	check(2, 4, 1, 3)
+	change(&m, 1, "done")
+	change(&m, 3, "done")
+	m.chats[1].Unread, m.chats[3].Unread = false, false
+	check(1, 3, 2, 4)
+}
+
+func TestCompactSidebarRows(t *testing.T) {
+	m := testModel()
+	rows := m.sidebarRows()
+	screen := m.renderCanvas()
+	for i, row := range rows {
+		if row.y != m.sidebarListY()+i {
+			t.Fatalf("expected adjacent one-line chats, got %+v", rows)
+		}
+		var line strings.Builder
+		for _, cell := range screen.rows[row.y][1 : m.sidebarRight()-1] {
+			line.WriteString(cell.text)
+		}
+		c := m.chats[row.chatIndex]
+		want := session.Agents[c.Agent].Mark + " " + c.Title
+		marker := []string{"●", spinnerFrames[m.spinner], "", ""}[i]
+		if got := strings.Join(strings.Fields(line.String()), " "); got != strings.TrimSpace(want+" "+marker) {
+			t.Fatalf("unexpected chat row %q", got)
+		}
+		if marker != "" && screen.rows[row.y][m.sidebarRight()-3].text != marker {
+			t.Fatalf("misaligned marker on %q", line.String())
+		}
+	}
+	updated, _ := m.Update(spinnerMsg(time.Now()))
+	m = updated.(model)
+	if got := m.renderCanvas().rows[rows[1].y][m.sidebarRight()-3].text; got != spinnerFrames[1] {
+		t.Fatalf("sidebar spinner did not advance: %q", got)
+	}
+	click(&m, 5, rows[2].y)
+	if m.chat().ID != 4 {
+		t.Fatal("clicking a compact row selected its neighbor")
+	}
+}
+
+func TestSidebarSpinnerFillsOnCompletion(t *testing.T) {
+	m := testModel()
+	m.openSelectedChat()
+	m.trueColor, m.images = true, newImagePreviews()
+	m.images.uploadSpinner(m.theme.colors)
+	check := func(id, frame int) {
+		t.Helper()
+		screen := m.renderCanvas()
+		for _, row := range m.sidebarRows() {
+			if m.chats[row.chatIndex].ID != id {
+				continue
+			}
+			for col := range 2 {
+				cell := screen.rows[row.y][m.sidebarRight()-3+col]
+				imageID := m.theme.styles[cell.style].key.imageID
+				if frame < 0 {
+					if imageID != 0 || cell.text == "●" {
+						t.Fatal("stale completion marker")
+					}
+				} else if imageID != m.images.spinnerID || cell.text != imageCell(frame, col, 0).text {
+					t.Fatalf("chat %d missing progress frame %d", id, frame)
+				}
+			}
+			return
+		}
+		t.Fatalf("missing chat %d", id)
+	}
+	tick := func() {
+		next, _ := m.Update(spinnerMsg(m.spinnerTime.Add(100 * time.Millisecond)))
+		m = next.(model)
+	}
+	for frame := range spinnerFrames {
+		check(1, frame)
+		tick()
+	}
+	check(1, 0)
+	change(&m, 0, "done")
+	check(1, filledFrame)
+	if m.chat().Unread {
+		t.Fatal("completion in the open chat should not count as unread")
+	}
+	for range 10 {
+		tick()
+	}
+	check(1, -1)
+	if m.ticking {
+		t.Fatal("idle chats kept the spinner running")
+	}
+	change(&m, 2, "working")
+	change(&m, 2, "done")
+	check(3, filledFrame)
+	m.selected = 2
+	m.openSelectedChat()
+	check(3, -1)
+}
+
 func TestRecentChatsOrderedByCreationNotArrival(t *testing.T) {
 	m := testModel()
 	m.chats[0].Pinned = false
+	m.chats[0].Status, m.chats[0].RunID = "done", 0
+	m.chats[1].Unread = false
 	for _, id := range []int{6, 5} {
 		m.apply(session.Event{Kind: session.Created, Chat: &session.Chat{ID: id, Draft: "saved"}})
 	}
@@ -291,11 +416,11 @@ func TestNewChatAppearsImmediatelyAndStaysThroughSubmit(t *testing.T) {
 	press(&m, "n")
 	pressStart(&m)
 	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
-	first := m.sidebarRows()[1].y
+	first := m.sidebarRows()[2].y
 	check := func(want string) {
 		t.Helper()
 		rows := plainRows(m)
-		if m.chat().Title != want || !strings.Contains(rows[first], want) || !strings.Contains(rows[first+1], "Pi") || !strings.Contains(rows[first+2], "Normalize CLI events") {
+		if m.chat().Title != want || !strings.Contains(rows[first], "π "+want) || !strings.Contains(rows[first+1], "Normalize CLI events") {
 			t.Fatalf("expected complete new chat %q above the previous one:\n%s", want, strings.Join(rows, "\n"))
 		}
 	}
@@ -322,6 +447,7 @@ func TestNewChatAppearsImmediatelyAndStaysThroughSubmit(t *testing.T) {
 
 func TestSummaryTypesAcrossTitleSurfaces(t *testing.T) {
 	m := testModel()
+	m.chats[1].Unread = false
 	m.focus = focusComposer
 	const title = "E\u0301crire 日本語"
 	c := session.Chat(*m.chat())
@@ -384,7 +510,7 @@ func TestNewChatGlowFadesInPlace(t *testing.T) {
 	press(&m, "n")
 	pressStart(&m)
 	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
-	first := m.sidebarRows()[1].y
+	first := m.sidebarRows()[2].y
 	press(&m, "a")
 	glow := m.glow
 	if glow == nil {
@@ -401,8 +527,8 @@ func TestNewChatGlowFadesInPlace(t *testing.T) {
 			return color.RGBAModel.Convert(screen.CellAt(x, y).Style.Bg).(color.RGBA)
 		}
 		got := bg(1, first)
-		if got != bg(m.sidebarRight()-2, first+1) || screen.CellAt(1, first+2).Style.Bg != nil {
-			t.Fatal("glow must cover only the two new chat lines")
+		if got != bg(m.sidebarRight()-2, first) || screen.CellAt(1, first+1).Style.Bg != nil {
+			t.Fatal("glow must cover only the new chat row")
 		}
 		return got
 	}
@@ -414,8 +540,10 @@ func TestNewChatGlowFadesInPlace(t *testing.T) {
 	}
 }
 
-func TestPinnedChatsAppearFirst(t *testing.T) {
+func TestPinnedChatsLeadIdleChats(t *testing.T) {
 	m := testModel()
+	m.chats[0].Status = "done"
+	m.chats[1].Unread = false
 	m.chats[0].Pinned = false
 	press(&m, "p")
 	if !sent(m, session.Pin, 1) || !m.outbox[0].Enabled {
@@ -434,11 +562,13 @@ func TestPinnedChatsAppearFirst(t *testing.T) {
 
 func TestSidebarSeparatesPinnedAndRecentSections(t *testing.T) {
 	m := resized(testModel(), 44, 24)
+	m.chats[0].Status = "done"
+	m.chats[1].Unread = false
 	rows := plainRows(m)
 	// Check the rendered sidebar, including the space around each heading.
 	want := []string{
 		sidebarLogo[2], "", "/ Search chats", "", "PINNED", "",
-		m.chats[0].Title, "Codex", "", "RECENT", "", m.chats[3].Title,
+		m.chats[0].Title, "", "RECENT", "", m.chats[3].Title, m.chats[2].Title,
 	}
 	for i, text := range want {
 		row := rows[panePadding+len(sidebarLogo)-1+i]
@@ -452,11 +582,11 @@ func TestSidebarSearchSpacing(t *testing.T) {
 	for _, size := range [][2]int{{44, 24}, {26, 14}, {24, 10}} {
 		m := resized(testModel(), size[0], size[1])
 		m.chats[0].Pinned = false
-		m.selected = 3
+		m.selected = 1
 		rows := plainRows(m)
 		y := m.sidebarSearchY()
 		if !strings.Contains(rows[y], "Search chats") || strings.TrimSpace(rows[y-2]) == "" ||
-			strings.TrimSpace(rows[y-1]+rows[y+1]) != "" || !strings.Contains(rows[y+2], "Normalize") {
+			strings.TrimSpace(rows[y-1]+rows[y+1]) != "" || !strings.Contains(rows[y+2], "Fix the") {
 			t.Fatalf("uneven search spacing at %v:\n%s", size, strings.Join(rows, "\n"))
 		}
 		click(&m, 5, y)
@@ -480,7 +610,7 @@ func TestSearchFiltersAndSelectsChats(t *testing.T) {
 	if got := m.visibleChats(); len(got) != 2 {
 		t.Fatalf("message search matched %v, want auth and rate-limit chats", got)
 	}
-	press(&m, "down")
+	press(&m, "up")
 	press(&m, "enter")
 	if m.searchQuery != "" || m.focus != focusComposer || m.chat().Title != "Fix the rate-limit window" {
 		t.Fatalf("search did not open match: %q", m.chat().Title)
@@ -649,13 +779,12 @@ func TestPaneBackgrounds(t *testing.T) {
 	divider := m.sidebarRight()
 	selected := m.sidebarRows()[0].y
 	for y := 1; y < m.statusY()-1; y++ {
-		if y != selected && y != selected+1 {
+		if y != selected {
 			check(divider-2, y, nil)
 		}
 	}
 	for x := 1; x < divider-1; x++ {
 		check(x, selected, m.theme.colors.Selection)
-		check(x, selected+1, m.theme.colors.Selection)
 	}
 	inputY := m.composerInputY()
 	for x := divider + 2; x < m.width-1; x++ {
@@ -882,6 +1011,60 @@ func TestGenerationStepFitsBesideTimer(t *testing.T) {
 	}
 }
 
+func TestChatLastUse(t *testing.T) {
+	for elapsed, want := range map[time.Duration]string{
+		-time.Second: "just now", 59 * time.Second: "just now", time.Minute: "1 minute ago",
+		5 * time.Minute: "5 minutes ago", time.Hour: "1 hour ago", 48 * time.Hour: "2 days ago",
+	} {
+		if got := timeAgo(elapsed); got != want {
+			t.Fatalf("timeAgo(%s) = %q, want %q", elapsed, got, want)
+		}
+	}
+	m := testModel()
+	m.selected = 1
+	m.openSelectedChat()
+	c := m.chat()
+	c.Title = strings.Repeat("long title ", 15)
+	c.LastUsedAt = time.Now().Add(-5 * time.Minute)
+	for _, w := range []int{120, 80, 42, 26} {
+		m = resized(m, w, 30)
+		row := panePadding
+		if m.narrow() {
+			row++
+		}
+		line := plainRows(m)[row]
+		margin, _ := m.conversationLayout()
+		if !strings.Contains(line, "long") || !strings.HasSuffix(strings.TrimRight(line, " │"), "5 minutes ago") ||
+			ansi.StringWidth(strings.TrimRight(line, " │")) != w-margin {
+			t.Fatalf("misaligned last use at %d: %q", w, line)
+		}
+	}
+	m = resized(m, 120, 30)
+	press(&m, "x")
+	if !strings.Contains(plainRows(m)[panePadding], "5 minutes ago") {
+		t.Fatal("typing a draft hid the timestamp")
+	}
+	press(&m, "enter")
+	if strings.Contains(plainRows(m)[panePadding], "ago") {
+		t.Fatal("sending should hide the timestamp immediately")
+	}
+	c.LastUsedAt, c.RunID = time.Now(), 10
+	change(&m, m.selected, "working", session.Message{Role: "user", Text: "x"})
+	change(&m, m.selected, "done")
+	press(&m, "tab")
+	if strings.Contains(plainRows(m)[panePadding], "just now") {
+		t.Fatal("finishing or changing focus within a chat restored the timestamp")
+	}
+	press(&m, "up")
+	if m.chat().ID == c.ID {
+		t.Fatal("expected to leave the chat")
+	}
+	press(&m, "down")
+	if m.chat().ID != c.ID || !strings.Contains(plainRows(m)[panePadding], "just now") {
+		t.Fatal("returning to the chat should restore its new timestamp")
+	}
+}
+
 func TestGenerationTimeFollowsSelectedRun(t *testing.T) {
 	m := testModel()
 	m.focus = focusComposer
@@ -1061,7 +1244,7 @@ func TestSlashNewOpensFormWithoutSending(t *testing.T) {
 func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 	m := testModel()
 	m.chats[3].Unread = true
-	click(&m, 5, m.sidebarRows()[1].y)
+	click(&m, 5, m.sidebarRows()[0].y)
 	if m.chat().ID != 4 || m.focus != focusSidebar || m.chat().Unread {
 		t.Errorf("selection = %d, focus = %v, unread = %v", m.selected, m.focus, m.chat().Unread)
 	}
@@ -1090,7 +1273,7 @@ func TestViewShowsActivityFeatures(t *testing.T) {
 	m.chats[0].Unread = true
 	m.notice = "✓ Trace the auth regression finished"
 	plain := ansi.Strip(m.View().Content)
-	for _, want := range []string{"✺⌖Trace the auth regression", "✳ Fix the rate-limit window", "π Tidy the session renderer", "π Normalize CLI events", "finished"} {
+	for _, want := range []string{"✺ Trace the auth regression", "✳ Fix the rate-limit window", "π Tidy the session renderer", "π Normalize CLI events", "finished"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("view does not contain %q", want)
 		}
@@ -1121,7 +1304,7 @@ func TestViewPreservesWideCharactersAndBoundaries(t *testing.T) {
 		t.Error("view did not configure the terminal interface")
 	}
 	plain := ansi.Strip(view.Content)
-	for _, want := range []string{"1 running", "Trace the auth regression", "Codex", "Claude", "Pi", "Thinking", "Message…"} {
+	for _, want := range []string{"1 running", "Trace the auth regression", "Codex", "✳", "π", "Thinking", "Message…"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("view does not contain %q", want)
 		}
@@ -1174,7 +1357,7 @@ func TestNarrowLayoutShowsOnePane(t *testing.T) {
 	if m.focus != focusSidebar {
 		t.Fatalf("clicking the back button gave focus %v", m.focus)
 	}
-	click(&m, 5, m.sidebarRows()[1].y)
+	click(&m, 5, m.sidebarRows()[2].y)
 	if m.chat().ID != 4 || m.focus != focusComposer {
 		t.Fatalf("narrow chat click selected %d with focus %v", m.selected, m.focus)
 	}
@@ -1298,6 +1481,7 @@ func TestComposerStaysVisibleOnShortTerminal(t *testing.T) {
 func TestSidebarKeepsSelectionVisible(t *testing.T) {
 	for height := 10; height <= 24; height++ {
 		m := resized(testModel(), 40, height)
+		m.selected = m.visibleChats()[0]
 		for range m.chats {
 			rows := m.sidebarRows()
 			found := false

@@ -16,8 +16,8 @@ func TestLeaveEmptyComposer(t *testing.T) {
 		t.Fatal("blank composer should be editable but absent from history")
 	}
 	press(&m, "x")
-	if visible := m.visibleChats(); len(visible) != 5 || visible[1] != m.selected {
-		t.Fatalf("new draft should lead recent chats below pins: %v", visible)
+	if visible := m.visibleChats(); len(visible) != 5 || visible[2] != m.selected {
+		t.Fatalf("new draft should lead recent chats below unread and running chats: %v", visible)
 	}
 	press(&m, "backspace")
 	press(&m, "esc")

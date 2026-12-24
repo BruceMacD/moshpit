@@ -67,6 +67,7 @@ type model struct {
 	height            int
 	sidebarWidth      int
 	submitting        int
+	hideLastUsed      int // Suppress the timestamp for the rest of this visit.
 	glow              *chatGlow
 	typingTitles      map[int]titleReveal
 	dismissedReplies  map[int]int // Chat ID to the run dismissed in this terminal.
@@ -94,6 +95,7 @@ type model struct {
 	copyFeedback    *copyFeedback
 	outbox          []session.Command
 	spinner         int
+	doneTicks       int // Briefly fill the selected chat's ring when its reply is read immediately.
 	spinnerTime     time.Time
 	ticking         bool
 	welcomeFrame    int
@@ -171,22 +173,26 @@ func (m *model) displayTitle(c *chat) string {
 	return c.Title
 }
 
-var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-
 type spinnerMsg time.Time
 
 func spinnerTick() tea.Cmd {
 	return tea.Tick(100*time.Millisecond, func(now time.Time) tea.Msg { return spinnerMsg(now) })
 }
 
+type minuteTick struct{}
+
+func tickMinute() tea.Cmd {
+	return tea.Tick(time.Minute, func(time.Time) tea.Msg { return minuteTick{} })
+}
+
 func (m model) Init() tea.Cmd {
+	var cmd tea.Cmd
 	if len(m.chats) == 0 {
-		return welcomeTick()
+		cmd = welcomeTick()
+	} else if m.ticking {
+		cmd = spinnerTick()
 	}
-	if m.ticking {
-		return spinnerTick()
-	}
-	return nil
+	return tea.Batch(cmd, tickMinute())
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -211,6 +217,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	wasBlank := count > 0 && m.hiddenChat(m.chat())
 	wasEditing := m.focus == focusComposer || m.focus == focusChat
 	switch msg := msg.(type) {
+	case minuteTick:
+		return m, tickMinute()
 	case tea.BackgroundColorMsg:
 		m.theme.setBackground(msg.Color)
 	case tea.ColorProfileMsg:
@@ -229,7 +237,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uv.KittyGraphicsEvent:
 		if m.trueColor && m.images == nil && msg.Options.ID == graphicsQueryID && string(msg.Payload) == "OK" {
 			m.images = newImagePreviews()
-			cmd = tea.Raw(ansi.WindowOp(16) + m.images.uploadLogos(m.theme.colors))
+			cmd = tea.Raw(ansi.WindowOp(16) + m.images.uploadLogos(m.theme.colors) + m.images.uploadSpinner(m.theme.colors))
 		}
 	case imageLoaded:
 		cmd = m.finishImage(msg)
@@ -284,7 +292,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case spinnerMsg:
-		m.ticking = m.runningCount() > 0
+		m.doneTicks = max(0, m.doneTicks-1)
+		m.ticking = m.runningCount() > 0 || m.doneTicks > 0
 		if m.ticking {
 			m.spinner = (m.spinner + 1) % len(spinnerFrames)
 			m.spinnerTime = time.Time(msg)
@@ -353,6 +362,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, m.glowChat(m.chat()))
 	}
 	m.syncPreferences(before)
+	if len(m.chats) == 0 || m.chat().ID != m.hideLastUsed || !m.showConversation() {
+		m.hideLastUsed = 0
+	}
 	if m.focus != focusComposer || m.dialogOpen() || len(m.chats) == 0 || m.chat().ID != before.id {
 		m.completion, m.waitingSlash = nil, nil
 	}
@@ -362,7 +374,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.queue(session.Command{Kind: session.Discard, ID: before.id})
 		}
 	}
-	if !m.ticking && m.runningCount() > 0 {
+	if m.doneTicks > 0 && (len(m.chats) == 0 || m.chat().ID != before.id || m.chat().Status != "done" || !m.showConversation()) {
+		m.doneTicks = 0
+	}
+	if !m.ticking && (m.runningCount() > 0 || m.doneTicks > 0) {
 		m.ticking = true
 		cmd = tea.Batch(cmd, spinnerTick())
 	}
@@ -738,6 +753,7 @@ func (m *model) send() {
 	}
 	m.queue(cmd)
 	m.dismissReply()
+	m.hideLastUsed = c.ID
 	c.Draft, c.Cursor, c.Attachments = "", 0, nil
 	if len(c.Messages) == 0 && c.SessionID == "" {
 		// Keep the row and live title until the server accepts the first prompt.
@@ -837,6 +853,26 @@ func (c *chat) empty() bool { return (*session.Chat)(c).Empty() }
 
 func (m *model) hiddenChat(c *chat) bool { return c.ID != m.submitting && c.empty() }
 
+const (
+	sidebarUnread = iota
+	sidebarWorking
+	sidebarPinned
+	sidebarRecent
+)
+
+func (c *chat) sidebarGroup() int {
+	switch {
+	case c.Unread:
+		return sidebarUnread
+	case c.Status == "working":
+		return sidebarWorking
+	case c.Pinned:
+		return sidebarPinned
+	default:
+		return sidebarRecent
+	}
+}
+
 func (m *model) visibleChats() []int {
 	query := strings.ToLower(strings.TrimSpace(m.searchQuery))
 	indices := make([]int, 0, len(m.chats))
@@ -849,8 +885,20 @@ func (m *model) visibleChats() []int {
 	}
 	sort.SliceStable(indices, func(i, j int) bool {
 		a, b := &m.chats[indices[i]], &m.chats[indices[j]]
-		if a.Pinned || b.Pinned {
-			return a.Pinned && !b.Pinned
+		group := a.sidebarGroup()
+		if other := b.sidebarGroup(); group != other {
+			return group < other
+		}
+		if group == sidebarPinned {
+			return false // Keep the order of idle pins stable.
+		}
+		// Run IDs increase across all chats. Streaming deltas and late
+		// completions must never promote an older run over a newer one.
+		if a.RunID != b.RunID {
+			if group == sidebarRecent && (a.RunID == 0 || b.RunID == 0) {
+				return a.RunID == 0 // Keep unsent drafts visible.
+			}
+			return a.RunID > b.RunID
 		}
 		// IDs follow creation order even when another terminal saves a draft late.
 		return a.ID > b.ID
@@ -895,32 +943,37 @@ func (m model) sidebarRows() []sidebarRow {
 	all := make([]sidebarRow, 0, len(visible))
 	top := m.sidebarListY()
 	y := top
-	previousPinned := false
-	selectedBottom := 0
+	previous := -1
+	selectedY := 0
 	for position, index := range visible {
 		header := ""
+		group := m.chats[index].sidebarGroup()
 		if m.searchQuery == "" {
-			if position == 0 && m.chats[index].Pinned {
-				y += 2 // PINNED and a blank row before the first chat.
+			if group == sidebarPinned && previous != sidebarPinned {
 				header = "PINNED"
-			} else if position > 0 && previousPinned && !m.chats[index].Pinned {
-				y += 3 // Blank rows around RECENT.
+			} else if previous == sidebarPinned && group == sidebarRecent {
 				header = "RECENT"
+			}
+			if header != "" {
+				if position > 0 {
+					y++
+				}
+				y += 2 // Heading and a blank row before the first title.
 			}
 		}
 		all = append(all, sidebarRow{chatIndex: index, y: y, header: header})
 		if index == m.selected {
-			selectedBottom = y + 1
+			selectedY = y
 		}
-		previousPinned = m.chats[index].Pinned
-		y += 2
+		previous = group
+		y++
 	}
 	// Leave space above New chat, scrolling to keep the selection visible.
 	last := m.paneBottom() - 2
-	if last < top+1 { // Give the last blank row to the chat if needed.
+	if last < top { // Give the last blank row to the chat if needed.
 		last++
 	}
-	offset := max(0, selectedBottom-last)
+	offset := max(0, selectedY-last)
 	rows := all[:0]
 	for _, row := range all {
 		if row.y-offset < top {
@@ -938,7 +991,7 @@ func (m model) sidebarRows() []sidebarRow {
 			}
 		}
 		row.y -= offset
-		if row.y+1 > last {
+		if row.y > last {
 			break
 		}
 		rows = append(rows, row)
@@ -1005,7 +1058,7 @@ func (m *model) handleSidebarClick(mouse tea.Mouse) {
 		return
 	}
 	for _, row := range m.sidebarRows() {
-		if mouse.Y == row.y || mouse.Y == row.y+1 {
+		if mouse.Y == row.y {
 			m.form, m.notice = sessionForm{}, ""
 			m.selected = row.chatIndex
 			m.searchQuery = ""

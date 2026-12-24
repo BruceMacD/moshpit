@@ -77,6 +77,7 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	c.RunAutoReview = c.AutoReview
 	c.Suggestion = ""
 	c.RunStartedAt = time.Now().UTC()
+	c.LastUsedAt = c.RunStartedAt
 	if sender == 0 {
 		c.Draft, c.Cursor, c.Scroll, c.Attachments = "", 0, session.Latest, nil
 	} else {

@@ -293,6 +293,9 @@ func (m *model) apply(e session.Event) {
 		case session.Create:
 			m.form.creating = false
 		case session.Prompt:
+			if m.hideLastUsed == e.Failed.ID {
+				m.hideLastUsed = 0
+			}
 			if m.submitting == e.Failed.ID {
 				m.submitting = 0
 			}
@@ -391,6 +394,9 @@ func (m *model) apply(e session.Event) {
 		}
 		if i == m.selected && c.Unread && m.showConversation() && !m.dialogOpen() {
 			m.chats[i].Unread = false
+			if old.Status == "working" && c.Status == "done" {
+				m.doneTicks = 10
+			}
 			m.queue(m.preferenceCommand(true))
 		}
 	}

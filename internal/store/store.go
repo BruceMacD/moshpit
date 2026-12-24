@@ -337,8 +337,10 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM app_state WHERE key = 'last_chat_id'), 0)`).Scan(&state.LastChatID); err != nil {
 		return err
 	}
+	// Checkpoints update every chat row. Only a new prompt advances last use.
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
-		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, auto_review, a.content
+		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, auto_review, a.content,
+		(SELECT unixepoch(created_at) FROM messages WHERE chat_id = chats.id AND role = 'user' ORDER BY position DESC LIMIT 1)
 		FROM chats LEFT JOIN draft_attachments a ON a.chat_id = chats.id ORDER BY id`)
 	if err != nil {
 		return err
@@ -347,10 +349,14 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	for rows.Next() {
 		var chat session.Chat
 		var attachments []byte
+		var lastUsed sql.NullInt64
 		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
 			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
-			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.AutoReview, &attachments); err != nil {
+			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.AutoReview, &attachments, &lastUsed); err != nil {
 			return err
+		}
+		if lastUsed.Valid {
+			chat.LastUsedAt = time.Unix(lastUsed.Int64, 0).UTC()
 		}
 		if attachments != nil {
 			if err := json.Unmarshal(attachments, &chat.Attachments); err != nil || !chat.Attachments.Valid(chat.Draft) {
