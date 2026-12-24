@@ -30,9 +30,10 @@ type styleKey struct {
 // Each client owns its style IDs. Transcript spans and canvas cells share the
 // same pre-rendered ANSI sequences for the lifetime of the palette.
 type theme struct {
-	colors palette
-	ids    map[styleKey]int
-	styles []ansiStyle
+	colors           palette
+	colorfulMarkdown bool
+	ids              map[styleKey]int
+	styles           []ansiStyle
 }
 
 type ansiStyle struct {
@@ -40,8 +41,8 @@ type ansiStyle struct {
 	prefix, suffix string
 }
 
-func newTheme(p palette) *theme {
-	return &theme{colors: p, ids: make(map[styleKey]int)}
+func newTheme(p palette, prefs settings) *theme {
+	return &theme{colors: p, colorfulMarkdown: prefs.ColorfulMarkdown, ids: make(map[styleKey]int)}
 }
 
 func (t *theme) id(key styleKey) int {
@@ -80,7 +81,7 @@ func (t *theme) setBackground(bg color.Color) {
 func (t *theme) render(key styleKey) ansiStyle {
 	style := t.colors.style(key)
 	if key.markdown != 0 {
-		style = key.markdown.apply(style, &t.colors)
+		style = key.markdown.apply(style, &t.colors, t.colorfulMarkdown)
 	}
 	if key.token != 0 {
 		style = t.colors.syntaxStyle(style, key.token)

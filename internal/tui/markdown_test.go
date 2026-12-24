@@ -2,12 +2,57 @@ package tui
 
 import (
 	"errors"
+	"image/color"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"moshpit/internal/session"
 )
+
+func TestColorfulMarkdown(t *testing.T) {
+	const source = "# First\n## Second\n### Third\n###### Sixth\n\n**strong** *emphasis* normal **`literal` [docs](url)**\n\n| Header |\n| --- |\n| **entry** |\n\n```go\nconst value = 42\n```"
+	p := defaultPalette
+	// Distinguish roles that share a default color.
+	p.Markdown.Bold = p.Agents.Claude
+	p.Markdown.TableHeader = p.Accent
+	for _, enabled := range []bool{true, false} {
+		m := testModel()
+		m.theme = newTheme(p, settings{ColorfulMarkdown: enabled})
+		m.chat().Messages = []session.Message{{Role: "agent", Text: source}}
+		screen := uv.NewScreenBuffer(m.width, m.height)
+		uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+		for _, tc := range []struct {
+			word    string
+			on, off ink
+			attrs   uint8
+		}{
+			{"First", p.Markdown.Heading1, p.Heading, uv.AttrBold},
+			{"Second", p.Markdown.Heading2, p.Heading, uv.AttrBold},
+			{"Third", p.Markdown.Heading3To6, p.Text, uv.AttrBold},
+			{"Sixth", p.Markdown.Heading3To6, p.Text, uv.AttrBold},
+			{"strong", p.Markdown.Bold, p.Text, uv.AttrBold},
+			{"emphasis", p.Markdown.Italic, p.Text, uv.AttrItalic},
+			{"normal", p.Text, p.Text, 0},
+			{"literal", p.Markdown.InlineCode, p.InlineCode, uv.AttrBold},
+			{"docs", p.Link, p.Link, uv.AttrBold},
+			{"Header", p.Markdown.TableHeader, p.Text, uv.AttrBold},
+			{"entry", p.Markdown.Bold, p.Text, uv.AttrBold},
+			{"const", p.Syntax.Keyword, p.Syntax.Keyword, 0},
+		} {
+			x, y := position(t, m, tc.word)
+			got := screen.CellAt(x, y).Style
+			want := tc.off
+			if enabled {
+				want = tc.on
+			}
+			if got.Fg == nil || color.RGBAModel.Convert(got.Fg) != color.RGBAModel.Convert(want) || got.Attrs&(uv.AttrBold|uv.AttrItalic) != tc.attrs {
+				t.Errorf("colorfulMarkdown=%t, %q: got %+v, want %v with attrs %d", enabled, tc.word, got, want, tc.attrs)
+			}
+		}
+	}
+}
 
 func TestMarkdownTranscript(t *testing.T) {
 	for _, role := range []string{"agent", "user"} {
