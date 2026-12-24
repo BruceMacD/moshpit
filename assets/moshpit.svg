@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32" viewBox="0 0 3840 2560">
+  <title>Moshpit</title>
+  <rect width="3840" height="2560" fill="#000"/>
+  <!-- Outlines from the moshpit.sh .horns mark: Inter Tight 650, 0.04em tracking. -->
+  <g fill="#fff" transform="translate(230.58 1948) scale(1 -1)">
+    <path d="M473 -224 -7 1560H242L722 -224Z"/>
+    <path transform="translate(796.92 0)" d="
+      M94 0V1118H366V923H380
+      Q415 1021 496.5 1076.5T690 1132
+      Q805 1132 884 1076T992 923H1004
+      Q1040 1018 1129 1075T1340 1132
+      Q1495 1132 1593 1034T1691 751V0H1404V700
+      Q1404 799 1351.5 846T1222 893
+      Q1133 893 1082.5 836.5T1032 690V0H752V709
+      Q752 793 703 843T574 893
+      Q520 893 476 865.5T406 789.5T380 675V0Z"/>
+    <path transform="translate(2663.84 0)" d="M722 1560 242 -224H-7L473 1560Z"/>
+  </g>
+</svg>
