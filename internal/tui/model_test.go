@@ -1406,6 +1406,22 @@ func TestNarrowLayoutShowsOnePane(t *testing.T) {
 	}
 }
 
+func TestSidebarRightArrowOnlyOpensChatInWideLayout(t *testing.T) {
+	m := resized(testModel(), narrowWidth-1, 24)
+	m.selected = 1 // Unread chat.
+	m.chat().Scroll = 1
+	press(&m, "right")
+	if m.focus != focusSidebar || m.selected != 1 || !m.chat().Unread || m.chat().Scroll != 1 {
+		t.Fatal("Right Arrow should leave the narrow chat list and selected chat unchanged")
+	}
+
+	m = resized(m, narrowWidth, 24)
+	press(&m, "right")
+	if m.focus != focusComposer || m.chat().Unread || m.chat().Scroll != session.Latest {
+		t.Fatal("Right Arrow should open the selected chat in the wide layout")
+	}
+}
+
 func TestNarrowSessionHeaderReturnsToChats(t *testing.T) {
 	m := resized(testModel(), 32, 14)
 	m.chat().insert("unfinished")
