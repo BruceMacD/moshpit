@@ -176,11 +176,20 @@ func (m *model) loadVisibleImage() tea.Cmd {
 		return nil
 	}
 	chat := m.chat()
-	if p.chatID != chat.ID || p.runID != chat.RunID {
-		p.chatID, p.runID = chat.ID, chat.RunID
+	if p.chatID != chat.ID {
 		clear(p.sizes)
 		m.lines.key = lineCacheKey{}
+	} else if p.runID != chat.RunID {
+		// Existing placements need their dimensions to survive a new turn.
+		// Retry only files that were missing or unreadable last time.
+		for path, size := range p.sizes {
+			if size.X == 0 {
+				delete(p.sizes, path)
+				m.lines.key = lineCacheKey{}
+			}
+		}
 	}
+	p.chatID, p.runID = chat.ID, chat.RunID
 	var next string
 	lines := m.visibleLines()
 	for _, l := range lines {

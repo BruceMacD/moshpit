@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -180,6 +181,42 @@ func TestReplyImageViewport(t *testing.T) {
 	}
 }
 
+func TestReplyImagesStayVisibleOnSend(t *testing.T) {
+	m, path := imageModel(t, "![first](Screen%20Shot.png)\n\n![second](second.png)")
+	if err := os.Link(path, filepath.Join(filepath.Dir(path), "second.png")); err != nil {
+		t.Fatal(err)
+	}
+	m.chat().Status, m.chat().Scroll = "done", session.Latest
+	runImageCommands(t, &m, m.loadVisibleImage())
+	before := maps.Clone(m.images.placed)
+	if len(before) != 2 {
+		t.Fatalf("expected two visible previews, got %v", before)
+	}
+	check := func(cmd tea.Cmd) {
+		t.Helper()
+		if !maps.Equal(m.images.placed, before) || len(m.renderCanvas().imagePaths) != 2 {
+			t.Fatalf("visible images disappeared or changed IDs: %v -> %v", before, m.images.placed)
+		}
+		if m.images.loading || cmd != nil {
+			t.Fatal("sending or streaming scheduled a preview reload")
+		}
+	}
+	m.chat().insert("Try another")
+	check(press(&m, "enter"))
+	if !sent(m, session.Prompt, m.chat().ID) {
+		t.Fatal("prompt not sent")
+	}
+	// The server assigns a new run ID when it acknowledges the prompt.
+	runID := m.chat().RunID + 1
+	for _, msg := range []session.Message{{Role: "user", Text: "Try another"}, {Role: "agent", Text: "Sure"}} {
+		c := session.Chat(*m.chat())
+		c.RunID, c.Status, c.Messages = runID, "working", []session.Message{msg}
+		next, cmd := m.Update(session.Event{Kind: session.Changed, Chat: &c})
+		m = next.(model)
+		check(cmd)
+	}
+}
+
 func TestReplyImageFallback(t *testing.T) {
 	m, path := imageModel(t, "![missing](missing.png)\n\n![broken](bad.png)")
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "bad.png"), []byte("not an image"), 0600); err != nil {
@@ -204,6 +241,28 @@ func TestReplyImageFallback(t *testing.T) {
 	m.chat().Messages = []session.Message{{Role: "agent", Text: source}}
 	if m.loadVisibleImage() != nil || !strings.Contains(ansi.Strip(m.View().Content), "storm (Screen%20Shot.png)") {
 		t.Fatal("missing fallback on unsupported display")
+	}
+}
+
+func TestNextTurnRetriesOnlyFailedImages(t *testing.T) {
+	m, path := imageModel(t, "![ready](Screen%20Shot.png)\n\n![later](later.png)")
+	runImageCommands(t, &m, m.loadVisibleImage())
+	if len(m.images.placed) != 1 {
+		t.Fatal("expected only the first image to load")
+	}
+	before := maps.Clone(m.images.placed)
+	if err := os.Link(path, filepath.Join(filepath.Dir(path), "later.png")); err != nil {
+		t.Fatal(err)
+	}
+	m.chat().RunID++
+	raw := runImageCommands(t, &m, m.loadVisibleImage())
+	if len(m.images.placed) != 2 || strings.Contains(raw, "d=I") || strings.Count(raw, "a=p") != 1 {
+		t.Fatal("expected just one new placement and no deletions")
+	}
+	for block, id := range before {
+		if m.images.placed[block] != id {
+			t.Fatal("replaced the existing preview while retrying another")
+		}
 	}
 }
 
