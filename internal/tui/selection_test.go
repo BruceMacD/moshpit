@@ -140,17 +140,26 @@ func TestComposerMultilineMouseEditing(t *testing.T) {
 	}
 }
 
-func TestComposerSelectionHorizontalScroll(t *testing.T) {
+func TestComposerSelectionAcrossSoftWrap(t *testing.T) {
+	t.Setenv("TERM_PROGRAM", "rex")
 	m := resized(testModel(), 24, 24)
 	m.focus = focusComposer
 	m.chat().Messages = nil
 	prefix := strings.Repeat("界", 20)
 	m.chat().insert(prefix + "alpha beta")
-	x, y := position(t, m, "alpha beta")
-	drag(&m, x+5, y, m.width-1, y)
+	x, y := position(t, m, "alpha")
+	end, bottom := position(t, m, "beta")
+	if bottom != y+1 || end != m.composerInputX() {
+		t.Fatal("expected beta to wrap to the start of the next row")
+	}
+	drag(&m, x, y, end+3, bottom)
+	if got := terminalWrite(press(&m, "ctrl+c")); got != tea.SetClipboard("alpha beta")() {
+		t.Fatal("copy should preserve the space at the visual break")
+	}
+	drag(&m, x+5, y, end+3, bottom)
 	press(&m, "backspace")
 	if m.chat().Draft != prefix+"alpha" {
-		t.Fatalf("scrolled draft became %q", m.chat().Draft)
+		t.Fatalf("wrapped draft became %q", m.chat().Draft)
 	}
 	x, y = position(t, m, "alpha")
 	click(&m, x+2, y)

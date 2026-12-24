@@ -111,7 +111,9 @@ Previews support PNG, JPEG, GIF and WebP files up to 20 MiB and 16 megapixels. S
 
 Drag across visible text in any pane or dialog, then press `Cmd+C` on Mac or `Ctrl+C` to copy. If your terminal handles `Cmd+C` itself, use `Ctrl+C`. Copying a wrapped paragraph preserves the spaces and line breaks in the message. Press `Esc` to clear the selection. The selected pane holds its place while replies stream.
 
-In the composer, click to place the cursor. Typing or pasting replaces selected draft text, and `Backspace` or `Delete` removes it.
+The composer wraps text and grows as you type. Once your draft fills the pane, scroll back through it just like the chat history. Use `↑` and `↓` to move between lines. Only line breaks you enter or paste are sent with your message.
+
+Click to place the cursor. Typing or pasting replaces selected draft text, and `Backspace` or `Delete` removes it.
 
 Type `/copy` and press `Enter` to copy the latest agent reply in the current chat. It copies the original Markdown, including code fences and line breaks, even when you’ve scrolled up. If there’s no reply yet, your clipboard stays unchanged.
 
