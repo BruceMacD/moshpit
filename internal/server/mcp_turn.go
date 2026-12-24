@@ -25,7 +25,7 @@ type createArgs struct {
 	Thinking string `json:"thinking,omitempty"`
 	Worktree bool   `json:"worktree,omitempty" jsonschema:"Create a separate Git worktree from HEAD"`
 	Branch   string `json:"branch,omitempty" jsonschema:"New branch name for a separate worktree"`
-	Wait     bool   `json:"wait,omitempty"`
+	Wait     bool   `json:"wait,omitempty" jsonschema:"Collect the result now. Otherwise it is delivered when your session is idle."`
 	Timeout  int    `json:"timeout_secs,omitempty"`
 }
 
@@ -160,17 +160,17 @@ func (a *agentTools) createSession(ctx context.Context, in createArgs) (result, 
 
 // A receipt belongs to its sender. A later UI or peer turn must never
 // satisfy an earlier wait or be cancelled by an old interrupt.
-func (a *agentTools) receipt(from *session.Chat, id, runID int) (*session.Chat, session.Receipt, error) {
+func (a *agentTools) receipt(from *session.Chat, id, runID int) (*session.Chat, *session.Receipt, error) {
 	c := a.s.chat(id)
 	if visible(from, c) {
 		for i := len(c.Receipts) - 1; i >= 0; i-- {
-			r := c.Receipts[i]
+			r := &c.Receipts[i]
 			if r.RunID == runID && r.SenderID == from.ID {
 				return c, r, nil
 			}
 		}
 	}
-	return nil, session.Receipt{}, errors.New("no matching turn sent by this session")
+	return nil, nil, errors.New("no matching turn sent by this session")
 }
 
 func (a *agentTools) interruptSession(ctx context.Context, in turnArgs) (result, error) {
@@ -228,17 +228,23 @@ func (a *agentTools) waitForTurn(ctx context.Context, in waitArgs) (result, erro
 				changed = active.changed
 				return nil
 			}
-			if r.Start < 0 || r.End <= r.Start || r.End > len(c.Messages) {
-				return errors.New("turn transcript unavailable")
+			reply, notice, err := turnReply(c, r)
+			if err != nil {
+				return err
 			}
-			for i := r.End - 1; i > r.Start; i-- {
-				m := c.Messages[i]
-				if m.Role == "agent" {
-					out["reply"] = clip(m.Text, 65536)
-					break
-				}
-				if m.Role == "notice" && out["notice"] == nil && r.Status != "done" {
-					out["notice"] = clip(m.Text, 2048)
+			if reply != "" {
+				out["reply"] = reply
+			}
+			if notice != "" {
+				out["notice"] = notice
+			}
+			// Only a terminal result consumes automatic delivery. A timeout
+			// or approval request leaves the delegation outstanding.
+			if r.PendingDelivery {
+				r.PendingDelivery = false
+				if err := a.s.save(0); err != nil {
+					r.PendingDelivery = true
+					return err
 				}
 			}
 			return nil
@@ -260,4 +266,22 @@ func (a *agentTools) waitForTurn(ctx context.Context, in waitArgs) (result, erro
 		case <-changed:
 		}
 	}
+}
+
+// Explicit waits and background continuations see the same bounded result,
+// even if the child has already moved on to a different turn.
+func turnReply(c *session.Chat, r *session.Receipt) (reply, notice string, err error) {
+	if r.Start < 0 || r.End <= r.Start || r.End > len(c.Messages) {
+		return "", "", errors.New("turn transcript unavailable")
+	}
+	for i := r.End - 1; i > r.Start; i-- {
+		m := c.Messages[i]
+		if m.Role == "agent" {
+			return clip(m.Text, 65536), notice, nil
+		}
+		if m.Role == "notice" && notice == "" && r.Status != "done" {
+			notice = clip(m.Text, 2048)
+		}
+	}
+	return "", notice, nil
 }

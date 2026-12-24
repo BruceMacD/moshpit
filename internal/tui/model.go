@@ -533,7 +533,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	case "esc":
 		if m.focus == focusSidebar {
 			m.showQuit = true
-		} else if m.focus == focusChat && m.chat().Status == "working" {
+		} else if m.focus == focusChat && m.chat().canCancel() {
 			m.cancelAgent()
 		}
 	case "enter", "l", "right":
@@ -605,7 +605,7 @@ func (m *model) handleSlashCommand() (bool, tea.Cmd) {
 		if c.Loop != nil {
 			m.queue(session.Command{Kind: session.Cancel, ID: c.ID, RunID: c.RunID, LoopID: c.Loop.ID})
 			m.notice = "Stopping loop…"
-		} else if c.Status == "working" {
+		} else if c.canCancel() {
 			m.cancelAgent()
 		} else {
 			m.notice = "No active run in this chat"
@@ -631,7 +631,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	case "ctrl+c":
 		return true
 	case "esc":
-		if chat.Status == "working" {
+		if chat.canCancel() {
 			m.cancelAgent()
 			return false
 		}
@@ -767,9 +767,14 @@ func (m *model) send() {
 	}
 }
 
+func (c *chat) canCancel() bool { return c.Status == "working" || c.Status == "waiting" }
+
 func (m *model) cancelAgent() {
 	m.queue(session.Command{Kind: session.Cancel, ID: m.chat().ID, RunID: m.chat().RunID})
 	m.notice = "Cancelling run…"
+	if m.chat().Status == "waiting" {
+		m.notice = "Stopping wait…"
+	}
 }
 
 func (m *model) openSearch() {

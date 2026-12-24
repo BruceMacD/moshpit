@@ -133,6 +133,10 @@ Press `Enter` to send. Moshpit expands text in place and sends images through th
 
 Moshpit connects Claude Code, Codex and Pi to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”
 
+When an agent creates a child session, it can end its turn and let the child work in the background. Moshpit shows **Waiting for child results** and resumes the parent with the result when it’s free, even with the UI closed. A result already collected by an explicit wait won’t start another turn. These follow-ups use the parent’s current model and permissions and can incur provider charges.
+
+Press `Esc` in a waiting parent to stop automatic delivery and keep the children running. You can still open each child to check its work or cancel it. Messages to existing sessions use explicit waits.
+
 Each agent can read prompts and replies from other saved conversations in the project. Unsent drafts stay private. Children share the current checkout unless you request a separate Git worktree. Each harness uses its own permissions and provider account.
 
 See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messaging, waits and cancellation. The `pit mcp` command is a stdio bridge. Moshpit supplies the calling session's identity when it starts the bridge.
@@ -163,8 +167,8 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `$` in the composer | Find a skill. Move with `↑` or `↓`, insert with `Tab` or `Enter`, or dismiss with `Esc`. |
 | `Enter` in the composer | Send the prompt to this chat’s harness |
 | `Shift+Enter` or `Ctrl+J` in the composer | Insert a new line at the cursor. Use `↑` and `↓` to move between lines. |
-| `Esc` in the composer | Clear the draft and suggestion when idle. During a run, cancel it and keep the draft. |
-| `Esc` in the conversation | Cancel the active turn. |
+| `Esc` in the composer | Clear the draft and suggestion when idle. During a run or a wait for children, cancel the run or wait and keep the draft. |
+| `Esc` in the conversation | Cancel the active turn or stop waiting for child results. |
 | `Ctrl+O` during an approval | Review the full request. Press `Esc` to go back. |
 | `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
 | `/new`, then `Enter` | Open the welcome screen for a new session |

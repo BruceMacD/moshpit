@@ -164,6 +164,9 @@ func (s *Store) migrate(ctx context.Context) error {
 			chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
 			content BLOB NOT NULL
 		);
+	`, `
+		-- Never wake parents for historical receipts on upgrade.
+		ALTER TABLE receipts ADD COLUMN pending_delivery INTEGER NOT NULL DEFAULT 0;
 	`}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -244,9 +247,10 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 			}
 		}
 		for _, r := range c.Receipts[saved.receipts:] {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO receipts(chat_id,run_id,sender_id,start_pos,end_pos,status)
-				VALUES (?,?,?,?,?,?) ON CONFLICT(chat_id,run_id) DO UPDATE SET end_pos=excluded.end_pos, status=excluded.status`,
-				c.ID, r.RunID, r.SenderID, r.Start, r.End, r.Status); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO receipts(chat_id,run_id,sender_id,start_pos,end_pos,status,pending_delivery)
+				VALUES (?,?,?,?,?,?,?) ON CONFLICT(chat_id,run_id) DO UPDATE SET end_pos=excluded.end_pos,
+				status=excluded.status, pending_delivery=excluded.pending_delivery`,
+				c.ID, r.RunID, r.SenderID, r.Start, r.End, r.Status, r.PendingDelivery); err != nil {
 				return fmt.Errorf("save turn receipt: %w", err)
 			}
 		}
@@ -291,8 +295,16 @@ func (s *Store) markSaved(chats []session.Chat) {
 		c := &chats[i]
 		saved := checkpoint{attachments: c.Attachments}
 		if n := len(c.Messages); n > 0 {
-			// Only the last receipt can still be in flight.
-			saved.count, saved.last, saved.receipts = n, c.Messages[n-1], max(0, len(c.Receipts)-1)
+			saved.count, saved.last = n, c.Messages[n-1]
+			// A child can take another prompt before its parent collects the first.
+			// Keep that receipt writable until the delivery commits.
+			saved.receipts = max(0, len(c.Receipts)-1)
+			for j := range c.Receipts[:saved.receipts] {
+				if c.Receipts[j].PendingDelivery {
+					saved.receipts = j
+					break
+				}
+			}
 		}
 		s.saved[c.ID] = saved
 	}
@@ -396,13 +408,13 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		if err := messages.Err(); err != nil {
 			return err
 		}
-		receipts, err := tx.QueryContext(ctx, `SELECT run_id,sender_id,start_pos,end_pos,status FROM receipts WHERE chat_id = ? ORDER BY run_id`, c.ID)
+		receipts, err := tx.QueryContext(ctx, `SELECT run_id,sender_id,start_pos,end_pos,status,pending_delivery FROM receipts WHERE chat_id = ? ORDER BY run_id`, c.ID)
 		if err != nil {
 			return err
 		}
 		for receipts.Next() {
 			var r session.Receipt
-			if err := receipts.Scan(&r.RunID, &r.SenderID, &r.Start, &r.End, &r.Status); err != nil {
+			if err := receipts.Scan(&r.RunID, &r.SenderID, &r.Start, &r.End, &r.Status, &r.PendingDelivery); err != nil {
 				receipts.Close()
 				return err
 			}

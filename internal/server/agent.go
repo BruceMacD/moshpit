@@ -23,6 +23,7 @@ type run struct {
 	reply      chan bool
 	tools      []activeTool
 	needsTitle bool
+	cancelled  bool // Set on the state loop, including a cancel racing the final event.
 	provider   string
 }
 
@@ -88,7 +89,10 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	if p != nil {
 		c.Draft, c.Cursor, c.Scroll, c.Attachments = "", 0, session.Latest, nil
 	} else if sender != 0 {
-		c.Receipts = append(c.Receipts, session.Receipt{RunID: c.RunID, SenderID: sender, Start: len(c.Messages), Status: "working"})
+		c.Receipts = append(c.Receipts, session.Receipt{
+			RunID: c.RunID, SenderID: sender, Start: len(c.Messages), Status: "working",
+			PendingDelivery: fresh && c.ParentID == sender,
+		})
 		text = fmt.Sprintf("[From Moshpit session %d]\n\n%s", sender, strings.TrimSpace(text))
 	}
 	prompt := session.Message{Role: "user", Text: text}
@@ -182,6 +186,9 @@ func (s *server) runAgent(r *run, runID int, req harness.Request, suggestions bo
 		s.post(func() {
 			if s.runs[runID] != r {
 				return
+			}
+			if r.cancelled {
+				err = context.Canceled
 			}
 			if predicting && err == nil {
 				s.predictions[r.chatID] = r
@@ -317,6 +324,19 @@ func (s *server) finish(c *session.Chat, err error) {
 		c.Append(delta...)
 	}
 	c.FinishReceipt(c.Status)
+	if c.ParentID == 0 {
+		pending := s.delegations(c.ID)
+		if err != nil {
+			setPending(pending, false)
+		} else if len(pending) > 0 {
+			c.Status, c.Unread, notice = "waiting", false, ""
+		}
+	}
 	s.changed(c, notice, delta...)
 	s.flush()
+	if c.ParentID != 0 {
+		s.deliverResults(s.chat(c.ParentID))
+	} else if c.Status == "waiting" {
+		s.deliverResults(c)
+	}
 }

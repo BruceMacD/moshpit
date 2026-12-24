@@ -105,6 +105,9 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		if cmd.LoopID != 0 {
 			return s.cancelLoop(c, cmd)
 		}
+		if c.Status == "waiting" && c.RunID == cmd.RunID {
+			return s.cancelWait(c)
+		}
 		return s.cancelRun(c, cmd.RunID)
 	case session.SetModel:
 		if cmd.Agent != c.Agent || strings.TrimSpace(cmd.Model) == "" || strings.EqualFold(cmd.Model, session.DefaultModel) {
@@ -203,7 +206,13 @@ func (s *server) cancelRun(c *session.Chat, runID int) error {
 		return errStale
 	}
 	r.needsTitle = false
+	r.cancelled = true
 	r.cancel()
+	// Persist the opt-out even if the provider takes time to exit.
+	if pending := s.delegations(c.ID); len(pending) > 0 {
+		setPending(pending, false)
+		s.flush()
+	}
 	if job := s.titles[c.ID]; job.runID == c.RunID {
 		s.cancelTitle(c.ID)
 	}
@@ -319,6 +328,8 @@ func (s *server) prepareChat(ctx context.Context, project session.Project, cmd s
 
 func (s *server) remove(id int) error {
 	chats, selected := s.state.Chats, s.state.SelectedID
+	pending := s.delegations(id)
+	setPending(pending, false)
 	i := slices.IndexFunc(chats, func(chat session.Chat) bool { return chat.ID == id })
 	s.state.Chats = slices.Delete(slices.Clone(chats), i, i+1)
 	if selected == id {
@@ -328,6 +339,7 @@ func (s *server) remove(id int) error {
 		}
 	}
 	if err := s.save(id); err != nil {
+		setPending(pending, true)
 		s.state.Chats, s.state.SelectedID = chats, selected
 		return err
 	}
@@ -348,5 +360,8 @@ func (s *server) delete(c *session.Chat) error {
 		close(r.changed)
 	}
 	s.broadcast(session.Event{Kind: session.Deleted, ID: id})
+	if c.ParentID != 0 {
+		s.deliverResults(s.chat(c.ParentID))
+	}
 	return nil
 }

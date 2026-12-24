@@ -40,6 +40,7 @@ type server struct {
 	jobs         chan func()
 	workers      sync.WaitGroup
 	checkpoint   *time.Timer
+	retryResults <-chan time.Time
 	dirty        bool
 }
 
@@ -82,12 +83,16 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 			}
 		}
 	})
+	s.resumeDeliveries()
 	for ctx.Err() == nil {
 		select {
 		case job := <-s.jobs:
 			job()
 		case <-s.checkpoint.C:
 			s.flush()
+		case <-s.retryResults:
+			s.retryResults = nil
+			s.resumeDeliveries()
 		case <-ctx.Done():
 		}
 	}
@@ -95,6 +100,14 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 	for i := range s.state.Chats {
 		c := &s.state.Chats[i]
 		s.stopLoop(c)
+		// Explicit shutdown cancels outstanding work, including idle waits.
+		// Crash recovery, in contrast, uses the last committed receipts.
+		for j := range c.Receipts {
+			c.Receipts[j].PendingDelivery = false
+		}
+		if c.Status == "waiting" {
+			c.Status = "cancelled"
+		}
 		if c.Status == "working" {
 			c.Status, c.Approval = "cancelled", nil
 			c.RunStartedAt = time.Time{}
