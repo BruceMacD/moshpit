@@ -270,41 +270,50 @@ func TestSlashCommandCreatesSession(t *testing.T) {
 	}
 }
 
-func TestSidebarActivityOrder(t *testing.T) {
+func TestSidebarActivityOrderWithinSections(t *testing.T) {
 	m := testModel()
 	m.selected = 2
 	m.chats[2].Pinned = true
+	m.chats = append(m.chats, chat{ID: 5, Pinned: true, Status: "working", RunID: 3})
+	headings := map[int]string{0: "PINNED", 3: "RECENT"}
 	check := func(want ...int) {
 		t.Helper()
 		var ids []int
-		for _, row := range m.sidebarRows() {
+		for i, row := range m.sidebarRows() {
+			if row.header != headings[i] {
+				t.Fatalf("row %d has heading %q, want %q", i, row.header, headings[i])
+			}
 			ids = append(ids, m.chats[row.chatIndex].ID)
 		}
 		if !slices.Equal(ids, want) || m.chat().ID != 3 {
 			t.Fatalf("sidebar order %v, want %v, selected %d", ids, want, m.chat().ID)
 		}
 	}
-	check(2, 1, 3, 4)
+	check(5, 1, 3, 2, 4)
 	m.chats[3].RunID = 2
 	change(&m, 3, "working")
-	check(2, 4, 1, 3)
+	check(5, 1, 3, 2, 4)
 	change(&m, 0, "working", session.Message{Role: "agent", Text: "progress"})
-	check(2, 4, 1, 3)
+	check(5, 1, 3, 2, 4)
 	change(&m, 0, "done")
-	check(1, 2, 4, 3)
+	check(1, 5, 3, 2, 4)
 	m.chats[0].Unread = false
-	check(2, 4, 1, 3)
-	m.chats[1].RunID = 3
+	check(5, 1, 3, 2, 4)
+	m.chats[1].RunID = 4
 	change(&m, 1, "working")
-	check(2, 4, 1, 3)
-	change(&m, 1, "done")
+	check(5, 1, 3, 2, 4)
 	change(&m, 3, "done")
-	m.chats[1].Unread, m.chats[3].Unread = false, false
-	check(1, 3, 2, 4)
+	check(5, 1, 3, 4, 2)
+	change(&m, 1, "done")
+	check(5, 1, 3, 2, 4)
+	change(&m, 4, "done")
+	m.chats[1].Unread, m.chats[3].Unread, m.chats[4].Unread = false, false, false
+	check(1, 3, 5, 2, 4)
 }
 
 func TestCompactSidebarRows(t *testing.T) {
 	m := testModel()
+	m.chats[0].Pinned = false
 	rows := m.sidebarRows()
 	screen := m.renderCanvas()
 	for i, row := range rows {
@@ -647,7 +656,7 @@ func TestSearchFiltersAndSelectsChats(t *testing.T) {
 	if got := m.visibleChats(); len(got) != 2 {
 		t.Fatalf("message search matched %v, want auth and rate-limit chats", got)
 	}
-	press(&m, "up")
+	press(&m, "down")
 	press(&m, "enter")
 	if m.searchQuery != "" || m.focus != focusComposer || m.chat().Title != "Fix the rate-limit window" {
 		t.Fatalf("search did not open match: %q", m.chat().Title)
@@ -1284,7 +1293,7 @@ func TestSlashNewOpensFormWithoutSending(t *testing.T) {
 func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 	m := testModel()
 	m.chats[3].Unread = true
-	click(&m, 5, m.sidebarRows()[0].y)
+	click(&m, 5, m.sidebarRows()[1].y)
 	if m.chat().ID != 4 || m.focus != focusSidebar || m.chat().Unread {
 		t.Errorf("selection = %d, focus = %v, unread = %v", m.selected, m.focus, m.chat().Unread)
 	}

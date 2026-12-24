@@ -135,7 +135,7 @@ func TestHarnessLogos(t *testing.T) {
 		}
 	}
 	logo := logos[session.Agents[session.Codex].Mark]
-	y := m.sidebarRows()[1].y
+	y := m.sidebarRows()[0].y
 	margin, _ := m.conversationLayout()
 	x := m.conversationX() + margin
 	check(x, 2, logo.onDark)
