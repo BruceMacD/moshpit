@@ -586,7 +586,7 @@ func (m *model) dismissReply() {
 func (m *model) handleSlashCommand() (bool, tea.Cmd) {
 	c := m.chat()
 	command := c.slashCommand()
-	if command == "" {
+	if command == "" || command == "/loop" {
 		return false, nil
 	}
 	c.Draft, c.Cursor, c.Attachments = "", 0, nil
@@ -599,7 +599,10 @@ func (m *model) handleSlashCommand() (bool, tea.Cmd) {
 	case "/model":
 		m.openChatModels()
 	case "/stop":
-		if c.Status == "working" {
+		if c.Loop != nil {
+			m.queue(session.Command{Kind: session.Cancel, ID: c.ID, RunID: c.RunID, LoopID: c.Loop.ID})
+			m.notice = "Stopping loop…"
+		} else if c.Status == "working" {
 			m.cancelAgent()
 		} else {
 			m.notice = "No active run in this chat"

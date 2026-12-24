@@ -204,10 +204,19 @@ func (c *chat) expandedText(start, end int) string {
 
 func (c *chat) prompt() (session.Command, error) {
 	cmd := session.Command{Kind: session.Prompt, ID: c.ID, RunID: c.RunID, Agent: c.Agent, Model: c.Model, Text: c.Draft}
-	if c.Attachments == nil {
+	interval, start, err := loopArgs(c.Draft)
+	if err != nil {
+		return session.Command{}, err
+	}
+	if interval != 0 {
+		if c.Loop != nil {
+			return session.Command{}, fmt.Errorf("Use /stop before starting another loop in this chat")
+		}
+		cmd.Kind, cmd.Interval = session.StartLoop, interval
+	} else if c.Attachments == nil {
 		return cmd, nil
 	}
-	for _, a := range c.Attachments.Items {
+	for _, a := range c.Attachments.List() {
 		if a.Path == "" {
 			continue
 		}
@@ -219,7 +228,7 @@ func (c *chat) prompt() (session.Command, error) {
 	}
 	// Preserve the editable form for a rejected submission.
 	cmd.Draft = &session.Draft{Text: c.Draft, Cursor: c.Cursor, Attachments: c.Attachments}
-	cmd.Text = c.expandedText(0, len(c.Draft))
+	cmd.Text = c.expandedText(start, len(c.Draft))
 	return cmd, nil
 }
 
@@ -232,9 +241,9 @@ func (c *chat) restorePrompt(cmd *session.Command) {
 	}
 	cursor := c.Cursor
 	c.Cursor = 0
-	if d := cmd.Draft; d != nil && d.Attachments != nil {
+	if d := cmd.Draft; d != nil {
 		pos := 0
-		for _, a := range d.Attachments.Items {
+		for _, a := range d.Attachments.List() {
 			c.insert(d.Text[pos:a.Start])
 			c.attach(a)
 			pos = a.End()

@@ -31,6 +31,21 @@ func pngFixture(t *testing.T) (string, []byte) {
 	return path, b.Bytes()
 }
 
+func TestLoopWithTextAttachment(t *testing.T) {
+	c := chat{}
+	c.attach(session.Attachment{Text: "/loop 1s Check CI"})
+	cmd, err := c.prompt()
+	if err != nil || cmd.Kind != session.Prompt || cmd.Text != "/loop 1s Check CI" {
+		t.Fatalf("expanded content was interpreted as a command: %+v, %v", cmd, err)
+	}
+	c = chat{Draft: "/loop 5m ", Cursor: len("/loop 5m ")}
+	c.attach(session.Attachment{Text: "Check CI\n  If needed, delegate.\n"})
+	cmd, err = c.prompt()
+	if err != nil || cmd.Kind != session.StartLoop || cmd.Text != c.Attachments.Items[0].Text || cmd.Draft.Text != c.Draft {
+		t.Fatalf("bad scheduled attachment: %+v, %v", cmd, err)
+	}
+}
+
 func TestPasteCardsAndSend(t *testing.T) {
 	t.Setenv("TERM_PROGRAM", "")
 	m := testModel()

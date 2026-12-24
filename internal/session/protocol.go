@@ -1,5 +1,7 @@
 package session
 
+import "time"
+
 // Commands and events are ordered JSON streams on a single local connection.
 // IDs are server-assigned; a client's selection index never goes over the wire.
 const (
@@ -11,6 +13,7 @@ const (
 	AddProject    = "add-project"
 	Create        = "create"
 	Prompt        = "prompt"
+	StartLoop     = "start-loop"
 	Cancel        = "cancel"
 	Decide        = "decide"
 	SetAutoReview = "set-auto-review"
@@ -26,6 +29,8 @@ const (
 type Command struct {
 	Kind                  string
 	ID, RunID, ApprovalID int
+	LoopID                int           `json:",omitempty"`
+	Interval              time.Duration `json:",omitempty"`
 	Path, Text, Model     string
 	Thinking              string `json:",omitempty"`
 	Agent                 int

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 	"time"
 	"unicode"
@@ -16,9 +17,31 @@ var slashCommands = []completion{
 	{"/copy", "Copy the latest reply as Markdown"},
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
-	{"/stop", "Stop the current run"},
+	{"/loop", "Repeat a prompt, e.g. /loop 5m Check CI"},
+	{"/stop", "Stop the current run and loop"},
 	{"/exit", "Detach this UI and keep agents running"},
 	{"/quit-all", "Stop all agents and close Moshpit"},
+}
+
+const loopUsage = "/loop <interval> <prompt>  ·  /loop 5m Check CI"
+
+// Parse the visible draft before expanding any pasted text. A command
+// inside a text attachment must never start recurring turns.
+func loopArgs(draft string) (interval time.Duration, start int, err error) {
+	args, ok := strings.CutPrefix(strings.TrimLeftFunc(draft, unicode.IsSpace), "/loop")
+	if !ok || (args != "" && strings.IndexFunc(args, unicode.IsSpace) != 0) {
+		return 0, 0, nil
+	}
+	args = strings.TrimLeftFunc(args, unicode.IsSpace)
+	end := strings.IndexFunc(args, unicode.IsSpace)
+	if end < 0 || strings.TrimSpace(args[end:]) == "" {
+		return 0, 0, errors.New(loopUsage)
+	}
+	interval, err = time.ParseDuration(args[:end])
+	if err != nil || interval < time.Second {
+		return 0, 0, errors.New("Use an interval of at least 1s, e.g. /loop 5m Check CI")
+	}
+	return interval, len(draft) - len(strings.TrimLeftFunc(args[end:], unicode.IsSpace)), nil
 }
 
 func (c *chat) slashCommand() string {

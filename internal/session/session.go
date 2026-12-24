@@ -90,6 +90,13 @@ type Receipt struct {
 	Status          string
 }
 
+// Loop is live only for the lifetime of the server. Its first run identifies
+// the schedule even when a new iteration starts while /stop is in transit.
+type Loop struct {
+	ID       int
+	Interval time.Duration
+}
+
 type Chat struct {
 	ID           int
 	ParentID     int       `json:",omitempty"`
@@ -111,6 +118,7 @@ type Chat struct {
 	Pinned       bool
 	Unread       bool
 	RunID        int
+	Loop         *Loop     `json:",omitempty"`
 	LastUsedAt   time.Time `json:",omitzero"` // Latest accepted prompt, including delegated turns.
 	RunStartedAt time.Time `json:",omitzero"` // Live run only; runs do not survive a server restart.
 	RunStep      string    `json:",omitempty"`

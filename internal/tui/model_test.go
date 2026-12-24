@@ -336,6 +336,43 @@ func TestCompactSidebarRows(t *testing.T) {
 	}
 }
 
+func TestLoopIndicators(t *testing.T) {
+	m := testModel()
+	m.openSelectedChat()
+	c := m.chat()
+	c.Title = strings.Repeat("x", 80)
+	c.Loop = &session.Loop{ID: c.RunID, Interval: 5 * time.Minute}
+	check := func(marker string) {
+		t.Helper()
+		screen := m.renderCanvas()
+		for _, row := range m.sidebarRows() {
+			if row.chatIndex != m.selected {
+				continue
+			}
+			cells := screen.rows[row.y]
+			x := m.sidebarRight() - 5
+			if cells[x].text != "↻" || strings.TrimSpace(cells[x-1].text+cells[x+1].text) != "" ||
+				strings.TrimSpace(cells[x+2].text) != marker {
+				t.Fatalf("expected cycle icon followed by %q, got %+v", marker, cells[x-1:x+3])
+			}
+			return
+		}
+		t.Fatal("missing loop chat")
+	}
+	check(spinnerFrames[m.spinner])
+	c.Status, c.Unread = "done", true
+	check("●")
+	c.Unread = false
+	check("")
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "↻ Every 5m  ·  /stop to end") {
+		t.Fatal("missing schedule between turns")
+	}
+	c.Loop = nil
+	if strings.Contains(strings.Join(plainRows(m), "\n"), "↻") {
+		t.Fatal("stale cycle icon after stop")
+	}
+}
+
 func TestSidebarSpinnerFillsOnCompletion(t *testing.T) {
 	m := testModel()
 	m.openSelectedChat()

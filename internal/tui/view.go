@@ -349,7 +349,10 @@ func (m model) sidebar(c *canvas) {
 		markWidth := runewidth.StringWidth(mark)
 		titleWidth := right - 4 - markWidth
 		filled := chat.Unread || (row.chatIndex == m.selected && m.doneTicks > 0)
-		if filled || chat.Status == "working" {
+		if chat.Loop != nil {
+			// Keep the cycle icon still as the progress indicator comes and goes.
+			titleWidth -= 5
+		} else if filled || chat.Status == "working" {
 			titleWidth -= 3
 		}
 		title := m.displayTitle(&chat)
@@ -360,6 +363,9 @@ func (m model) sidebar(c *canvas) {
 		}
 		item.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
 		item.agentIcon(row.y, 1)
+		if chat.Loop != nil {
+			item.put(row.y, right-5, "↻", "accent", 1, 0)
+		}
 		if filled {
 			item.progress(row.y, right-3, filledFrame)
 		} else if chat.Status == "working" {
@@ -723,6 +729,15 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 		c.put(y, x+2, label+timer, "activity", max(0, width-2), 0)
 	case chat.Status == "error":
 		c.put(y, x, "× Run failed", "notice", width, 0)
+	case chat.Loop != nil:
+		interval := chat.Loop.Interval.String()
+		if chat.Loop.Interval%time.Minute == 0 {
+			interval = strings.TrimSuffix(interval, "0s")
+			if chat.Loop.Interval%time.Hour == 0 {
+				interval = strings.TrimSuffix(interval, "0m")
+			}
+		}
+		c.put(y, x, "↻ Every "+interval+"  ·  /stop to end", "activity", width, 0)
 	}
 }
 
@@ -961,7 +976,9 @@ func (m model) statusBar(c *canvas) {
 		hint = fittingHint(available, "→ Accept   Esc Clear   Tab Chats", "→ Accept   Tab Chats", "→ Accept")
 	}
 	if m.focus == focusComposer && m.completion == nil {
-		if cmd := m.chat().slashCommand(); cmd != "" {
+		if cmd := m.chat().slashCommand(); cmd == "/loop" {
+			hint = fittingHint(available, loopUsage, "/loop 5m Check CI", "/loop 5m …")
+		} else if cmd != "" {
 			hint = fittingHint(available, "Enter Run "+cmd+"   Tab Chats", "Enter Run "+cmd, "Enter Run")
 		}
 	}
@@ -1172,7 +1189,8 @@ var helpEntries = []helpEntry{
 	{"/copy", "Copy the latest agent reply as Markdown"},
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
-	{"/stop", "Stop the current run"},
+	{"/loop 5m <prompt>", "Repeat a prompt every 5 minutes"},
+	{"/stop", "Stop the current run and loop"},
 	{"Ctrl+K", "Copy the last code block at or above the viewport"},
 	{"/exit", "Detach this UI and keep agents running"},
 	{"/quit-all", "Stop all agents, the server and every UI"},

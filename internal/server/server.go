@@ -31,6 +31,7 @@ type server struct {
 	installed    [session.AgentCount]bool
 	clients      map[*peer]bool
 	runs         map[int]*run
+	loops        map[int]*loop
 	predictions  map[int]*run // A finished turn can still have a CLI returning a suggestion.
 	titles       map[int]titleJob
 	nextApproval int
@@ -60,7 +61,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 	defer stop()
 	s := &server{socket: listener.Addr().String(), state: state, store: db, runner: runner, ctx: ctx, stop: stop,
 		clients: make(map[*peer]bool), runs: make(map[int]*run), predictions: make(map[int]*run),
-		titles: make(map[int]titleJob), jobs: make(chan func()),
+		titles: make(map[int]titleJob), loops: make(map[int]*loop), jobs: make(chan func()),
 		checkpoint: time.NewTimer(time.Second)}
 	s.checkpoint.Stop()
 	for i, agent := range session.Agents {
@@ -93,6 +94,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 	s.checkpoint.Stop()
 	for i := range s.state.Chats {
 		c := &s.state.Chats[i]
+		s.stopLoop(c)
 		if c.Status == "working" {
 			c.Status, c.Approval = "cancelled", nil
 			c.RunStartedAt = time.Time{}
@@ -154,7 +156,7 @@ func (s *server) connect(conn net.Conn) {
 				}
 				lastAttachments = d.Attachments
 			}
-			if cmd.Kind == session.Prompt {
+			if cmd.Kind == session.Prompt || cmd.Kind == session.StartLoop {
 				lastAttachments = nil
 			}
 			if first && cmd.Kind == session.MCP {
