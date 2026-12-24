@@ -911,7 +911,7 @@ func (m model) statusBar(c *canvas) {
 			updates += "s"
 		}
 	}
-	title := "MOSHPIT  /  " + m.displayTitle(m.chat())
+	title := `\m/ ` + m.displayTitle(m.chat())
 	mode := m.reviewLabel()
 	label := ""
 	hint := "/ Search   p Pin   d Delete   u Updates   ? Help"

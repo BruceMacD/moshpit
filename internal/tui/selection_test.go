@@ -222,8 +222,8 @@ func TestDragSkillAndFooter(t *testing.T) {
 		t.Fatal("a drag inserted a skill or dismissed the menu")
 	}
 	press(&m, "esc")
-	drag(&m, 2, m.statusY(), 8, m.statusY())
-	if m.selection.text() != "MOSHPIT" || m.showNotifications {
+	drag(&m, 2, m.statusY(), 4, m.statusY())
+	if m.selection.text() != `\m/` || m.showNotifications {
 		t.Fatal("a drag on the status bar opened notifications or copied the wrong text")
 	}
 	updated, _ := m.Update(tea.MouseWheelMsg{X: m.conversationX() + 1, Y: transcriptTop, Button: tea.MouseWheelUp})

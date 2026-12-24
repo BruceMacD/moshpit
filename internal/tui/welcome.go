@@ -666,6 +666,16 @@ func harnessLabel(agent, width int) string {
 	return a.Mark + " " + a.Name
 }
 
+// A graphic logo replaces the mark and one space. Keep the gap before the
+// name and the padding on both sides of the selection separate from it.
+func (m model) harnessChoice(agent int) string {
+	a := session.Agents[agent]
+	if m.trueColor && m.images != nil && m.images.logos != nil {
+		return a.Mark + "  " + a.Name
+	}
+	return a.Mark + " " + a.Name
+}
+
 const (
 	stripInset = len("  Thinking ")
 	moreWidth  = len(" Add ")
@@ -707,32 +717,29 @@ func (m *model) welcomeRecents(c *canvas, l welcomeLayout) {
 			continue
 		}
 		pair := m.form.recent[item.index]
-		agent := session.Agents[pair.agent]
 		tile, nameRole, modelRole := c, "text", "muted"
 		if item.role == "selected" {
 			tile, nameRole, modelRole = c.on(selectionBG), "title", "accent"
 		}
 		// The final cell separates adjacent tiles, including the + button.
 		width := item.width - 1
-		if width < 1 {
+		room := width - 2
+		if room < 1 {
 			continue
 		}
-		name := agent.Mark + " " + agent.Name
+		name := fit(m.harnessChoice(pair.agent), room, true)
 		detail := m.modelStatus(pair.agent)
 		if models := m.models[pair.agent]; len(models) > 0 {
 			detail = m.modelLabel(pair.agent, models[pair.model])
 		}
 		if level := pair.thinkingLevel(); level != "" {
-			if text := detail + " · " + thinkingLabel(level); ansi.StringWidth(text) < width {
+			if text := detail + " · " + thinkingLabel(level); ansi.StringWidth(text) <= room {
 				detail = text
 			}
 		}
-		if n := ansi.StringWidth(detail); n >= width {
-			detail = ansi.TruncateLeft(detail, n-width+2, "…")
-		}
 		tile.put(l.combo, item.x, " "+name, nameRole, width, 0)
-		tile.agentIcon(l.combo, item.x)
-		tile.put(l.combo+1, item.x, " "+detail, modelRole, width, 0)
+		tile.agentIcon(l.combo, item.x+1)
+		tile.put(l.combo+1, item.x, " "+fitEnd(detail, room), modelRole, width, 0)
 	}
 
 	button, role := c.on(inputBG), "accent"
@@ -822,8 +829,7 @@ func (m *model) choiceStrip(l welcomeLayout, field int) []stripItem {
 			width := min(right-left, max(13, (right-left)/count))
 			return stripItem{index: index, width: width, role: "muted"}
 		} else if field == agentField {
-			a := session.Agents[agents[index]]
-			label = a.Mark + " " + a.Name
+			label = m.harnessChoice(agents[index])
 		} else {
 			label = thinkingLabel(session.ThinkingLevels[m.form.agent][index])
 		}
@@ -921,8 +927,12 @@ func (m *model) welcomeStrip(c *canvas, l welcomeLayout, y, field int, label str
 			}
 		}
 		c.put(y, item.x, item.label, item.role, item.width, 0)
-		if field == agentField {
-			c.agentIcon(y, item.x)
+		if field == agentField && item.width >= 2 {
+			x := item.x
+			if item.label[0] == ' ' { // Narrow rows can drop the outer padding.
+				x++
+			}
+			c.agentIcon(y, x)
 		}
 	}
 }

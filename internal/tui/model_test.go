@@ -461,7 +461,7 @@ func TestSummaryTypesAcrossTitleSurfaces(t *testing.T) {
 		t.Helper()
 		rows := plainRows(m)
 		if !strings.Contains(rows[m.sidebarRows()[0].y], prefix) || !strings.Contains(rows[panePadding], prefix) ||
-			!strings.Contains(strings.Join(rows, "\n"), "MOSHPIT  /  "+prefix) || m.displayTitle(m.chat()) != prefix {
+			!strings.Contains(rows[m.statusY()], `\m/ `+prefix) || m.displayTitle(m.chat()) != prefix {
 			t.Fatalf("expected synchronized title %q:\n%s", prefix, strings.Join(rows, "\n"))
 		}
 	}
