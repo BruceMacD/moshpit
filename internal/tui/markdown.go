@@ -38,7 +38,7 @@ func (p fenceParser) Continue(n ast.Node, reader text.Reader, pc parser.Context)
 	return state
 }
 
-type markdownStyle uint8
+type markdownStyle uint16
 
 const (
 	bold markdownStyle = 1 << iota
@@ -46,10 +46,13 @@ const (
 	strike
 	inlineCode
 	link
-	heading
+	heading1
+	heading2
+	heading3To6
+	tableHeader
 )
 
-func (s markdownStyle) apply(base lipgloss.Style, p *palette) lipgloss.Style {
+func (s markdownStyle) apply(base lipgloss.Style, p *palette, colorful bool) lipgloss.Style {
 	if s&bold != 0 {
 		base = base.Bold(true)
 	}
@@ -59,13 +62,35 @@ func (s markdownStyle) apply(base lipgloss.Style, p *palette) lipgloss.Style {
 	if s&strike != 0 {
 		base = base.Strikethrough(true)
 	}
+	// Inline code and links keep their own colors inside headings and emphasis.
+	if s&inlineCode != 0 {
+		if colorful {
+			return base.Foreground(p.Markdown.InlineCode)
+		}
+		return base.Foreground(p.InlineCode)
+	}
+	if s&link != 0 {
+		return base.Foreground(p.Link).Underline(true)
+	}
+	if !colorful {
+		if s&(heading1|heading2) != 0 {
+			return base.Foreground(p.Heading)
+		}
+		return base
+	}
 	switch {
-	case s&inlineCode != 0:
-		base = base.Foreground(p.InlineCode)
-	case s&link != 0:
-		base = base.Foreground(p.Link).Underline(true)
-	case s&heading != 0:
-		base = base.Foreground(p.Heading)
+	case s&heading1 != 0:
+		return base.Foreground(p.Markdown.Heading1)
+	case s&heading2 != 0:
+		return base.Foreground(p.Markdown.Heading2)
+	case s&heading3To6 != 0:
+		return base.Foreground(p.Markdown.Heading3To6)
+	case s&tableHeader != 0:
+		return base.Foreground(p.Markdown.TableHeader)
+	case s&bold != 0:
+		return base.Foreground(p.Markdown.Bold)
+	case s&italic != 0:
+		return base.Foreground(p.Markdown.Italic)
 	}
 	return base
 }
@@ -156,9 +181,13 @@ func (r *markdownRenderer) render(parent ast.Node, prefix string) {
 			var p paragraph
 			var style markdownStyle
 			if h, ok := n.(*ast.Heading); ok {
-				style = bold
-				if h.Level <= 2 {
-					style |= heading
+				switch h.Level {
+				case 1:
+					style = bold | heading1
+				case 2:
+					style = bold | heading2
+				default:
+					style = bold | heading3To6
 				}
 			}
 			r.inline(&p, node, style)
@@ -324,7 +353,7 @@ func (r *markdownRenderer) table(table *ext.Table, prefix string, width int) {
 		cells := make([]paragraph, len(widths))
 		style := markdownStyle(0)
 		if row == table.FirstChild() {
-			style = bold
+			style = bold | tableHeader
 		}
 		for cell, i := row.FirstChild(), 0; cell != nil; cell, i = cell.NextSibling(), i+1 {
 			r.inline(&cells[i], cell, style)

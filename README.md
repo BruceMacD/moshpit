@@ -14,7 +14,7 @@ For development, install [Air](https://github.com/air-verse/air) on `PATH` and r
 ./run.sh
 ```
 
-Air rebuilds Moshpit when Go sources, module files or the embedded color palette change. On startup and after each successful build, `./run.sh` restarts both the server and the UI. **Restarting cancels active runs and disconnects all clients using the same data directory.** Use a separate `PIT_DATA_DIR` for development to keep your regular chats running.
+Air rebuilds Moshpit when Go sources, module files or the embedded settings and color defaults change. On startup and after each successful build, `./run.sh` restarts both the server and the UI. **Restarting cancels active runs and disconnects all clients using the same data directory.** Use a separate `PIT_DATA_DIR` for development to keep your regular chats running.
 
 Quit the UI to stop watching and leave the server running. To watch only the foreground server, run `./run.sh serve` and connect with `pit` in another terminal.
 
@@ -26,9 +26,35 @@ The chat header shows the harness and model. The spinner above the input shows t
 
 The welcome screen lists the current project first, followed by previously opened projects.
 
-## Colors
+## Settings and colors
 
-On first launch, Moshpit creates `~/.moshpit/colors.json` with a palette based on Rex’s **Merino Dark** theme. Edit the `#RRGGBB` values and reopen the UI to apply them. No server restart is needed. Omitted colors use the defaults.
+Moshpit creates [`~/.moshpit/settings.json`](internal/tui/settings.json) for general settings and [`~/.moshpit/colors.json`](internal/tui/colors.json) for the palette, based on Rex’s **Merino Dark** theme. Reopen the UI to apply changes to either file. No server restart is needed. Omitted fields use the defaults.
+
+**Colorful Markdown** is on by default in prompts and replies. To turn it off, set `colorfulMarkdown` to `false` in `~/.moshpit/settings.json`.
+
+```json
+{
+  "colorfulMarkdown": false
+}
+```
+
+To customize the colors, edit the `markdown` section of `~/.moshpit/colors.json`. If you have an older palette, add this section at the top level. You can override any subset of these `#RRGGBB` values.
+
+```json
+{
+  "markdown": {
+    "bold": "#79C0FF",
+    "italic": "#BC8CFF",
+    "inlineCode": "#39C5CF",
+    "heading1": "#FFFFFF",
+    "heading2": "#79C0FF",
+    "heading3To6": "#B1BAC4",
+    "tableHeader": "#B1BAC4"
+  }
+}
+```
+
+With colorful Markdown off, emphasis and table headers keep their formatting and use the normal text color. The top-level `heading` and `inlineCode` colors apply to level 1 and 2 headings and inline code. Links use `link` and fenced code blocks use `syntax` in both modes.
 
 The sidebar, chat and footer use your terminal background. Sent messages are slightly lighter. If the terminal doesn't report its background, Moshpit uses `pane` to calculate that tint. `border` colors the thin outlines around the sidebar and chat. `metadata` colors the harness and model in the chat header, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
 

@@ -11,7 +11,7 @@ import (
 )
 
 func loadingWelcome(path string) model {
-	return newModel(path, session.Event{State: &session.State{Projects: []session.Project{{Name: "score", Path: path}}, SidebarWidth: 34}, Installed: [session.AgentCount]bool{session.Codex: true, session.Pi: true}}, defaultPalette)
+	return newModel(path, session.Event{State: &session.State{Projects: []session.Project{{Name: "score", Path: path}}, SidebarWidth: 34}, Installed: [session.AgentCount]bool{session.Codex: true, session.Pi: true}}, testTheme())
 }
 
 func welcome(path string) model {
@@ -31,7 +31,7 @@ func TestStartupUsesNonemptyHistory(t *testing.T) {
 		SelectedID: 2, SidebarWidth: 34,
 	}
 	open := func() model {
-		return resized(newModel("/work/score", session.Event{State: &state, Installed: [session.AgentCount]bool{session.Codex: true}}, defaultPalette), 80, 24)
+		return resized(newModel("/work/score", session.Event{State: &state, Installed: [session.AgentCount]bool{session.Codex: true}}, testTheme()), 80, 24)
 	}
 	m := open()
 	screen := strings.Join(plainRows(m), "\n")
@@ -485,7 +485,7 @@ func TestWelcomeVisualBounds(t *testing.T) {
 }
 
 func TestWelcomeMouseAndNoAgents(t *testing.T) {
-	m := resized(newModel("/project", session.Event{State: &session.State{Projects: []session.Project{{Name: "project", Path: "/project"}}}}, defaultPalette), 80, 24)
+	m := resized(newModel("/project", session.Event{State: &session.State{Projects: []session.Project{{Name: "project", Path: "/project"}}}}, testTheme()), 80, 24)
 	press(&m, "down")
 	press(&m, "enter")
 	if sent(m, session.Create, 0) || !strings.Contains(m.View().Content, "PATH") {
@@ -955,7 +955,7 @@ func TestClaudeDiscoveryAndSelection(t *testing.T) {
 	}
 	newClaude := func(chats ...session.Chat) model {
 		state := &session.State{Projects: []session.Project{{Name: "repo", Path: "/repo"}}, Chats: chats, SidebarWidth: 34}
-		m := resized(newModel("/repo", session.Event{State: state, Installed: [session.AgentCount]bool{session.Claude: true}}, defaultPalette), 120, 36)
+		m := resized(newModel("/repo", session.Event{State: state, Installed: [session.AgentCount]bool{session.Claude: true}}, testTheme()), 120, 36)
 		if !m.form.open {
 			m.openForm()
 		}

@@ -18,6 +18,15 @@
   "link": "#58A6FF",
   "inlineCode": "#79C0FF",
 
+  "markdown": {
+    "bold": "#79C0FF",
+    "italic": "#BC8CFF",
+    "inlineCode": "#39C5CF",
+    "heading1": "#FFFFFF",
+    "heading2": "#79C0FF",
+    "heading3To6": "#B1BAC4",
+    "tableHeader": "#B1BAC4"
+  },
   "agents": {
     "claude": "#FFA198",
     "codex": "#79C0FF",

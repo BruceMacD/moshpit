@@ -29,6 +29,10 @@ func Run(conn net.Conn, project string) error {
 	if err != nil {
 		return err
 	}
+	prefs, err := loadSettings()
+	if err != nil {
+		return err
+	}
 	c := &client{conn: conn, in: json.NewDecoder(conn), out: json.NewEncoder(conn)}
 	if err := c.out.Encode(session.Command{Kind: session.Attach, Path: project}); err != nil {
 		return err
@@ -40,7 +44,7 @@ func Run(conn net.Conn, project string) error {
 	if initial.Kind != session.Snapshot || initial.State == nil {
 		return fmt.Errorf("expected workspace from Moshpit server: %s", initial.Notice)
 	}
-	c.model = newModel(project, initial, colors)
+	c.model = newModel(project, initial, newTheme(colors, prefs))
 	_, err = tea.NewProgram(c).Run()
 	return errors.Join(err, c.err)
 }
@@ -103,10 +107,10 @@ func localChat(c *session.Chat, previous *chat) chat {
 	return current
 }
 
-func newModel(project string, initial session.Event, colors palette) model {
+func newModel(project string, initial session.Event, theme *theme) model {
 	state := initial.State
 	m := model{projects: state.Projects, installed: initial.Installed,
-		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, spinnerTime: time.Now(), theme: newTheme(colors),
+		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, spinnerTime: time.Now(), theme: theme,
 	}
 	for i, p := range m.projects {
 		if p.Path == project {

@@ -13,11 +13,13 @@ import (
 	"moshpit/internal/session"
 )
 
+func testTheme() *theme { return newTheme(defaultPalette, defaultSettings) }
+
 func testModel() model {
 	m := newModel("/repo", session.Event{
 		State:     &session.State{Projects: []session.Project{{Name: "repo", Path: "/repo"}, {Name: "website", Path: "/git/website"}}, SidebarWidth: 34},
 		Installed: [session.AgentCount]bool{true, true, true},
-	}, defaultPalette)
+	}, testTheme())
 	m.form = sessionForm{}
 	m.outbox = nil
 	m.welcomeTicking = false
@@ -1079,7 +1081,7 @@ func TestViewShowsActivityFeatures(t *testing.T) {
 }
 
 func TestViewPreservesWideCharactersAndBoundaries(t *testing.T) {
-	c := newCanvas(10, 1, newTheme(defaultPalette))
+	c := newCanvas(10, 1, testTheme())
 	c.put(0, 0, "a界b", "text", -1, 0)
 	if got := ansi.Strip(c.String()); got != "a界b      " {
 		t.Errorf("canvas = %q", got)

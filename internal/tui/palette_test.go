@@ -21,7 +21,7 @@ func TestPaletteOverrides(t *testing.T) {
 		t.Fatal("session details, activity and draft should be distinguishable")
 	}
 	path := filepath.Join(home, ".moshpit", "colors.json")
-	if err := os.WriteFile(path, []byte(`{"metadata":"#B3DCAC","activity":"#FF9040","syntax":{"string":"#B4D4CE"}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"metadata":"#B3DCAC","activity":"#FF9040","syntax":{"string":"#B4D4CE"},"markdown":{"bold":"#FF9040"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	p, err := loadPalette()
@@ -31,8 +31,11 @@ func TestPaletteOverrides(t *testing.T) {
 	if p.InputText != original.InputText || p.Syntax.Keyword != original.Syntax.Keyword || p.Syntax.String == original.Syntax.String {
 		t.Fatal("partial overrides should preserve other colors, including nested syntax colors")
 	}
+	if p.Markdown.Bold != p.Activity || p.Markdown.Italic != original.Markdown.Italic || p.Markdown.InlineCode != original.Markdown.InlineCode {
+		t.Fatal("a bold override should only affect bold Markdown")
+	}
 	m := testModel()
-	m.theme = newTheme(p)
+	m.theme = newTheme(p, defaultSettings)
 	m.focus = focusComposer
 	m.chat().insert("draft")
 	screen := uv.NewScreenBuffer(m.width, m.height)
@@ -58,7 +61,7 @@ func TestInvalidPalettePreservesUserFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, ".moshpit", "colors.json")
-	for _, bad := range []string{`{"activity":"#ZZ3344"}`, `{"agents":{"codex":"blue"}}`, `{"metdata":"#FFFFFF"}`, `{} {}`, `null`} {
+	for _, bad := range []string{`{"activity":"#ZZ3344"}`, `{"agents":{"codex":"blue"}}`, `{"markdown":{"bold":"red"}}`, `{"metdata":"#FFFFFF"}`, `{} {}`, `null`} {
 		if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
 			t.Fatal(err)
 		}
