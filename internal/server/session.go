@@ -99,9 +99,12 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 				s.send(p, session.Event{Kind: session.Skills, ID: cmd.ID, Skills: skills})
 			})
 		})
-	case session.Prompt:
+	case session.Prompt, session.StartLoop:
 		return s.prompt(p, c, cmd)
 	case session.Cancel:
+		if cmd.LoopID != 0 {
+			return s.cancelLoop(c, cmd)
+		}
 		return s.cancelRun(c, cmd.RunID)
 	case session.SetModel:
 		if cmd.Agent != c.Agent || strings.TrimSpace(cmd.Model) == "" || strings.EqualFold(cmd.Model, session.DefaultModel) {
@@ -336,6 +339,7 @@ func (s *server) delete(c *session.Chat) error {
 	if err := s.remove(id); err != nil {
 		return err
 	}
+	s.stopLoop(c)
 	s.cancelTitle(id)
 	s.cancelPrediction(id)
 	if r := s.runs[runID]; r != nil {

@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -20,7 +21,7 @@ func TestSlashCompletion(t *testing.T) {
 	}
 	l := m.completionLayout()
 	rows := plainRows(m)
-	commands := []string{"› /new", "/copy", "/chats", "/model", "/stop", "/exit", "/quit-all"}
+	commands := []string{"› /new", "/copy", "/chats", "/model", "/loop", "/stop", "/exit", "/quit-all"}
 	if l.rows != len(commands) || !strings.Contains(rows[l.y], "Start a new session") {
 		t.Fatalf("unexpected command menu:\n%s", strings.Join(rows, "\n"))
 	}
@@ -117,7 +118,7 @@ func TestSlashCompletionClickAndDismiss(t *testing.T) {
 }
 
 func TestSlashCompletionLeavesPromptsAlone(t *testing.T) {
-	for _, draft := range []string{"see /new", "see\n/co", "/tmp/example.png", "/new/path", "/copy example", "/unknown"} {
+	for _, draft := range []string{"see /new", "see\n/co", "/tmp/example.png", "/new/path", "/copy example", "/unknown", "/loop/path", "/loopback 5m"} {
 		m := testModel()
 		m.selected = 1
 		m.openSelectedChat()
@@ -165,29 +166,95 @@ func TestHarnessSlashCompletion(t *testing.T) {
 	m.outbox = nil
 	m.apply(session.Event{Kind: session.Commands, ID: c.ID, Commands: []session.SlashCommand{
 		{Name: "loop", Description: "Repeat a prompt"},
+		{Name: "compact", Description: "Summarize history"},
 		{Name: "model", Description: "Shadow local command"},
 		{Name: "new"},
 	}})
 	s := m.completion
 	if s == nil || len(s.matches) != len(slashCommands)+1 || s.matches[s.selected].value != "/copy" ||
-		s.matches[len(slashCommands)].value != "/loop" {
-		t.Fatalf("expected local choices followed by /loop, got %+v", s)
+		s.matches[len(slashCommands)].value != "/compact" {
+		t.Fatalf("expected local choices followed by /compact, got %+v", s)
 	}
-	press(&m, "l")
+	press(&m, "c")
 	press(&m, "o")
+	press(&m, "m")
 	l := m.completionLayout()
 	row := plainRows(m)[l.y]
-	if l.rows != 1 || !strings.Contains(row, "› /loop") || !strings.Contains(row, "✳") || !strings.Contains(row, "Repeat a prompt") {
+	if l.rows != 1 || !strings.Contains(row, "› /compact") || !strings.Contains(row, "✳") || !strings.Contains(row, "Summarize history") {
 		t.Fatalf("unexpected Claude menu: %q", row)
 	}
 	press(&m, "enter")
-	if c.Draft != "/loop" || m.completion != nil || sent(m, session.Prompt, c.ID) || sent(m, session.ListCommands, c.ID) {
+	if c.Draft != "/compact" || m.completion != nil || sent(m, session.Prompt, c.ID) || sent(m, session.ListCommands, c.ID) {
 		t.Fatalf("expected insertion only, draft %q, outbox %+v", c.Draft, m.outbox)
 	}
-	pasteDraft(&m, " 5m check CI")
+	pasteDraft(&m, " keep CI details")
 	press(&m, "enter")
-	if req := m.outbox[len(m.outbox)-1]; req.Kind != session.Prompt || req.Text != "/loop 5m check CI" {
+	if req := m.outbox[len(m.outbox)-1]; req.Kind != session.Prompt || req.Text != "/compact keep CI details" {
 		t.Fatalf("harness prompt changed: %+v", req)
+	}
+}
+
+func TestSlashLoop(t *testing.T) {
+	m := testModel()
+	m.selected = 1
+	m.openSelectedChat()
+	c := m.chat()
+	pasteDraft(&m, "/lo")
+	press(&m, "tab")
+	if c.Draft != "/loop" || !strings.Contains(plainRows(m)[m.statusY()], "/loop 5m") {
+		t.Fatal("completing /loop should show its syntax")
+	}
+	pasteDraft(&m, " 5m Check CI.\n  Delegate if needed.")
+	draft := c.Draft
+	m.outbox = nil
+	press(&m, "enter")
+	if len(m.outbox) != 1 || c.Draft != "" {
+		t.Fatalf("expected a single submission, got %+v", m.outbox)
+	}
+	cmd := m.outbox[0]
+	if cmd.Kind != session.StartLoop || cmd.ID != c.ID || cmd.Interval != 5*time.Minute || cmd.Text != "Check CI.\n  Delegate if needed." {
+		t.Fatalf("unexpected schedule: %+v", cmd)
+	}
+	m.apply(session.Event{Kind: session.Failure, Failed: &cmd, Notice: "chat changed"})
+	if c.Draft != draft || c.Cursor != len(draft) {
+		t.Fatalf("lost loop draft after rejection: %q", c.Draft)
+	}
+	press(&m, "enter")
+	pasteDraft(&m, " More context")
+	m.apply(session.Event{Kind: session.Failure, Failed: &cmd, Notice: "chat changed"})
+	if c.Draft != draft+" More context" || c.Cursor != len(c.Draft) {
+		t.Fatalf("lost command or subsequent typing: %q", c.Draft)
+	}
+}
+
+func TestInvalidLoopStaysInComposer(t *testing.T) {
+	for _, draft := range []string{"/loop", "/loop 5m", "/loop 5m   ", "/loop check CI", "/loop 0s run", "/loop -1h run", "/loop 50ms run"} {
+		m := testModel()
+		m.selected = 1
+		m.openSelectedChat()
+		pasteDraft(&m, draft)
+		m.outbox = nil
+		press(&m, "enter")
+		if m.chat().Draft != draft || len(m.outbox) != 0 || !strings.Contains(m.notice, "/loop") {
+			t.Fatalf("invalid command %q: draft %q, requests %+v, notice %q", draft, m.chat().Draft, m.outbox, m.notice)
+		}
+	}
+}
+
+func TestStopLoop(t *testing.T) {
+	for _, status := range []string{"working", "done"} {
+		m := testModel()
+		m.openSelectedChat()
+		c := m.chat()
+		c.Status, c.RunID = status, 47
+		c.Loop = &session.Loop{ID: 42, Interval: time.Minute}
+		pasteDraft(&m, "/stop")
+		m.outbox = nil
+		press(&m, "enter")
+		if len(m.outbox) != 2 || m.outbox[0].Kind != session.Cancel || m.outbox[0].ID != c.ID ||
+			m.outbox[0].RunID != 47 || m.outbox[0].LoopID != 42 || c.Draft != "" {
+			t.Fatalf("failed to stop %s loop: %+v", status, m.outbox)
+		}
 	}
 }
 

@@ -167,7 +167,8 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `/copy`, then `Enter` | Copy the latest agent reply as Markdown |
 | `/chats`, then `Enter` | Focus the chat list and leave the current run going |
 | `/model`, then `Enter` | Search the current harness’s models. Press `Enter` to select one for this chat’s next turn or `Esc` to keep the current model. |
-| `/stop`, then `Enter` | Cancel the current chat’s active turn |
+| `/loop 5m Check CI`, then `Enter` | Run a prompt now and repeat it every five minutes |
+| `/stop`, then `Enter` | Stop this chat’s loop and cancel its active turn |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |
 | `e` | Expand tool activity |
 | `g` | Show the newest message |
@@ -183,7 +184,22 @@ Type `/` at the start of the composer. Moshpit lists its own commands first, fol
 
 Moshpit asks [Claude Code](https://code.claude.com/docs/en/agent-sdk/skills) or [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#get_commands) for commands in the chat’s working directory. The list is cached for one minute per chat. Codex’s app-server has no slash command catalog. Use `$` for Codex skills.
 
-An exact Moshpit command takes priority. Other slash commands go to the harness as written, even if they don’t appear in the menu. Moshpit starts a fresh CLI process for each turn, so [Claude’s `/loop`](https://code.claude.com/docs/en/scheduled-tasks) can’t keep polling between turns.
+Moshpit commands take priority. Other slash commands go to the harness as written, even if they don’t appear in the menu.
+
+### Recurring checks
+
+Use `/loop <interval> <prompt>` in a Claude Code, Codex or Pi chat. The server runs the prompt immediately and repeats it in the same chat. Use an interval like `30s`, `5m` or `1h` (minimum `1s`). Each check uses the chat’s current model and can incur provider charges.
+
+You can ask the agent to [delegate work](docs/mcp.md) when a check finds a problem.
+
+```text
+/loop 5m Check CI. If a test fails, ask Codex to investigate and fix it. First check whether another session is already working on that failure.
+```
+
+The sidebar shows ↻ while a loop is active. If the chat is busy or waiting for approval, Moshpit skips that interval. You can send other messages between checks without changing the recurring prompt.
+
+- `/stop` ends the loop, even between checks, and cancels any active turn in this chat. Other chats keep running. Use `Esc` to cancel just the current turn.
+- `/exit` detaches the UI and leaves the loop running. The loop ends if the harness returns an error during a check, you delete the chat, or the server stops. Loops don’t resume after a server restart.
 
 ### Suggested replies
 

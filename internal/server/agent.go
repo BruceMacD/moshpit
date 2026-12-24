@@ -57,6 +57,9 @@ func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
 	if cmd.Draft == nil {
 		cmd.Text = strings.TrimSpace(cmd.Text)
 	}
+	if cmd.Kind == session.StartLoop {
+		return s.startLoop(p, c, cmd)
+	}
 	return s.startPrompt(p, c, cmd.Text, 0, c == p.pending, cmd.Images...)
 }
 
@@ -74,13 +77,17 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	}
 	s.state.LastRunID++
 	c.RunID, c.Status, c.Unread = s.state.LastRunID, "working", false
+	startingLoop := c.Loop != nil && c.Loop.ID == 0
+	if startingLoop {
+		c.Loop.ID = c.RunID
+	}
 	c.RunAutoReview = c.AutoReview
 	c.Suggestion = ""
 	c.RunStartedAt = time.Now().UTC()
 	c.LastUsedAt = c.RunStartedAt
-	if sender == 0 {
+	if p != nil {
 		c.Draft, c.Cursor, c.Scroll, c.Attachments = "", 0, session.Latest, nil
-	} else {
+	} else if sender != 0 {
 		c.Receipts = append(c.Receipts, session.Receipt{RunID: c.RunID, SenderID: sender, Start: len(c.Messages), Status: "working"})
 		text = fmt.Sprintf("[From Moshpit session %d]\n\n%s", sender, strings.TrimSpace(text))
 	}
@@ -125,7 +132,8 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 		Directory: c.Directory(), SessionID: c.SessionID, AutoReview: c.RunAutoReview,
 		MCP: &harness.MCP{Socket: s.socket, Token: r.token},
 	}
-	s.workers.Go(func() { s.runAgent(r, runID, req, sender == 0) })
+	suggestions := p != nil && !startingLoop
+	s.workers.Go(func() { s.runAgent(r, runID, req, suggestions) })
 	return nil
 }
 
@@ -300,6 +308,10 @@ func (s *server) finish(c *session.Chat, err error) {
 		c.Status, notice = "error", name+" failed · see transcript"
 		if errors.Is(err, context.Canceled) {
 			c.Status, notice, text = "cancelled", name+" run cancelled", "Run cancelled."
+		} else if l := s.loops[c.ID]; l != nil && l.runID == c.RunID {
+			s.stopLoop(c)
+			text += "\nLoop stopped."
+			notice = name + " failed · loop stopped"
 		}
 		delta = []session.Message{{Role: "notice", Text: text}}
 		c.Append(delta...)
