@@ -537,6 +537,9 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 			m.cancelAgent()
 		}
 	case "enter", "l", "right":
+		if key.String() == "right" && m.narrow() {
+			return false
+		}
 		if m.focus == focusSidebar {
 			m.openSelectedChat()
 		} else if key.String() == "enter" {
