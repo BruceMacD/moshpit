@@ -154,6 +154,42 @@ func TestHarnessLogos(t *testing.T) {
 	}
 }
 
+func TestHarnessLogoPadding(t *testing.T) {
+	m := testModel()
+	m.trueColor, m.images = true, newImagePreviews()
+	m.images.uploadLogos(m.theme.colors)
+	m.openForm()
+	l := m.welcomeLayout()
+	check := func(field, y int) {
+		t.Helper()
+		screen := m.renderCanvas()
+		items := m.choiceStrip(l, field)
+		if len(items) != session.AgentCount {
+			t.Fatalf("expected all harnesses to fit, got %+v", items)
+		}
+		for _, item := range items {
+			width := item.width
+			if field == comboField {
+				width-- // Exclude the gap between recent choices.
+			}
+			row := screen.rows[y][item.x : item.x+width]
+			if row[0].text != " " || row[width-1].text != " " || row[3].text != " " ||
+				row[1].text != imageCell(0, 0, 0).text || row[2].text != imageCell(0, 1, 0).text {
+				t.Fatalf("expected padded logo and name for choice %d: %q", item.index, plainRows(m)[y])
+			}
+			if item.role == "selected" && (row[0].style != row[4].style || row[width-1].style != row[4].style) {
+				t.Fatal("the highlight must include both padding cells")
+			}
+		}
+	}
+	check(comboField, l.combo)
+	press(&m, "+")
+	for range session.AgentCount {
+		check(agentField, l.harness)
+		press(&m, "right")
+	}
+}
+
 func TestCodexLogoInHarnessChoices(t *testing.T) {
 	m := testModel()
 	m.trueColor, m.images = true, newImagePreviews()
