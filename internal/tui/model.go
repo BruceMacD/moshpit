@@ -227,7 +227,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uv.KittyGraphicsEvent:
 		if m.trueColor && m.images == nil && msg.Options.ID == graphicsQueryID && string(msg.Payload) == "OK" {
 			m.images = newImagePreviews()
-			cmd = tea.Raw(ansi.WindowOp(16))
+			cmd = tea.Raw(ansi.WindowOp(16) + m.images.uploadLogos(m.theme.colors))
 		}
 	case imageLoaded:
 		cmd = m.finishImage(msg)

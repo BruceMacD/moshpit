@@ -35,6 +35,7 @@ type canvas struct {
 	hasInput   bool
 	draft      composerLayout
 	imagePaths map[int]string
+	logos      agentLogos
 }
 
 func newCanvas(width, height int, t *theme) *canvas {
@@ -173,6 +174,9 @@ func (m model) dialogOpen() bool {
 
 func (m model) renderCanvas() *canvas {
 	c := newCanvas(m.width, m.height, m.theme)
+	if m.images != nil && m.trueColor {
+		c.logos = m.images.logos
+	}
 	if m.showSidebar() {
 		m.sidebar(c)
 	}
@@ -358,6 +362,7 @@ func (m model) sidebar(c *canvas) {
 			item.fadeTitle(row.y, 3+markWidth, ansi.StringWidth(visible))
 		}
 		item.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
+		item.agentIcon(row.y, 1)
 		item.put(row.y, 2+markWidth, pin, "muted", 1, 0)
 		statusRole := "muted"
 		status := chat.Status
@@ -603,6 +608,7 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	}
 	if width > markWidth {
 		c.put(y, x, agent.Mark, "agent", markWidth, chat.Agent)
+		c.agentIcon(y, x)
 		c.put(y, x+markWidth, fit(modelLabel, width-markWidth, true), "metadata", width-markWidth, 0)
 	}
 }

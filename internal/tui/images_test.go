@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"maps"
 	"net/url"
@@ -86,6 +87,88 @@ func TestImageCapabilities(t *testing.T) {
 	if supportsImagePlaceholders() {
 		t.Fatal("terminal identity leaked through tmux")
 	}
+}
+
+func TestHarnessLogos(t *testing.T) {
+	m := testModel()
+	m.trueColor, m.ticking = true, true
+	m.openSelectedChat()
+	if !strings.Contains(m.View().Content, "✺") {
+		t.Fatal("the text fallback must remain until graphics support is confirmed")
+	}
+	ok := uv.KittyGraphicsEvent{Options: kitty.Options{ID: graphicsQueryID}, Payload: []byte("OK")}
+	next, cmd := m.Update(ok)
+	m = next.(model)
+	raw := runImageCommands(t, &m, cmd)
+	logos := m.images.logos
+	if len(logos) != session.AgentCount || strings.Count(raw, "U=1") != 2*session.AgentCount || strings.Count(raw, "c=2,r=1") != 2*session.AgentCount {
+		t.Fatalf("expected two reusable two-cell placements per harness: %+v", logos)
+	}
+	if _, cmd := m.Update(ok); cmd != nil {
+		t.Fatal("repeated capability response reuploaded the logo")
+	}
+	check := func(x, y, id int) {
+		t.Helper()
+		screen := uv.NewScreenBuffer(m.width, m.height)
+		uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+		for col := range 2 {
+			cell := screen.CellAt(x+col, y)
+			if cell.Content != imageCell(0, col, 0).text || cell.Width != 1 || cell.Style.Attrs&uv.AttrReverse != 0 {
+				t.Fatalf("invalid logo at (%d,%d): %+v", x+col, y, cell)
+			}
+			r, g, b, _ := cell.Style.Fg.RGBA()
+			if int(r>>8)<<16|int(g>>8)<<8|int(b>>8) != id {
+				t.Fatalf("wrong logo for the background at (%d,%d)", x+col, y)
+			}
+		}
+	}
+	for _, row := range m.sidebarRows() {
+		chat := m.chats[row.chatIndex]
+		logo := logos[session.Agents[chat.Agent].Mark]
+		check(1, row.y, logo.onDark)
+		if got := m.renderCanvas().rows[row.y][4].text; !strings.HasPrefix(chat.Title, got) {
+			t.Fatalf("logo shifted the title of %q", chat.Title)
+		}
+	}
+	logo := logos[session.Agents[session.Codex].Mark]
+	y := m.sidebarRows()[0].y
+	margin, _ := m.conversationLayout()
+	x := m.conversationX() + margin
+	check(x, 2, logo.onDark)
+	drag(&m, 1, y, 3+len(m.chat().Title), y)
+	if got := m.selection.text(); got != "⌖"+m.chat().Title {
+		t.Fatalf("logo interfered with copying a pinned chat: %q", got)
+	}
+	press(&m, "esc")
+	m.theme.setBackground(color.White)
+	check(x, 2, logo.onLight)
+	check(1, y, logo.onDark) // Selected rows still use the dark highlight.
+	m.selected = 1
+	check(1, y, logo.onLight)
+	if len(m.images.placed) != 0 || len(m.renderCanvas().imagePaths) != 0 {
+		t.Fatal("a logo was treated as an attachment")
+	}
+}
+
+func TestCodexLogoInHarnessChoices(t *testing.T) {
+	m := testModel()
+	m.trueColor, m.images = true, newImagePreviews()
+	m.images.uploadLogos(m.theme.colors)
+	m.chats = nil
+	m.installed = [session.AgentCount]bool{session.Codex: true}
+	m.openForm()
+	check := func(y int) {
+		t.Helper()
+		row := plainRows(m)[y]
+		if strings.Count(row, string(kitty.Placeholder)) != 2 || !strings.Contains(row, "Codex") || ansi.StringWidth(row) != m.width {
+			t.Fatalf("unexpected Codex label: %q", row)
+		}
+	}
+	check(m.welcomeLayout().combo)
+	press(&m, "+")
+	check(m.welcomeLayout().harness)
+	press(&m, "space")
+	check(m.pickerLayout().y + 2)
 }
 
 func TestReplyImage(t *testing.T) {

@@ -375,6 +375,9 @@ func (m model) pickerView(c *canvas) {
 			prefix, role = "› ", "focus"
 		}
 		c.band(l.y+2+row, l.x, l.x+2, fit(prefix+label, width, true), role)
+		if f.field == agentField {
+			c.agentIcon(l.y+2+row, l.x+4)
+		}
 	}
 	// Keep the distinguishing end of long provider/model IDs.
 	if f.field == modelField && l.rows > 0 {

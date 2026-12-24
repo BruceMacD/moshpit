@@ -73,6 +73,7 @@ func replyImagePath(dir, destination string) string {
 // older images so scrolling back to them doesn't change the transcript height.
 type imagePreviews struct {
 	cell          image.Point
+	logos         agentLogos
 	chatID, runID int
 	sizes         map[string]image.Point
 	placed        map[imageBlock]int
@@ -85,6 +86,11 @@ func newImagePreviews() *imagePreviews {
 		cell: image.Pt(8, 16), sizes: make(map[string]image.Point),
 		placed: make(map[imageBlock]int), nextID: rand.IntN(1 << 24),
 	}
+}
+
+func (p *imagePreviews) allocateID() int {
+	p.nextID = p.nextID%0xffffff + 1
+	return p.nextID
 }
 
 type imageBlock struct {
@@ -212,8 +218,7 @@ func (m *model) loadVisibleImage() tea.Cmd {
 		return cmd
 	}
 	p.loading = true
-	p.nextID = p.nextID%0xffffff + 1
-	req := imageLoaded{chatID: chat.ID, runID: chat.RunID, path: next, id: p.nextID}
+	req := imageLoaded{chatID: chat.ID, runID: chat.RunID, path: next, id: p.allocateID()}
 	return tea.Batch(cmd, req.load)
 }
 
@@ -230,7 +235,11 @@ func (c *canvas) imageRow(y, x, row, width, id int, path string) {
 	c.imagePaths[id] = path
 	style := c.theme.id(styleKey{imageID: id})
 	for col := 0; col < width && x+col < c.width; col++ {
-		cluster := string([]rune{kitty.Placeholder, kitty.Diacritic(row), kitty.Diacritic(col)})
-		c.rows[y][x+col] = cell{text: cluster, style: style}
+		c.rows[y][x+col] = imageCell(row, col, style)
 	}
+}
+
+func imageCell(row, col, style int) cell {
+	cluster := string([]rune{kitty.Placeholder, kitty.Diacritic(row), kitty.Diacritic(col)})
+	return cell{text: cluster, style: style}
 }

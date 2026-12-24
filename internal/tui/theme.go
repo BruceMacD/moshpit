@@ -82,7 +82,11 @@ func (t *theme) setBackground(bg color.Color) {
 
 func (t *theme) render(key styleKey) ansiStyle {
 	if id := key.imageID; id != 0 {
-		return ansiStyle{key, fmt.Sprintf("\x1b[38;2;%d;%d;%dm", id>>16, id>>8&255, id&255), "\x1b[0m"}
+		prefix := fmt.Sprintf("\x1b[38;2;%d;%d;%dm", id>>16, id>>8&255, id&255)
+		if bg, ok := t.colors.imageBackground(key); ok {
+			prefix += fmt.Sprintf("\x1b[48;2;%d;%d;%dm", bg.R, bg.G, bg.B)
+		}
+		return ansiStyle{key, prefix, "\x1b[0m"}
 	}
 	style := t.colors.style(key)
 	if key.markdown != 0 {
@@ -108,6 +112,17 @@ func (t *theme) render(key styleKey) ansiStyle {
 		prefix += "\x1b[8m"
 	}
 	return ansiStyle{key, prefix, rendered[marker+1:]}
+}
+
+// Kitty uses the foreground for the image ID. Resolve reverse-video
+// highlights into explicit backgrounds so they don't invert the ID.
+func (p *palette) imageBackground(k styleKey) (ink, bool) {
+	style := p.style(k)
+	if style.GetReverse() {
+		return style.GetForeground().(ink), true
+	}
+	bg, ok := style.GetBackground().(ink)
+	return bg, ok
 }
 
 func (base ink) blend(target ink, percent uint8) ink {
