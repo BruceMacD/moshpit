@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -24,9 +25,10 @@ type Store struct {
 }
 
 type checkpoint struct {
-	count    int
-	last     session.Message
-	receipts int
+	attachments *session.Attachments
+	count       int
+	last        session.Message
+	receipts    int
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
@@ -157,6 +159,11 @@ func (s *Store) migrate(ctx context.Context) error {
 		);
 	`, `
 		ALTER TABLE chats ADD COLUMN auto_review INTEGER NOT NULL DEFAULT 0;
+	`, `
+		CREATE TABLE draft_attachments (
+			chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+			content BLOB NOT NULL
+		);
 	`}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -221,6 +228,21 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
 		saved := s.saved[c.ID]
+		// Keep long pastes out of the chat row rewritten on every checkpoint.
+		if saved.attachments != c.Attachments {
+			if c.Attachments == nil {
+				_, err = tx.ExecContext(ctx, "DELETE FROM draft_attachments WHERE chat_id = ?", c.ID)
+			} else {
+				data, marshalErr := json.Marshal(c.Attachments)
+				if marshalErr != nil {
+					return marshalErr
+				}
+				_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO draft_attachments(chat_id,content) VALUES (?,?)", c.ID, data)
+			}
+			if err != nil {
+				return fmt.Errorf("save draft attachments: %w", err)
+			}
+		}
 		for _, r := range c.Receipts[saved.receipts:] {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO receipts(chat_id,run_id,sender_id,start_pos,end_pos,status)
 				VALUES (?,?,?,?,?,?) ON CONFLICT(chat_id,run_id) DO UPDATE SET end_pos=excluded.end_pos, status=excluded.status`,
@@ -267,10 +289,12 @@ func (s *Store) markSaved(chats []session.Chat) {
 	clear(s.saved)
 	for i := range chats {
 		c := &chats[i]
+		saved := checkpoint{attachments: c.Attachments}
 		if n := len(c.Messages); n > 0 {
 			// Only the last receipt can still be in flight.
-			s.saved[c.ID] = checkpoint{count: n, last: c.Messages[n-1], receipts: max(0, len(c.Receipts)-1)}
+			saved.count, saved.last, saved.receipts = n, c.Messages[n-1], max(0, len(c.Receipts)-1)
 		}
+		s.saved[c.ID] = saved
 	}
 }
 
@@ -314,18 +338,24 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
-		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, auto_review
-		FROM chats ORDER BY id`)
+		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, auto_review, a.content
+		FROM chats LEFT JOIN draft_attachments a ON a.chat_id = chats.id ORDER BY id`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var chat session.Chat
+		var attachments []byte
 		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
 			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
-			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.AutoReview); err != nil {
+			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.AutoReview, &attachments); err != nil {
 			return err
+		}
+		if attachments != nil {
+			if err := json.Unmarshal(attachments, &chat.Attachments); err != nil || !chat.Attachments.Valid(chat.Draft) {
+				return fmt.Errorf("invalid draft attachments in chat %d", chat.ID)
+			}
 		}
 		state.LastChatID = max(chat.ID, state.LastChatID)
 		// Keep unsupported legacy sessions in SQLite, out of the picker.

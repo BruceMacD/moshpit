@@ -41,7 +41,7 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	var received bool
 	talk := func(w wire) error {
 		w.approve, w.suggest = req.Approve, req.Suggest
-		err := w.claudePrompt(prompt, emit)
+		err := w.claudePrompt(prompt, emit, req.Images...)
 		received = w.InputOffset() != 0
 		return err
 	}
@@ -57,8 +57,16 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	return runCLI(ctx, req.Directory, "claude", args, talk)
 }
 
-func (w wire) claudePrompt(prompt string, emit func(Event)) error {
-	if err := w.Encode(object{"type": "user", "message": object{"role": "user", "content": prompt}}); err != nil {
+func (w wire) claudePrompt(prompt string, emit func(Event), images ...session.Image) error {
+	var content any = prompt
+	if len(images) > 0 {
+		blocks := []object{{"type": "text", "text": prompt}}
+		for _, img := range images {
+			blocks = append(blocks, object{"type": "image", "source": object{"type": "base64", "media_type": img.MimeType, "data": img.Data}})
+		}
+		content = blocks
+	}
+	if err := w.Encode(object{"type": "user", "message": object{"role": "user", "content": content}}); err != nil {
 		return err
 	}
 	return w.claudeStream(emit)

@@ -53,13 +53,16 @@ func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
 	if cmd.RunID != c.RunID || cmd.Agent != c.Agent || cmd.Model != c.Model {
 		return errors.New("chat changed; review it before sending")
 	}
-	return s.startPrompt(p, c, cmd.Text, 0, c == p.pending)
+	// Preserve indentation and trailing newlines from expanded attachments.
+	if cmd.Draft == nil {
+		cmd.Text = strings.TrimSpace(cmd.Text)
+	}
+	return s.startPrompt(p, c, cmd.Text, 0, c == p.pending, cmd.Images...)
 }
 
 // Only a terminal submission consumes a draft or changes the saved selection.
-func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, fresh bool) error {
-	text = strings.TrimSpace(text)
-	if text == "" {
+func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, fresh bool, images ...session.Image) error {
+	if strings.TrimSpace(text) == "" {
 		return errors.New("empty prompt")
 	}
 	if c.Status == "working" {
@@ -75,10 +78,10 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	c.Suggestion = ""
 	c.RunStartedAt = time.Now().UTC()
 	if sender == 0 {
-		c.Draft, c.Cursor, c.Scroll = "", 0, session.Latest
+		c.Draft, c.Cursor, c.Scroll, c.Attachments = "", 0, session.Latest, nil
 	} else {
 		c.Receipts = append(c.Receipts, session.Receipt{RunID: c.RunID, SenderID: sender, Start: len(c.Messages), Status: "working"})
-		text = fmt.Sprintf("[From Moshpit session %d]\n\n%s", sender, text)
+		text = fmt.Sprintf("[From Moshpit session %d]\n\n%s", sender, strings.TrimSpace(text))
 	}
 	prompt := session.Message{Role: "user", Text: text}
 	c.Append(prompt)
@@ -117,7 +120,7 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	}
 	s.runs[runID] = r
 	req := harness.Request{
-		Agent: c.Agent, Prompt: text, Model: c.Model, Thinking: c.Thinking,
+		Agent: c.Agent, Prompt: text, Images: images, Model: c.Model, Thinking: c.Thinking,
 		Directory: c.Directory(), SessionID: c.SessionID, AutoReview: c.RunAutoReview,
 		MCP: &harness.MCP{Socket: s.socket, Token: r.token},
 	}

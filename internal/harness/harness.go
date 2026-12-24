@@ -25,6 +25,7 @@ type Event struct {
 }
 
 type Request struct {
+	Images                              []session.Image
 	AutoReview                          bool
 	MCP                                 *MCP
 	Approve                             func(session.Approval) bool

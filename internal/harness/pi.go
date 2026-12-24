@@ -85,12 +85,20 @@ func runPi(ctx context.Context, req Request, emit func(Event)) error {
 	}
 	return runCLI(ctx, req.Directory, "pi", args, func(w wire) error {
 		w.approve = req.Approve
-		return w.piPrompt(req.textPrompt(), emit)
+		return w.piPrompt(req.textPrompt(), emit, req.Images...)
 	})
 }
 
-func (w wire) piPrompt(prompt string, emit func(Event)) error {
-	if err := w.Encode(object{"id": "prompt", "type": "prompt", "message": prompt}); err != nil {
+func (w wire) piPrompt(prompt string, emit func(Event), images ...session.Image) error {
+	cmd := object{"id": "prompt", "type": "prompt", "message": prompt}
+	if len(images) > 0 {
+		var parts []object
+		for _, img := range images {
+			parts = append(parts, object{"type": "image", "mimeType": img.MimeType, "data": img.Data})
+		}
+		cmd["images"] = parts
+	}
+	if err := w.Encode(cmd); err != nil {
 		return err
 	}
 	return w.piTurn(emit)

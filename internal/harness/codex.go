@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -175,6 +176,9 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 
 func (req Request) codexInput() []object {
 	input := []object{{"type": "text"}}
+	for _, img := range req.Images {
+		input = append(input, object{"type": "image", "url": "data:" + img.MimeType + ";base64," + base64.StdEncoding.EncodeToString(img.Data)})
+	}
 	var other []session.Skill
 	for _, s := range req.referencedSkills() {
 		if s.Native {

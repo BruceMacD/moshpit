@@ -103,6 +103,7 @@ type Chat struct {
 	Messages     []Message
 	Suggestion   string `json:",omitempty"` // Live suggestion for this run, separate from saved drafts.
 	Draft        string
+	Attachments  *Attachments `json:",omitempty"`
 	Cursor       int
 	Scroll       int
 	Project      string

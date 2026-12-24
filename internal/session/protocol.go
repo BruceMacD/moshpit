@@ -28,14 +28,18 @@ type Command struct {
 	Thinking              string `json:",omitempty"`
 	Agent                 int
 	Worktree, Enabled     bool
-	Draft                 *Draft `json:",omitempty"`
+	Draft                 *Draft  `json:",omitempty"`
+	Images                []Image `json:",omitempty"`
 	SidebarWidth, Scroll  int
 	Read                  bool
 }
 
 type Draft struct {
-	Text   string
-	Cursor int
+	Text        string
+	Cursor      int
+	Attachments *Attachments `json:",omitempty"`
+	// Reuse the last draft's immutable attachments on this ordered connection.
+	ReuseAttachments bool `json:",omitempty"`
 }
 
 const (
@@ -52,9 +56,10 @@ const (
 )
 
 type Event struct {
-	Kind      string
-	State     *State `json:",omitempty"`
-	Installed [AgentCount]bool
+	SupportsAttachments bool `json:",omitempty"`
+	Kind                string
+	State               *State `json:",omitempty"`
+	Installed           [AgentCount]bool
 	// Changed carries metadata plus only the new message fragments.
 	Chat         *Chat             `json:",omitempty"`
 	ID           int               `json:",omitempty"`

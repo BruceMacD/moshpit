@@ -30,7 +30,7 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			s.scheduleSave()
 		}
 		p.attached = true
-		s.send(p, session.Event{Kind: session.Snapshot, State: &s.state, Installed: s.installed})
+		s.send(p, session.Event{Kind: session.Snapshot, State: &s.state, Installed: s.installed, SupportsAttachments: true})
 		return nil
 	}
 	if cmd.Agent < 0 || cmd.Agent >= session.AgentCount {
@@ -135,20 +135,23 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			if d.Cursor < 0 || d.Cursor > len(d.Text) || !utf8.ValidString(d.Text[:d.Cursor]) {
 				return errors.New("invalid draft cursor")
 			}
-			prev, cursor, title := c.Draft, c.Cursor, c.Title
-			c.Draft, c.Cursor, c.Scroll = d.Text, d.Cursor, cmd.Scroll
-			if prev != c.Draft {
+			if !d.Attachments.Valid(d.Text) {
+				return errors.New("invalid draft attachments")
+			}
+			prev := *c
+			c.Draft, c.Cursor, c.Scroll, c.Attachments = d.Text, d.Cursor, cmd.Scroll, d.Attachments
+			if prev.Draft != c.Draft {
 				c.UpdateDraftTitle()
 			}
 			// Creation and withdrawal already notify other terminals.
-			shareTitle := title != c.Title && c != p.pending && !c.Empty() && len(s.clients) > 1
+			shareTitle := prev.Title != c.Title && c != p.pending && !c.Empty() && len(s.clients) > 1
 			if err := s.syncHistory(p, c); err != nil {
-				c.Draft, c.Cursor, c.Title = prev, cursor, title
+				*c = prev
 				return err
 			}
 			if shareTitle {
 				patch := *c
-				patch.Draft, patch.Cursor, patch.Scroll = "", 0, 0
+				patch.Draft, patch.Cursor, patch.Scroll, patch.Attachments = "", 0, 0, nil
 				s.notifyOthers(p, session.Event{Kind: session.Changed, Chat: &patch})
 			}
 		}

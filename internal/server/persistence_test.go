@@ -541,3 +541,54 @@ func TestAgentFinishPreservesFailure(t *testing.T) {
 		t.Fatalf("missing failure: %+v", failed)
 	}
 }
+
+func TestDraftAttachmentsAcrossRestartAndSend(t *testing.T) {
+	dir := t.TempDir()
+	runs := make(chan harness.Request, 1)
+	runner := testRunner(func(_ context.Context, r harness.Request, _ func(harness.Event)) error {
+		runs <- r
+		return nil
+	})
+	s := start(t, dir, runner)
+	c := s.attach(t, dir)
+	chat := c.create(session.Codex)
+	const draft = "[Image #1] [Text #2]"
+	items := []session.Attachment{
+		{ID: 1, Path: "/tmp/shot.png", Width: 7, Height: 8, Digest: "digest"},
+		{ID: 2, Start: len("[Image #1] "), Text: strings.Repeat("example\n", 20)},
+	}
+	c.send(session.Command{Kind: session.Preferences, ID: chat.ID, Draft: &session.Draft{
+		Text: draft, Cursor: len(draft), Attachments: &session.Attachments{Items: items},
+	}})
+	c.send(session.Command{Kind: session.Preferences, ID: chat.ID, Draft: &session.Draft{
+		Text: draft + "!", Cursor: len(draft) + 1, ReuseAttachments: true,
+	}})
+	c.send(session.Command{Kind: session.QuitAll})
+	c.expect(session.Stopped)
+	s.wait(t)
+	s = start(t, dir, runner)
+	c = s.attach(t, dir)
+	if len(c.state.Chats) != 1 || c.state.Chats[0].Draft != draft+"!" || !slices.Equal(c.state.Chats[0].Attachments.List(), items) {
+		t.Fatalf("lost attachment draft: %+v", c.state.Chats)
+	}
+	cmd := prompt(&c.state.Chats[0], "[Image #1] "+items[1].Text)
+	cmd.Draft = &session.Draft{Text: draft, Attachments: c.state.Chats[0].Attachments}
+	cmd.Images = []session.Image{{MimeType: "image/png", Data: []byte("fixture")}}
+	c.send(cmd)
+	changed := c.expect(session.Changed).Chat
+	if len(changed.Messages) != 1 || changed.Attachments != nil || changed.Draft != "" {
+		t.Fatal("unexpected attachment metadata in the transcript")
+	}
+	c.expect(session.Changed)
+	req := <-runs
+	if len(req.Images) != 1 || string(req.Images[0].Data) != "fixture" || req.Images[0].MimeType != "image/png" || req.Prompt != cmd.Text {
+		t.Fatalf("incorrect harness request: %+v", req)
+	}
+	c.send(session.Command{Kind: session.QuitAll})
+	c.expect(session.Stopped)
+	s.wait(t)
+	s = start(t, dir, runner)
+	if got := s.attach(t, dir).state.Chats[0]; got.Draft != "" || got.Attachments != nil {
+		t.Fatal("sent attachments came back as a draft")
+	}
+}

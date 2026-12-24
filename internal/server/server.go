@@ -142,10 +142,20 @@ func (s *server) connect(conn net.Conn) {
 			}
 		})
 		dec := json.NewDecoder(conn)
+		var lastAttachments *session.Attachments
 		for first := true; ; first = false {
 			var cmd session.Command
 			if dec.Decode(&cmd) != nil {
 				return
+			}
+			if d := cmd.Draft; d != nil {
+				if d.ReuseAttachments {
+					d.Attachments, d.ReuseAttachments = lastAttachments, false
+				}
+				lastAttachments = d.Attachments
+			}
+			if cmd.Kind == session.Prompt {
+				lastAttachments = nil
 			}
 			if first && cmd.Kind == session.MCP {
 				s.serveMCP(conn, dec.Buffered(), cmd.Text)
@@ -198,13 +208,14 @@ func (s *server) send(to *peer, event session.Event) {
 func (s *server) broadcast(event session.Event) { s.send(nil, event) }
 
 func (s *server) fail(p *peer, cmd session.Command, err error) {
+	cmd.Images = nil
 	s.send(p, session.Event{Kind: session.Failure, Failed: &cmd, Notice: err.Error()})
 }
 
 func (s *server) changed(c *session.Chat, notice string, messages ...session.Message) {
 	patch := *c
 	patch.Messages = messages
-	patch.Draft, patch.Cursor, patch.Scroll = "", 0, 0
+	patch.Draft, patch.Cursor, patch.Scroll, patch.Attachments = "", 0, 0, nil
 	s.broadcast(session.Event{Kind: session.Changed, Chat: &patch, Notice: notice})
 }
 
