@@ -2,6 +2,8 @@ package tui
 
 import (
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 	"moshpit/internal/session"
@@ -21,12 +23,36 @@ var slashCommands = []completion{
 
 func (c *chat) slashCommand() string {
 	draft := strings.TrimSpace(c.Draft)
-	for _, cmd := range slashCommands {
-		if draft == cmd.value {
-			return draft
-		}
+	if localCommand(draft) {
+		return draft
 	}
 	return ""
+}
+
+func localCommand(value string) bool {
+	for _, cmd := range slashCommands {
+		if value == cmd.value {
+			return true
+		}
+	}
+	return false
+}
+
+type commandCatalog struct {
+	entries []completion
+	expires time.Time // Zero while the lookup is in flight.
+}
+
+func (m *model) chatCommands(id int) commandCatalog {
+	if catalog, ok := m.commands[id]; ok && (catalog.expires.IsZero() || time.Now().Before(catalog.expires)) {
+		return catalog
+	}
+	if m.commands == nil {
+		m.commands = make(map[int]commandCatalog)
+	}
+	m.commands[id] = commandCatalog{}
+	m.queue(session.Command{Kind: session.ListCommands, ID: id})
+	return m.commands[id]
 }
 
 type completionMenu struct {
@@ -34,43 +60,102 @@ type completionMenu struct {
 	matches        []completion
 	selected       int
 	slash          bool
+	localCount     int
 
-	// Keep the skill catalog for the current token while the query changes.
 	query           string
 	loading, accept bool
-	skills          []session.Skill
+	// Keep the skill catalog for the current token while the query changes.
+	skills []session.Skill
 }
 
 // Commands occupy the entire draft. Leave paths, arguments and completed
 // commands alone so Enter retains its normal meaning in those cases.
-func (c *chat) slashMenu() *completionMenu {
+func (m *model) slashMenu() *completionMenu {
+	c := m.chat()
 	if c.Cursor != len(c.Draft) {
 		return nil
 	}
 	q := strings.TrimLeft(c.Draft, " \t")
-	if !strings.HasPrefix(q, "/") {
+	if !strings.HasPrefix(q, "/") || strings.Contains(q[1:], "/") || strings.IndexFunc(q, unicode.IsSpace) >= 0 {
 		return nil
 	}
-	var matches []completion
-	for _, cmd := range slashCommands {
-		if cmd.value == q {
+	s := &completionMenu{id: c.ID, start: c.Cursor - len(q), end: c.Cursor, slash: true, query: q}
+	if !s.matchCommands(slashCommands) {
+		return nil
+	}
+	s.localCount = len(s.matches)
+	if c.Agent == session.Claude || c.Agent == session.Pi {
+		catalog := m.chatCommands(c.ID)
+		if catalog.expires.IsZero() && len(s.matches) == 0 {
+			// A prefix with no visible choices is still a normal prompt.
+			// Remember it for the response without intercepting Enter.
+			m.waitingSlash = s
+		}
+		if !s.matchCommands(catalog.entries) {
 			return nil
 		}
-		if strings.HasPrefix(cmd.value, q) {
-			matches = append(matches, cmd)
-		}
 	}
-	if len(matches) == 0 {
+	if len(s.matches) == 0 {
 		return nil
 	}
-	return &completionMenu{id: c.ID, start: c.Cursor - len(q), end: c.Cursor, matches: matches, slash: true}
+	return s
+}
+
+// Return false on an exact match so Enter submits the completed command,
+// even when another command starts with the same name.
+func (s *completionMenu) matchCommands(commands []completion) bool {
+	for _, cmd := range commands {
+		if cmd.value == s.query {
+			return false
+		}
+		if strings.HasPrefix(cmd.value, s.query) {
+			s.matches = append(s.matches, cmd)
+		}
+	}
+	return true
+}
+
+func (m *model) receiveCommands(e session.Event) {
+	catalog, ok := m.commands[e.ID]
+	if !ok || !catalog.expires.IsZero() {
+		return
+	}
+	for _, cmd := range e.Commands {
+		if value := "/" + cmd.Name; !localCommand(value) {
+			catalog.entries = append(catalog.entries, completion{value, cmd.Description})
+		}
+	}
+	catalog.expires = time.Now().Add(time.Minute)
+	if e.Notice != "" {
+		catalog.expires = time.Now().Add(5 * time.Second)
+	}
+	m.commands[e.ID] = catalog
+	// Keep the local selection and never reopen a dismissed menu.
+	s := m.completion
+	if p := m.waitingSlash; p != nil && p.id == e.ID {
+		s, m.waitingSlash = p, nil
+	}
+	if s == nil || !s.slash || s.id != e.ID {
+		return
+	}
+	c := m.chat()
+	if c.ID != s.id || c.Cursor != s.end || c.Cursor != len(c.Draft) || c.Draft[s.start:] != s.query ||
+		!s.matchCommands(catalog.entries) || len(s.matches) == 0 {
+		m.completion = nil
+		return
+	}
+	m.completion = s
+	if s.accept {
+		m.insertCompletion(s.selected)
+	}
 }
 
 func (m *model) matchCompletions() {
+	m.waitingSlash = nil
 	c := m.chat()
 	start, end, ok := session.SkillToken(c.Draft, c.Cursor)
 	if !ok {
-		m.completion = c.slashMenu()
+		m.completion = m.slashMenu()
 		return
 	}
 	if m.completion == nil || m.completion.slash {
@@ -155,7 +240,9 @@ func (m model) completionLayout() pickerLayout {
 	_, height := m.composerWindow()
 	above, below := y-2-transcriptTop, m.paneBottom()-y-height
 	rows := min(len(s.matches), max(0, above, below))
-	if !s.slash {
+	if s.slash {
+		rows = min(10, rows)
+	} else {
 		rows = min(6, rows)
 	}
 	r := rect{x: m.conversationX() + margin, y: y + height + 1, width: width, height: rows}
@@ -179,8 +266,15 @@ func (m model) completionView(c *canvas) {
 			row, prefix, role = c.on(selectionBG), "› ", "accent"
 		}
 		row.put(l.y+i, l.x, fit(prefix+item.value, l.width, true), role, l.width, 0)
-		if w := l.width - nameWidth - 2; w >= 12 {
-			row.put(l.y+i, l.x+nameWidth+2, fit(item.description, w, true), "muted", w, 0)
+		x, w := l.x+nameWidth+2, l.width-nameWidth-2
+		if s.slash && l.first+i >= s.localCount && w >= 2 {
+			agent := m.chat().Agent
+			row.put(l.y+i, x, session.Agents[agent].Mark, "agent", 2, agent)
+			row.agentIcon(l.y+i, x)
+			x, w = x+3, w-3
+		}
+		if w >= 12 {
+			row.put(l.y+i, x, fit(item.description, w, true), "muted", w, 0)
 		}
 	}
 }

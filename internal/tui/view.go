@@ -944,6 +944,9 @@ func (m model) statusBar(c *canvas) {
 			hint = fittingHint(available, "Enter Run "+cmd+"   Tab Chats", "Enter Run "+cmd, "Enter Run")
 		}
 	}
+	if m.waitingSlash != nil {
+		hint = "Loading " + session.Agents[m.chat().Agent].Name + " commands…"
+	}
 	if s := m.completion; s != nil {
 		if s.loading {
 			hint = "Loading skills…"

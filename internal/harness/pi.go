@@ -20,6 +20,7 @@ type piFrame struct {
 		IsStreaming, IsCompacting           bool
 		Model                               struct{ Provider, ID string }
 		Models                              []struct{ Provider, ID string }
+		Commands                            []session.SlashCommand
 	}
 	AssistantMessageEvent struct {
 		Type, Delta  string

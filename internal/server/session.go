@@ -79,6 +79,18 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		return errors.New("chat no longer exists")
 	}
 	switch cmd.Kind {
+	case session.ListCommands:
+		agent, dir := c.Agent, c.Directory()
+		s.workers.Go(func() {
+			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+			defer cancel()
+			commands, err := harness.SlashCommands(ctx, agent, dir)
+			event := session.Event{Kind: session.Commands, ID: cmd.ID, Commands: commands}
+			if err != nil {
+				event.Notice = err.Error()
+			}
+			s.post(func() { s.send(p, event) })
+		})
 	case session.ListSkills:
 		agent, dir := c.Agent, c.Directory()
 		s.workers.Go(func() {

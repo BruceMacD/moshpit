@@ -177,6 +177,14 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 
 Deleting a chat stops its active run and removes the transcript, draft, and resume link from Moshpit. Project files, Git worktrees, and the agent CLI’s own history stay in place. Deleting the last chat brings back the welcome screen.
 
+### Harness commands
+
+Type `/` at the start of the composer. Moshpit lists its own commands first, followed by commands from the current harness with its icon. Type a prefix such as `/comp` in Claude Code and press `Tab` to fill in `/compact`. Add any arguments, then press `Enter` to send it.
+
+Moshpit asks [Claude Code](https://code.claude.com/docs/en/agent-sdk/skills) or [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#get_commands) for commands in the chat’s working directory. The list is cached for one minute per chat. Codex’s app-server has no slash command catalog. Use `$` for Codex skills.
+
+An exact Moshpit command takes priority. Other slash commands go to the harness as written, even if they don’t appear in the menu. Moshpit starts a fresh CLI process for each turn, so [Claude’s `/loop`](https://code.claude.com/docs/en/scheduled-tasks) can’t keep polling between turns.
+
 ### Suggested replies
 
 After a reply, the harness may suggest what to ask next. Moshpit shows the suggestion in muted text in the focused composer. Start typing a matching prefix to see just the remaining text. Press `→` at the end to fill it in, edit it, then press `Enter` to send. Inside a draft, `→` still moves the cursor. Typing something different hides the suggestion. `Esc` clears the draft and dismisses the suggestion for that turn. `Tab` returns to Chats and keeps the draft.

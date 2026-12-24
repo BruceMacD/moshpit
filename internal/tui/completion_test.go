@@ -152,6 +152,101 @@ func TestSlashCompletionIgnoresLateSkillLookup(t *testing.T) {
 	}
 }
 
+func TestHarnessSlashCompletion(t *testing.T) {
+	m := testModel()
+	m.selected = 1
+	m.openSelectedChat()
+	c := m.chat()
+	press(&m, "/")
+	press(&m, "down")
+	if !sent(m, session.ListCommands, c.ID) {
+		t.Fatal("expected command discovery for the active chat")
+	}
+	m.outbox = nil
+	m.apply(session.Event{Kind: session.Commands, ID: c.ID, Commands: []session.SlashCommand{
+		{Name: "loop", Description: "Repeat a prompt"},
+		{Name: "model", Description: "Shadow local command"},
+		{Name: "new"},
+	}})
+	s := m.completion
+	if s == nil || len(s.matches) != len(slashCommands)+1 || s.matches[s.selected].value != "/copy" ||
+		s.matches[len(slashCommands)].value != "/loop" {
+		t.Fatalf("expected local choices followed by /loop, got %+v", s)
+	}
+	press(&m, "l")
+	press(&m, "o")
+	l := m.completionLayout()
+	row := plainRows(m)[l.y]
+	if l.rows != 1 || !strings.Contains(row, "› /loop") || !strings.Contains(row, "✳") || !strings.Contains(row, "Repeat a prompt") {
+		t.Fatalf("unexpected Claude menu: %q", row)
+	}
+	press(&m, "enter")
+	if c.Draft != "/loop" || m.completion != nil || sent(m, session.Prompt, c.ID) || sent(m, session.ListCommands, c.ID) {
+		t.Fatalf("expected insertion only, draft %q, outbox %+v", c.Draft, m.outbox)
+	}
+	pasteDraft(&m, " 5m check CI")
+	press(&m, "enter")
+	if req := m.outbox[len(m.outbox)-1]; req.Kind != session.Prompt || req.Text != "/loop 5m check CI" {
+		t.Fatalf("harness prompt changed: %+v", req)
+	}
+}
+
+func TestPendingSlashCompletion(t *testing.T) {
+	m := testModel()
+	m.selected = 2
+	m.openSelectedChat()
+	c := m.chat()
+	press(&m, "/")
+	m.outbox = nil
+	pasteDraft(&m, "skill:r")
+	if sent(m, session.ListCommands, c.ID) || !strings.Contains(plainRows(m)[m.statusY()], "Loading Pi") {
+		t.Fatal("expected to reuse the pending Pi request")
+	}
+	press(&m, "tab")
+	m.apply(skillResults(c.ID))
+	m.apply(session.Event{Kind: session.Commands, ID: c.ID, Commands: []session.SlashCommand{
+		{Name: "skill:review"}, {Name: "skill:review-pr"},
+	}})
+	if c.Draft != "/skill:review" || m.completion != nil || sent(m, session.Prompt, c.ID) {
+		t.Fatalf("Tab should only insert the matching command, got %q", c.Draft)
+	}
+	press(&m, "backspace")
+	press(&m, "w")
+	if m.completion != nil {
+		t.Fatal("a complete command should not be replaced by a longer one")
+	}
+	press(&m, "enter")
+	if req := m.outbox[len(m.outbox)-1]; req.Kind != session.Prompt || req.Text != "/skill:review" {
+		t.Fatalf("expected exact command to reach Pi, got %+v", req)
+	}
+}
+
+func TestLateSlashCompletion(t *testing.T) {
+	m := testModel()
+	m.selected = 1
+	m.openSelectedChat()
+	c := m.chat()
+	press(&m, "/")
+	press(&m, "esc")
+	m.apply(session.Event{Kind: session.Commands, ID: c.ID, Commands: []session.SlashCommand{{Name: "review"}}})
+	if m.completion != nil || c.Draft != "/" {
+		t.Fatal("discovery reopened a dismissed menu")
+	}
+	press(&m, "r")
+	if m.completion == nil || m.completion.matches[0].value != "/review" {
+		t.Fatal("expected cached commands on the next edit")
+	}
+	press(&m, "esc")
+	press(&m, "tab")
+	m.selected = 2
+	m.openSelectedChat()
+	press(&m, "/")
+	m.apply(session.Event{Kind: session.Failure, Failed: &session.Command{Kind: session.ListCommands, ID: m.chat().ID}, Notice: "unknown command"})
+	if m.completion == nil || len(m.completion.matches) != len(slashCommands) || m.notice != "" {
+		t.Fatal("a failed lookup should leave only local commands in the new chat")
+	}
+}
+
 func TestSlashStop(t *testing.T) {
 	m := testModel()
 	m.openSelectedChat()
