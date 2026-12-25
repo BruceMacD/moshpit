@@ -34,12 +34,13 @@ func Skills(agent int, dir string) []session.Skill {
 	}
 	scan := func(base string, user bool) {
 		roots := [session.AgentCount]string{
-			session.Claude:   filepath.Join(base, ".claude"),
-			session.Codex:    filepath.Join(base, ".codex"),
-			session.Pi:       filepath.Join(base, ".pi"),
-			session.OMP:      filepath.Join(base, ".omp"),
-			session.OpenCode: filepath.Join(base, ".opencode"),
-			session.Hermes:   filepath.Join(base, ".hermes"),
+			session.Claude:      filepath.Join(base, ".claude"),
+			session.Codex:       filepath.Join(base, ".codex"),
+			session.Pi:          filepath.Join(base, ".pi"),
+			session.OMP:         filepath.Join(base, ".omp"),
+			session.OpenCode:    filepath.Join(base, ".opencode"),
+			session.Hermes:      filepath.Join(base, ".hermes"),
+			session.Antigravity: filepath.Join(base, ".agents"),
 		}
 		if user {
 			roots[session.Claude] = configDir("CLAUDE_CONFIG_DIR", roots[session.Claude])
@@ -48,11 +49,15 @@ func Skills(agent int, dir string) []session.Skill {
 			roots[session.OMP] = configDir("OMP_AGENT_DIR", filepath.Join(roots[session.OMP], "agent"))
 			roots[session.OpenCode] = filepath.Join(configDir("XDG_CONFIG_HOME", filepath.Join(base, ".config")), "opencode")
 			roots[session.Hermes] = configDir("HERMES_HOME", roots[session.Hermes])
+			roots[session.Antigravity] = filepath.Join(base, ".gemini", "config")
 		}
 		scanSkillDir(filepath.Join(roots[agent], "skills"), true, add)
-		scanSkillDir(filepath.Join(base, ".agents", "skills"), agent == session.Codex || agent == session.Pi, add)
+		shared := filepath.Join(base, ".agents")
+		if roots[agent] != shared {
+			scanSkillDir(filepath.Join(shared, "skills"), agent == session.Codex || agent == session.Pi || agent == session.Antigravity, add)
+		}
 		for i, root := range roots {
-			if i != agent {
+			if i != agent && root != shared {
 				scanSkillDir(filepath.Join(root, "skills"), false, add)
 			}
 		}
@@ -181,7 +186,7 @@ func (req Request) referencedSkills() []session.Skill {
 // references, give the agent the exact file, keeping relative resources usable.
 func (req Request) textPrompt() string {
 	refs := req.referencedSkills()
-	if len(refs) == 1 && refs[0].Native && req.Agent != session.OpenCode && req.Agent != session.Hermes {
+	if len(refs) == 1 && refs[0].Native && (req.Agent == session.Claude || req.Agent == session.Pi || req.Agent == session.OMP) {
 		ref := "$" + refs[0].Name
 		if req.Prompt == ref || strings.HasPrefix(req.Prompt, ref+" ") {
 			prefix := "/"

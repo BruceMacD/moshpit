@@ -121,6 +121,9 @@ func acpModels(ctx context.Context, agent int, dir string) (ModelCatalog, error)
 func withACP(ctx context.Context, r Request, fn func(*acpClient, acpSession) error) error {
 	name := executable(r.Agent)
 	args := []string{"acp"}
+	if name == "agy_acp_server" {
+		args = nil
+	}
 	// Let the agent cancel any work hosted outside the CLI process group.
 	// Bound the grace period even if a pipe or the agent is unresponsive.
 	process, kill := context.WithCancel(context.WithoutCancel(ctx))

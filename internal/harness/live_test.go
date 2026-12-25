@@ -17,6 +17,9 @@ func TestLiveHarness(t *testing.T) {
 	}
 	for agent, info := range session.Agents {
 		t.Run(info.Name, func(t *testing.T) {
+			if !Installed(agent) {
+				t.Skip("CLI is not installed")
+			}
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()

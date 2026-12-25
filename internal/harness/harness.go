@@ -55,6 +55,15 @@ type Local struct{}
 
 func executable(agent int) string {
 	name := strings.ToLower(session.Agents[agent].Name)
+	if agent == session.Antigravity {
+		if _, err := exec.LookPath("agy"); err == nil {
+			return "agy"
+		}
+		if _, err := exec.LookPath("agy_acp_server"); err == nil {
+			return "agy_acp_server"
+		}
+		return "agy"
+	}
 	if agent == session.OpenCode {
 		// The OpenCode installer may only update the interactive shell's PATH.
 		if _, err := exec.LookPath(name); err != nil {
@@ -103,7 +112,7 @@ func DiscoverModels(ctx context.Context, agent int, dir string) (ModelCatalog, e
 	case session.Pi, session.OMP:
 		ids, err := piModels(ctx, dir, strings.ToLower(session.Agents[agent].Name))
 		return ModelCatalog{IDs: ids}, err
-	case session.OpenCode, session.Hermes:
+	case session.OpenCode, session.Hermes, session.Antigravity:
 		return acpModels(ctx, agent, dir)
 	default:
 		return ModelCatalog{}, errors.New("model discovery not supported for this harness")
@@ -130,7 +139,7 @@ func (Local) Run(ctx context.Context, req Request, emit func(Event)) error {
 		return runCodex(ctx, req, emit)
 	case session.OMP:
 		return runOMP(ctx, req, emit)
-	case session.OpenCode, session.Hermes:
+	case session.OpenCode, session.Hermes, session.Antigravity:
 		return runACP(ctx, req, emit)
 	case session.Pi:
 		return runPi(ctx, req, emit)

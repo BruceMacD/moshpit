@@ -37,7 +37,7 @@ func TestSkillDiscovery(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(project, ".git"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	roots := []string{".claude/skills", ".codex/skills", ".pi/agent/skills", ".omp/agent/skills", ".config/opencode/skills", ".hermes/skills"}
+	roots := []string{".claude/skills", ".codex/skills", ".pi/agent/skills", ".omp/agent/skills", ".config/opencode/skills", ".hermes/skills", ".gemini/config/skills"}
 	for _, root := range roots {
 		writeSkill(t, filepath.Join(home, root, "review"), "name: review\ndescription: "+root)
 	}
