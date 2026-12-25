@@ -118,6 +118,38 @@ func bind(dir string) (net.Listener, error) {
 	return ln, nil
 }
 
+const attachRequired = "attach with an absolute project path first"
+
+// Open starts or reuses the server and waits for its event loop to respond.
+// Older servers can confirm they're running but don't report a PID or counts.
+func Open(dir string) (session.ServerInfo, error) {
+	conn, err := Connect(dir)
+	if err != nil {
+		return session.ServerInfo{}, err
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return session.ServerInfo{}, err
+	}
+	if err := json.NewEncoder(conn).Encode(session.Command{Kind: session.Inspect}); err != nil {
+		return session.ServerInfo{}, err
+	}
+	var e session.Event
+	if err := json.NewDecoder(conn).Decode(&e); err != nil {
+		return session.ServerInfo{}, fmt.Errorf("read server information: %w", err)
+	}
+	if e.Kind == session.Failure {
+		if e.Notice == attachRequired {
+			return session.ServerInfo{}, nil
+		}
+		return session.ServerInfo{}, errors.New(e.Notice)
+	}
+	if e.Kind != session.Inspect || e.Server == nil {
+		return session.ServerInfo{}, fmt.Errorf("unexpected server response %q", e.Kind)
+	}
+	return *e.Server, nil
+}
+
 // Stop asks only the server for this data directory to shut down. Stopped
 // arrives after the server has checkpointed its state and released its lock.
 func Stop(dir string) error {
@@ -153,7 +185,7 @@ func Stop(dir string) error {
 			return nil
 		case session.Failure:
 			// Servers built before --restart-server require a UI handshake.
-			if attached || event.Notice != "attach with an absolute project path first" {
+			if attached || event.Notice != attachRequired {
 				return errors.New(event.Notice)
 			}
 			cwd, err := os.Getwd()

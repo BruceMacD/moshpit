@@ -6,6 +6,7 @@ import "time"
 // IDs are server-assigned; a client's selection index never goes over the wire.
 const (
 	Attach        = "attach"
+	Inspect       = "inspect"
 	MCP           = "mcp"
 	ListDirs      = "list-dirs"
 	ListSkills    = "list-skills"
@@ -70,10 +71,17 @@ const (
 	Stopped      = "stopped"
 )
 
+// ServerInfo is available without attaching a UI or loading chat history.
+type ServerInfo struct {
+	PID          int
+	ActiveAgents int
+}
+
 type Event struct {
 	SupportsAttachments bool `json:",omitempty"`
 	Kind                string
-	State               *State `json:",omitempty"`
+	Server              *ServerInfo `json:",omitempty"`
+	State               *State      `json:",omitempty"`
 	Installed           [AgentCount]bool
 	// Changed carries metadata plus only the new message fragments.
 	Chat         *Chat             `json:",omitempty"`

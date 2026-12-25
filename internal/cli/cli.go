@@ -29,36 +29,64 @@ func run(name string, args []string) error {
 	if restart {
 		args = args[1:]
 	}
-	usage := name + " [--restart-server] [serve] | " + name + " mcp"
-	if !restart && len(args) == 1 && args[0] == "mcp" {
-		return server.Bridge(os.Stdin, os.Stdout)
+	usage := name + " [open | close | serve | mcp]"
+	if len(args) > 1 || restart && len(args) == 1 && args[0] != "serve" {
+		return fmt.Errorf("usage: %s", usage)
 	}
-	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Printf(`Moshpit · a terminal workspace for Claude Code, Codex, and Pi
+	var command string
+	if len(args) == 1 {
+		command = args[0]
+		switch command {
+		case "open", "close", "serve":
+		case "mcp":
+			return server.Bridge(os.Stdin, os.Stdout)
+		case "-h", "--help":
+			fmt.Printf(`Moshpit · a terminal workspace for Claude Code, Codex, and Pi
 
 Usage: %s
 
-Run moshpit or its short alias pit to attach or start the local server.
+Run moshpit or its short alias pit to open the terminal UI.
+Use pit open to start or reuse the server and print its status.
+Use pit close to stop the server, cancel active agents and close all connected UIs.
 Use pit serve to run it in the foreground.
 Use pit mcp for the stdio session tools. Moshpit connects each agent automatically.
 Use /exit to detach this UI. /quit-all stops all agents and clients.
---restart-server stops all agents and clients before starting the new server.
 `, usage)
-		return nil
-	}
-	if len(args) > 1 || len(args) == 1 && args[0] != "serve" {
-		return fmt.Errorf("usage: %s", usage)
+			return nil
+		default:
+			return fmt.Errorf("usage: %s", usage)
+		}
 	}
 	dir, err := ipc.DataDir()
 	if err != nil {
 		return err
 	}
-	if restart {
+	if restart || command == "close" {
 		if err := ipc.Stop(dir); err != nil {
-			return fmt.Errorf("stop previous Moshpit server: %w", err)
+			return fmt.Errorf("stop Moshpit server: %w", err)
+		}
+		if command == "close" {
+			fmt.Println("Moshpit server is stopped.")
+			return nil
 		}
 	}
-	if len(args) == 1 {
+	switch command {
+	case "open":
+		info, err := ipc.Open(dir)
+		if err != nil {
+			return fmt.Errorf("open Moshpit server: %w", err)
+		}
+		if info.PID == 0 {
+			fmt.Println("Moshpit server running. This version does not report agent counts.")
+			return nil
+		}
+		agents := "agents"
+		if info.ActiveAgents == 1 {
+			agents = "agent"
+		}
+		fmt.Printf("Moshpit server running (PID %d) · %d active %s\n", info.PID, info.ActiveAgents, agents)
+		return nil
+	case "serve":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		ln, err := ipc.Listen(dir)
