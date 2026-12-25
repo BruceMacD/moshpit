@@ -123,6 +123,30 @@ func TestLastUseComesFromLatestPrompt(t *testing.T) {
 	}
 }
 
+func TestOlderDraftUsesCreationTimeAcrossCheckpoints(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	state.Chats[0].Draft = "unsent"
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE chats SET created_at = '2026-01-01 12:34:56', updated_at = '2026-02-01 00:00:00'`); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 1, 1, 12, 34, 56, 0, time.UTC)
+	state = loadState(t, s)
+	if got := state.Chats[0].LastUsedAt; !got.Equal(want) {
+		t.Fatalf("old draft timestamp = %v, want %v", got, want)
+	}
+	state.Chats[0].Cursor++
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadState(t, s).Chats[0].LastUsedAt; !got.Equal(want) {
+		t.Fatalf("checkpoint moved draft to %v", got)
+	}
+}
+
 func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 	s := openTestStore(t)
 	if err := s.migrate(t.Context()); err != nil {
@@ -132,8 +156,8 @@ func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 9 {
-		t.Fatalf("schema version = %d, want 9", version)
+	if version != 10 {
+		t.Fatalf("schema version = %d, want 10", version)
 	}
 	for _, table := range []string{"projects", "chats", "messages", "app_state", "receipts", "draft_attachments"} {
 		var name string
@@ -196,8 +220,8 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 9 {
-		t.Fatalf("schema version = %d, want 9", version)
+	if version != 10 {
+		t.Fatalf("schema version = %d, want 10", version)
 	}
 	state := loadState(t, s)
 	if len(state.Chats) != 2 || len(state.Projects) != 1 || state.SelectedID != 3 ||

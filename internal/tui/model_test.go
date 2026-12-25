@@ -311,6 +311,58 @@ func TestSidebarActivityOrderWithinSections(t *testing.T) {
 	check(1, 3, 5, 2, 4)
 }
 
+func TestSidebarKeepsParentInPlaceDuringDelivery(t *testing.T) {
+	m := testModel()
+	m.chats[0].Pinned = false
+	m.chats[1].Unread, m.chats[1].Status, m.chats[1].RunID = false, "working", 2
+	m.chats[2].SessionID, m.chats[2].Draft, m.chats[2].LastUsedAt = "", "unsent", time.Unix(3, 1)
+	m.chats[3].RunID, m.chats[3].LastUsedAt = 3, time.Unix(3, 0)
+	m.selected = 0
+	check := func() {
+		t.Helper()
+		if got := m.visibleChats(); !slices.Equal(got, []int{1, 0, 4, 2, 3}) {
+			t.Fatalf("unexpected order during delegation: %v", got)
+		}
+	}
+	m.apply(session.Event{Kind: session.Created, Chat: &session.Chat{
+		ID: 5, ParentID: 1, Status: "working", RunID: 4, LastUsedAt: time.Unix(4, 0),
+		Messages: []session.Message{{Role: "user", Text: "check tests"}},
+	}})
+	check()
+	for _, run := range []int{5, 6} {
+		change(&m, 0, "waiting")
+		check()
+		parent := session.Chat(m.chats[0])
+		parent.Messages = []session.Message{{Role: "user", Text: "background results"}}
+		parent.RunID, parent.ContinuationOf, parent.Status = run, 1, "working"
+		parent.LastUsedAt = time.Unix(int64(run), 0)
+		m.apply(session.Event{Kind: session.Changed, Chat: &parent})
+		check()
+	}
+	change(&m, 4, "done")
+	check()
+	change(&m, 0, "done")
+	if got := m.visibleChats(); !slices.Equal(got, []int{1, 0, 4, 2, 3}) {
+		t.Fatalf("completed task did not return to recent history: %v", got)
+	}
+}
+
+func TestChildUpdatesOnlyForApproval(t *testing.T) {
+	m := testModel()
+	m.chats[1].Unread = false
+	child := session.Chat{ID: 5, ParentID: 1, Status: "working", RunID: 2, Unread: true, Approval: &session.Approval{ID: 1}}
+	m.apply(session.Event{Kind: session.Created, Chat: &child})
+	if got := m.unreadChats(); !slices.Equal(got, []int{4}) {
+		t.Fatalf("missing child approval: %v", got)
+	}
+	// An older server can set both the unread flag and the footer notice.
+	child.Status, child.Approval = "done", nil
+	m.apply(session.Event{Kind: session.Changed, Chat: &child, Notice: "finished"})
+	if len(m.unreadChats()) != 0 || m.notice != "" {
+		t.Fatalf("child completion notified: %v, %q", m.unreadChats(), m.notice)
+	}
+}
+
 func TestCompactSidebarRows(t *testing.T) {
 	m := testModel()
 	m.chats[0].Pinned = false
@@ -438,7 +490,7 @@ func TestSidebarSpinnerFillsOnCompletion(t *testing.T) {
 	check(3, -1)
 }
 
-func TestRecentChatsOrderedByCreationNotArrival(t *testing.T) {
+func TestRecentChatsWithoutTimestampsUseCreationOrder(t *testing.T) {
 	m := testModel()
 	m.chats[0].Pinned = false
 	m.chats[0].Status, m.chats[0].RunID = "done", 0
@@ -454,6 +506,48 @@ func TestRecentChatsOrderedByCreationNotArrival(t *testing.T) {
 		if got := m.chats[row.chatIndex].ID; got != 6-i {
 			t.Fatalf("row %d shows chat %d, want %d", i, got, 6-i)
 		}
+	}
+}
+
+func TestDraftStaysAtFirstEditInRecentHistory(t *testing.T) {
+	m := testModel()
+	m.chats[1].Unread = false
+	m.chats[1].RunID, m.chats[1].LastUsedAt = 2, time.Now().Add(-time.Minute)
+	press(&m, "n")
+	pressStart(&m)
+	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
+	draft := m.selected
+	if !m.chat().LastUsedAt.IsZero() {
+		t.Fatal("blank composer already has a timestamp")
+	}
+	press(&m, "x")
+	started := m.chat().LastUsedAt
+	if started.IsZero() || m.visibleChats()[1] != draft || !strings.Contains(plainRows(m)[panePadding], "just now") {
+		t.Fatal("first draft did not become the newest recent chat")
+	}
+	if d := m.outbox[len(m.outbox)-1].Draft; d == nil || !d.StartedAt.Equal(started) {
+		t.Fatal("the server did not receive the sidebar's draft timestamp")
+	}
+
+	// A newer prompt started in another terminal. Opening its reply should
+	// leave it ahead of the older draft even after it loses unread priority.
+	m.chats[3].RunID, m.chats[3].LastUsedAt = 3, started.Add(time.Millisecond)
+	change(&m, 3, "working", session.Message{Role: "user", Text: "next"})
+	change(&m, 3, "done", session.Message{Role: "agent", Text: "done"})
+	m.selected = 3
+	m.openSelectedChat()
+	m.selected = draft
+	m.openSelectedChat()
+	press(&m, "y")
+	if !m.chat().LastUsedAt.Equal(started) || m.chat().Title != "xy" {
+		t.Fatal("editing should change only the draft title")
+	}
+	if got := m.visibleChats(); !slices.Equal(got, []int{0, 3, draft, 1, 2}) {
+		t.Fatalf("old draft popped above newer chat: %v", got)
+	}
+	press(&m, "ctrl+u")
+	if !m.chat().LastUsedAt.IsZero() || slices.Contains(m.visibleChats(), draft) {
+		t.Fatal("withdrawn draft kept its timestamp or row")
 	}
 }
 

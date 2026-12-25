@@ -526,15 +526,18 @@ func TestClearingOnlyDraftWithdrawsChat(t *testing.T) {
 	c := s.attach(t, dir)
 	other := s.attach(t, dir)
 	blank := c.create(session.Codex)
+	started := time.Now().UTC().Add(-time.Minute)
 	draft := func(text string) {
-		c.send(session.Command{Kind: session.Preferences, ID: blank.ID, Draft: &session.Draft{Text: text, Cursor: len(text)}})
+		c.send(session.Command{Kind: session.Preferences, ID: blank.ID, Draft: &session.Draft{Text: text, Cursor: len(text), StartedAt: started}})
 	}
 	draft("uns")
-	if got := other.expect(session.Created).Chat; got.Draft != "uns" || got.Title != "uns" {
+	first := other.expect(session.Created).Chat
+	if first.Draft != "uns" || first.Title != "uns" || !first.LastUsedAt.Equal(started) {
 		t.Fatal("initial draft not shared")
 	}
+	started = time.Time{}
 	draft("unsent")
-	if got := other.expect(session.Changed).Chat; got.Title != "unsent" || got.Draft != "" {
+	if got := other.expect(session.Changed).Chat; got.Title != "unsent" || got.Draft != "" || !got.LastUsedAt.Equal(first.LastUsedAt) {
 		t.Fatalf("expected a title update without replacing the observer's draft: %+v", got)
 	}
 	c.send(session.Command{Kind: session.QuitAll})
@@ -543,6 +546,9 @@ func TestClearingOnlyDraftWithdrawsChat(t *testing.T) {
 	c = s.attach(t, dir)
 	if len(c.state.Chats) != 1 || c.state.Chats[0].Draft != "unsent" || c.state.Chats[0].Title != "unsent" {
 		t.Fatal("draft not restored")
+	}
+	if got := c.state.Chats[0].LastUsedAt; !got.Equal(first.LastUsedAt) {
+		t.Fatalf("restoring the draft moved its timestamp from %v to %v", first.LastUsedAt, got)
 	}
 	other = s.attach(t, dir)
 	draft("")

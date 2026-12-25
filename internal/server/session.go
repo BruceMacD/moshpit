@@ -168,15 +168,20 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			prev := *c
 			c.Draft, c.Cursor, c.Scroll, c.Attachments = d.Text, d.Cursor, cmd.Scroll, d.Attachments
 			if prev.Draft != c.Draft {
-				c.UpdateDraftTitle()
+				started := d.StartedAt
+				if now := time.Now().UTC(); started.IsZero() || started.After(now) {
+					started = now // Older clients don't timestamp the first edit.
+				}
+				c.UpdateDraftMetadata(started)
 			}
 			// Creation and withdrawal already notify other terminals.
-			shareTitle := prev.Title != c.Title && c != p.pending && !c.Empty() && len(s.clients) > 1
+			changed := prev.Title != c.Title || !prev.LastUsedAt.Equal(c.LastUsedAt)
+			shareMetadata := changed && c != p.pending && !c.Empty() && len(s.clients) > 1
 			if err := s.syncHistory(p, c); err != nil {
 				*c = prev
 				return err
 			}
-			if shareTitle {
+			if shareMetadata {
 				patch := *c
 				patch.Draft, patch.Cursor, patch.Scroll, patch.Attachments = "", 0, 0, nil
 				s.notifyOthers(p, session.Event{Kind: session.Changed, Chat: &patch})

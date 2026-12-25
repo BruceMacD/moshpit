@@ -167,6 +167,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	`, `
 		-- Never wake parents for historical receipts on upgrade.
 		ALTER TABLE receipts ADD COLUMN pending_delivery INTEGER NOT NULL DEFAULT 0;
+	`, `
+		-- Drafts and prompts can arrive in the same second.
+		ALTER TABLE chats ADD COLUMN last_used_ns INTEGER;
 	`}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -218,16 +221,21 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 	now := time.Now().UTC()
 	for i := range state.Chats {
 		c := &state.Chats[i]
+		lastUsed := sql.NullInt64{}
+		if !c.LastUsedAt.IsZero() {
+			lastUsed = sql.NullInt64{Int64: c.LastUsedAt.UnixNano(), Valid: true}
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chats(
 			id, title, agent, model, worktree, status, draft, cursor, scroll, project, project_path,
-			pinned, unread, run_id, session_id, thinking, parent_id, auto_review, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pinned, unread, run_id, session_id, thinking, parent_id, auto_review, updated_at, last_used_ns
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent=excluded.agent, model=excluded.model,
 			worktree=excluded.worktree, status=excluded.status, draft=excluded.draft, cursor=excluded.cursor,
 			scroll=excluded.scroll, pinned=excluded.pinned, unread=excluded.unread, run_id=excluded.run_id,
-			session_id=excluded.session_id, thinking=excluded.thinking, auto_review=excluded.auto_review, updated_at=excluded.updated_at`,
+			session_id=excluded.session_id, thinking=excluded.thinking, auto_review=excluded.auto_review,
+			updated_at=excluded.updated_at, last_used_ns=excluded.last_used_ns`,
 			c.ID, c.Title, c.Agent, c.Model, c.Worktree, c.Status, c.Draft, c.Cursor, c.Scroll, c.Project, c.ProjectPath,
-			c.Pinned, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, c.AutoReview, now); err != nil {
+			c.Pinned, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, c.AutoReview, now, lastUsed); err != nil {
 			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
 		saved := s.saved[c.ID]
@@ -349,10 +357,13 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM app_state WHERE key = 'last_chat_id'), 0)`).Scan(&state.LastChatID); err != nil {
 		return err
 	}
-	// Checkpoints update every chat row. Only a new prompt advances last use.
+	// Older versions changed updated_at on every checkpoint. For those
+	// chats, use the latest prompt or the creation time of an unsent draft.
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
 		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, auto_review, a.content,
-		(SELECT unixepoch(created_at) FROM messages WHERE chat_id = chats.id AND role = 'user' ORDER BY position DESC LIMIT 1)
+		COALESCE(last_used_ns,
+			(SELECT unixepoch(created_at) * 1000000000 FROM messages WHERE chat_id = chats.id AND role = 'user' ORDER BY position DESC LIMIT 1),
+			CASE WHEN run_id = 0 AND session_id = '' AND trim(draft) != '' THEN unixepoch(chats.created_at) * 1000000000 END)
 		FROM chats LEFT JOIN draft_attachments a ON a.chat_id = chats.id ORDER BY id`)
 	if err != nil {
 		return err
@@ -368,7 +379,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 			return err
 		}
 		if lastUsed.Valid {
-			chat.LastUsedAt = time.Unix(lastUsed.Int64, 0).UTC()
+			chat.LastUsedAt = time.Unix(0, lastUsed.Int64).UTC()
 		}
 		if attachments != nil {
 			if err := json.Unmarshal(attachments, &chat.Attachments); err != nil || !chat.Attachments.Valid(chat.Draft) {
@@ -382,6 +393,11 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		}
 		if chat.Status == "working" {
 			chat.Status = "ready"
+		}
+		// Older servers saved child completions as unread. Live approvals
+		// are the only child updates that need attention and don't persist.
+		if chat.ParentID != 0 {
+			chat.Unread = false
 		}
 		if chat.Agent == session.Claude {
 			chat.Model = harness.LegacyClaudeLabel(chat.Model)

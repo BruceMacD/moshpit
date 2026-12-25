@@ -45,6 +45,7 @@ type Draft struct {
 	Text        string
 	Cursor      int
 	Attachments *Attachments `json:",omitempty"`
+	StartedAt   time.Time    `json:",omitzero"` // First nonblank edit in a new chat.
 	// Reuse the last draft's immutable attachments on this ordered connection.
 	ReuseAttachments bool `json:",omitempty"`
 }

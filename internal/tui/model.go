@@ -533,7 +533,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	case "esc":
 		if m.focus == focusSidebar {
 			m.showQuit = true
-		} else if m.focus == focusChat && m.chat().canCancel() {
+		} else if m.focus == focusChat && m.chat().active() {
 			m.cancelAgent()
 		}
 	case "enter", "l", "right":
@@ -605,7 +605,7 @@ func (m *model) handleSlashCommand() (bool, tea.Cmd) {
 		if c.Loop != nil {
 			m.queue(session.Command{Kind: session.Cancel, ID: c.ID, RunID: c.RunID, LoopID: c.Loop.ID})
 			m.notice = "Stopping loop…"
-		} else if c.canCancel() {
+		} else if c.active() {
 			m.cancelAgent()
 		} else {
 			m.notice = "No active run in this chat"
@@ -631,7 +631,7 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	case "ctrl+c":
 		return true
 	case "esc":
-		if chat.canCancel() {
+		if chat.active() {
 			m.cancelAgent()
 			return false
 		}
@@ -767,7 +767,7 @@ func (m *model) send() {
 	}
 }
 
-func (c *chat) canCancel() bool { return c.Status == "working" || c.Status == "waiting" }
+func (c *chat) active() bool { return c.Status == "working" || c.Status == "waiting" }
 
 func (m *model) cancelAgent() {
 	m.queue(session.Command{Kind: session.Cancel, ID: m.chat().ID, RunID: m.chat().RunID})
@@ -868,6 +868,7 @@ func (m *model) hiddenChat(c *chat) bool { return c.ID != m.submitting && c.empt
 const (
 	sidebarUnread = iota
 	sidebarWorking
+	sidebarChildWorking
 	sidebarIdle
 )
 
@@ -875,11 +876,23 @@ func (c *chat) sidebarPriority() int {
 	switch {
 	case c.Unread:
 		return sidebarUnread
-	case c.Status == "working":
+	case c.active():
+		if c.ParentID != 0 {
+			return sidebarChildWorking
+		}
 		return sidebarWorking
 	default:
 		return sidebarIdle
 	}
+}
+
+func (c *chat) sidebarRunID() int {
+	// Delivery allocates a fresh run for each batch of child results.
+	// Keep the original position until the whole task finishes.
+	if c.ContinuationOf != 0 && c.active() {
+		return c.ContinuationOf
+	}
+	return c.RunID
 }
 
 func (m *model) visibleChats() []int {
@@ -901,18 +914,21 @@ func (m *model) visibleChats() []int {
 		if other := b.sidebarPriority(); priority != other {
 			return priority < other
 		}
-		if a.Pinned && priority == sidebarIdle {
-			return false // Keep the order of idle pins stable.
+		if priority == sidebarIdle {
+			if a.Pinned {
+				return false // Keep the order of idle pins stable.
+			}
+			// An unsent first draft belongs at the time it was started.
+			if !a.LastUsedAt.Equal(b.LastUsedAt) {
+				return a.LastUsedAt.After(b.LastUsedAt)
+			}
 		}
 		// Run IDs increase across all chats. Streaming deltas and late
 		// completions must never promote an older run over a newer one.
-		if a.RunID != b.RunID {
-			if priority == sidebarIdle && (a.RunID == 0 || b.RunID == 0) {
-				return a.RunID == 0 // Keep unsent drafts visible.
-			}
-			return a.RunID > b.RunID
+		if aRun, bRun := a.sidebarRunID(), b.sidebarRunID(); aRun != bRun {
+			return aRun > bRun
 		}
-		// IDs follow creation order even when another terminal saves a draft late.
+		// Older servers and databases can have missing or tied timestamps.
 		return a.ID > b.ID
 	})
 	return indices

@@ -108,8 +108,12 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // case, time the run from first observation rather than from each delta.
 func localChat(c *session.Chat, previous *chat) chat {
 	current := chat(*c)
+	// A detached server may still be sending child completion alerts.
+	if current.ParentID != 0 && current.Approval == nil {
+		current.Unread = false
+	}
 	if previous == nil && current.Draft != "" {
-		(*session.Chat)(&current).UpdateDraftTitle()
+		(*session.Chat)(&current).UpdateDraftMetadata(time.Time{})
 	}
 	if current.Status == "working" && current.RunStartedAt.IsZero() {
 		if previous != nil && previous.Status == "working" && previous.RunID == current.RunID {
@@ -392,6 +396,9 @@ func (m *model) apply(e session.Event) {
 			r.advance(now)
 			m.typingTitles[c.ID] = r
 		}
+		if c.Unread && !m.chats[i].Unread {
+			return // Suppress the accompanying notice from older servers too.
+		}
 		if e.Notice != "" {
 			m.notice = e.Notice
 		}
@@ -433,7 +440,12 @@ func (m *model) syncPreferences(before preferences) {
 	if before.id == after.id && before.draft != after.draft {
 		cmd.Draft = &after.draft
 		if before.draft.Text != after.draft.Text && m.submitting != after.id {
-			(*session.Chat)(m.chat()).UpdateDraftTitle()
+			c := (*session.Chat)(m.chat())
+			previous := c.LastUsedAt
+			c.UpdateDraftMetadata(time.Now().UTC())
+			if previous.IsZero() {
+				cmd.Draft.StartedAt = c.LastUsedAt
+			}
 		}
 	}
 	if n := len(m.outbox); n > 0 {
