@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"moshpit/internal/harness"
@@ -178,8 +177,6 @@ func (a *agentTools) listModels(ctx context.Context, in modelArgs) (result, erro
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	models, err := harness.Models(ctx, agent, dir)
 	return result{"models": models}, err
 }

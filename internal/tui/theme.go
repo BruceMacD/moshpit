@@ -174,7 +174,7 @@ func (p *palette) style(k styleKey) lipgloss.Style {
 	case "inputMuted":
 		return base.Foreground(p.Placeholder).Background(p.Input)
 	case "agent":
-		colors := [session.AgentCount]ink{session.Claude: p.Agents.Claude, session.Codex: p.Agents.Codex, session.Pi: p.Agents.Pi, session.OMP: p.Agents.OMP, session.OpenCode: p.Agents.OpenCode}
+		colors := [session.AgentCount]ink{session.Claude: p.Agents.Claude, session.Codex: p.Agents.Codex, session.Pi: p.Agents.Pi, session.OMP: p.Agents.OMP, session.OpenCode: p.Agents.OpenCode, session.Hermes: p.Agents.Hermes}
 		return base.Foreground(colors[k.agent])
 	case "mosh":
 		colors := [moshColors]ink{crowd: p.Subtle, pit: p.Metadata, lime: p.Activity, ember: p.Accent}

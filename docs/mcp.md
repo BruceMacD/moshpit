@@ -1,6 +1,6 @@
 # Session messaging and delegation over MCP
 
-Moshpit connects Claude Code, Codex, Pi, OMP and OpenCode to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
+Moshpit connects Claude Code, Codex, Pi, OMP, OpenCode and Hermes to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
 
 ## Try it
 

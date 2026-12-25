@@ -15,6 +15,7 @@ const (
 	Pi
 	OMP
 	OpenCode
+	Hermes
 	AgentCount
 )
 
@@ -27,6 +28,7 @@ var Agents = [AgentCount]struct{ Name, Mark string }{
 	Pi:       {"Pi", "π"},
 	OMP:      {"OMP", "⊚"},
 	OpenCode: {"OpenCode", "▣"},
+	Hermes:   {"Hermes", "Ħ"},
 }
 
 // ThinkingLevels uses the CLI's native values. Empty leaves its settings alone.
@@ -36,6 +38,7 @@ var ThinkingLevels = [AgentCount][]string{
 	Pi:       {"", "off", "minimal", "low", "medium", "high", "xhigh", "max"},
 	OMP:      {"", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"},
 	OpenCode: {"", "minimal", "low", "medium", "high", "xhigh", "max"},
+	Hermes:   {"", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
 }
 
 type Project struct {

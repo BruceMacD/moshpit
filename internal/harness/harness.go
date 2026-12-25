@@ -87,6 +87,13 @@ type ModelCatalog struct {
 }
 
 func DiscoverModels(ctx context.Context, agent int, dir string) (ModelCatalog, error) {
+	// A cold Hermes profile may also need to start its local gateway.
+	timeout := 10 * time.Second
+	if agent == session.Hermes {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	switch agent {
 	case session.Claude:
 		return claudeModels(ctx, dir), nil
@@ -96,7 +103,7 @@ func DiscoverModels(ctx context.Context, agent int, dir string) (ModelCatalog, e
 	case session.Pi, session.OMP:
 		ids, err := piModels(ctx, dir, strings.ToLower(session.Agents[agent].Name))
 		return ModelCatalog{IDs: ids}, err
-	case session.OpenCode:
+	case session.OpenCode, session.Hermes:
 		return acpModels(ctx, agent, dir)
 	default:
 		return ModelCatalog{}, errors.New("model discovery not supported for this harness")
@@ -123,7 +130,7 @@ func (Local) Run(ctx context.Context, req Request, emit func(Event)) error {
 		return runCodex(ctx, req, emit)
 	case session.OMP:
 		return runOMP(ctx, req, emit)
-	case session.OpenCode:
+	case session.OpenCode, session.Hermes:
 		return runACP(ctx, req, emit)
 	case session.Pi:
 		return runPi(ctx, req, emit)
