@@ -62,9 +62,7 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		}
 		if cmd.Kind == session.Discover {
 			s.workers.Go(func() {
-				ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
-				defer cancel()
-				catalog, err := harness.DiscoverModels(ctx, cmd.Agent, project.Path)
+				catalog, err := harness.DiscoverModels(s.ctx, cmd.Agent, project.Path)
 				s.post(func() {
 					event := session.Event{Kind: session.Catalog, Agent: cmd.Agent, Models: catalog.IDs,
 						ModelLabels: catalog.Labels, ModelAliases: catalog.Aliases}

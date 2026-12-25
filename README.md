@@ -1,10 +1,10 @@
 # Moshpit
 
-A terminal workspace for Claude Code, Codex, Pi, OMP, and OpenCode. The Bubble Tea client connects to a local server that owns your chats and runs agents in the background.
+A terminal workspace for Claude Code, Codex, Pi, OMP, OpenCode, and Hermes. The Bubble Tea client connects to a local server that owns your chats and runs agents in the background.
 
 ## Run
 
-Install and sign in to the CLIs you want to use. Moshpit finds `claude`, `codex`, `pi`, `omp`, and `opencode` on `PATH` and uses their existing settings and credentials. Moshpit also checks `~/.opencode/bin/opencode` if OpenCode is missing from the server’s `PATH`.
+Install and sign in to the CLIs you want to use. Moshpit finds `claude`, `codex`, `pi`, `omp`, `opencode`, and `hermes` on `PATH` and uses their existing settings and credentials. Moshpit also checks `~/.opencode/bin/opencode` if OpenCode is missing from the server’s `PATH`.
 
 Install both commands from the repository root with `go install ./cmd/...`. Run `moshpit` or its short alias `pit` from any project directory. Both commands use the same server, settings, and chat history.
 
@@ -24,7 +24,7 @@ The first nonblank line of your draft appears as a live title. For Claude Code, 
 
 The chat header shows the harness, model, and how long ago the last prompt was sent. Sending a message hides the time until you leave the chat and return. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
 
-In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, a pi symbol for Pi, a purple ring for OMP and a square for OpenCode. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, `π`, `⊚` and `▣`.
+In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, a pi symbol for Pi, a purple ring for OMP, a square for OpenCode and a winged H for Hermes. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, `π`, `⊚`, `▣` and `Ħ`.
 
 The welcome screen lists the current project first, followed by previously opened projects.
 
@@ -84,6 +84,7 @@ These commands use the server for your data directory. Clients connect through a
 | [Pi](https://pi.dev/docs/latest/rpc) | `pi --mode rpc` with newline-delimited JSON | Native session file |
 | [OMP](https://omp.sh/docs/rpc) | `omp --mode rpc` with newline-delimited JSON | Native session file |
 | [OpenCode](https://opencode.ai/docs/cli/acp/) | `opencode acp` over stdio | ACP session ID |
+| [Hermes](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/features/acp.md) | `hermes acp` over stdio | ACP session ID |
 
 New chats use the CLI and model shown in **Harness**. Moshpit loads available models from each CLI. Claude Code supplies versioned names and model IDs through its `initialize` response. Search by either in **[see all]**. New chats save the exact ID you choose. If Claude Code cannot report its models, Moshpit offers the Sonnet, Opus and Haiku aliases. If no models appear, check the CLI's setup and select **Retry**. Each turn starts a local CLI in the selected project or worktree.
 
@@ -150,11 +151,11 @@ While a chat is working, press **Enter** to queue a separate turn. For example, 
 
 Press **Alt+Enter** to correct the current run, for example “Use the existing parser in config.go.” Codex, Pi, OMP and Claude Code handle the input through their native interfaces. Answer any pending approval first. Moshpit adds the correction to the transcript when the harness confirms receipt. If confirmation fails, check the draft and the agent’s response before resending. Moshpit never automatically queues an unconfirmed correction.
 
-OpenCode supports queued follow-ups over ACP. Press **Esc** to cancel a running turn.
+OpenCode and Hermes support queued follow-ups over ACP. Press **Esc** to cancel a running turn.
 
 ## Session tools
 
-Moshpit connects Claude Code, Codex, Pi, OMP and OpenCode to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”
+Moshpit connects Claude Code, Codex, Pi, OMP, OpenCode and Hermes to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”
 
 When an agent creates a child session, it can end its turn and let the child work in the background. Moshpit shows **Waiting for child results** and resumes the parent with the result when it’s free, even with the UI closed. A result already collected by an explicit wait won’t start another turn. These follow-ups use the parent’s current model and permissions and can incur provider charges.
 
