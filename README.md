@@ -62,7 +62,16 @@ The sidebar, chat and footer use your terminal background. Sent messages are sli
 
 ## Background server
 
-`pit` connects to the server for your data directory, starting one if needed. Run `pit serve` to host it in the foreground instead. Clients connect through a private Unix socket accessible only to your OS user. The server uses the environment and CLI paths it started with.
+Both `pit` and `moshpit` support the same commands.
+
+| Command | What it does |
+| --- | --- |
+| `pit` | Open the terminal UI and start the server if needed. |
+| `pit open` | Start or reuse the background server and print its PID and active agent count. This leaves the UI closed and doesn't register the current directory as a project. |
+| `pit close` | Cancel active runs, save chat history, stop the server and close all connected UIs. Safe to repeat when the server is already stopped. |
+| `pit serve` | Run the server in the foreground. |
+
+These commands use the server for your data directory. Clients connect through a private Unix socket accessible only to your OS user. The server uses the environment and CLI paths it started with.
 
 - Enter `/exit` in the composer or close the terminal to detach. The server and active runs keep going. Run `pit` again to see live output or answer pending approvals. Multiple terminals can follow the same chats.
 - Enter `/quit-all` in a composer to cancel active runs, stop the server and close every attached UI. Use this before upgrading or changing the server environment.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,9 +16,15 @@ import (
 )
 
 func (s *server) handle(p *peer, cmd session.Command) error {
-	if cmd.Kind == session.QuitAll {
-		// A restart needs the final Stopped event without registering a
-		// project or downloading the workspace first.
+	// Server management doesn't require a workspace or register a project.
+	switch cmd.Kind {
+	case session.Inspect:
+		s.send(p, session.Event{Kind: session.Inspect, Server: &session.ServerInfo{
+			PID: os.Getpid(), ActiveAgents: len(s.runs),
+		}})
+		return nil
+	case session.QuitAll:
+		// Receive the final Stopped event after the server releases its lock.
 		p.attached = true
 		s.stop()
 		return nil
