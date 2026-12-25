@@ -106,8 +106,10 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 				s.send(p, session.Event{Kind: session.Skills, ID: cmd.ID, Skills: skills})
 			})
 		})
-	case session.Prompt, session.StartLoop:
+	case session.Prompt, session.StartLoop, session.Steer:
 		return s.prompt(p, c, cmd)
+	case session.Unqueue:
+		return s.unqueue(c, cmd.QueuedID)
 	case session.Cancel:
 		if cmd.LoopID != 0 {
 			return s.cancelLoop(c, cmd)
@@ -367,6 +369,7 @@ func (s *server) delete(c *session.Chat) error {
 	s.cancelTitle(id)
 	s.cancelPrediction(id)
 	if r := s.runs[runID]; r != nil {
+		s.resolveSteer(c, r, errStale)
 		r.cancel()
 		delete(s.runs, runID)
 		close(r.changed)

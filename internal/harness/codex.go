@@ -142,6 +142,7 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 	return withCodex(ctx, req.Directory, req.Suggest != nil, func(w wire) error {
 		w.approve = req.Approve
 		w.suggest = req.Suggest
+		w.live = &req
 		method := "thread/start"
 		// Select the reviewer on both start and resume. Keep the configured
 		// sandbox and let any remaining approval requests reach the user.
@@ -244,9 +245,21 @@ func (r *codexToolResult) UnmarshalJSON(data []byte) error {
 func (w wire) codexTurn(thread string, emit func(Event)) error {
 	pending := partials{}
 	turnID := ""
+	steerID := 3 // IDs 0..3 are reserved for startup and suggestions.
 	var generated []string
 	for {
 		frame, err := w.nextCodex()
+		if steerID > 3 && frame.Method == "" && string(frame.ID) == fmt.Sprint(steerID) {
+			var result struct{ TurnID string }
+			if err != nil {
+				emit(Event{Kind: "steer_error", Text: err.Error()})
+			} else if json.Unmarshal(frame.Result, &result) != nil || result.TurnID != turnID {
+				emit(Event{Kind: "steer_error", Text: "Codex did not confirm the active turn"})
+			} else {
+				emit(Event{Kind: "steered"})
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -262,6 +275,14 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 				return err
 			}
 			turnID = p.Turn.ID
+			if turnID != "" && w.read == nil {
+				defer w.listen(emit, func(req Request) error {
+					steerID++
+					return w.Encode(object{"id": steerID, "method": "turn/steer", "params": object{
+						"threadId": thread, "expectedTurnId": turnID, "input": req.codexInput(),
+					}})
+				})()
+			}
 			continue
 		}
 		if len(frame.Params) == 0 {
@@ -347,6 +368,7 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 				return errors.New(p.Error.Message)
 			}
 		case "turn/completed", "turn/failed", "turn/aborted":
+			w.read = nil
 			// Keep the saved path with the final reply, including after reconnect.
 			for _, path := range generated {
 				emit(Event{Kind: "text", Text: "\n\n![Generated image](" + path + ")"})

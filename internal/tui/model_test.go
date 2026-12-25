@@ -791,14 +791,46 @@ func TestRunNotifiesWhenAnotherChatFinishes(t *testing.T) {
 	}
 }
 
-func TestWorkingRunCannotBeSubmittedTwice(t *testing.T) {
+func TestWorkingComposerQueuesOrSteers(t *testing.T) {
 	m := testModel()
 	m.focus = focusComposer
-	m.chat().insert("prompt")
-	m.chat().Draft = "another prompt"
-	m.send()
-	if sent(m, session.Prompt, 1) || m.chat().Draft != "another prompt" || m.notice != "This agent is already working" {
-		t.Fatal("working agent accepted a concurrent prompt")
+	m.chat().insert("next task")
+	if got := plainRows(m)[m.statusY()]; !strings.Contains(got, "Enter Queue") || !strings.Contains(got, "Alt+Enter Steer") {
+		t.Fatal(got)
+	}
+	press(&m, "enter")
+	press(&m, "enter")
+	if len(m.outbox) != 1 || m.outbox[0].Kind != session.Prompt || m.outbox[0].Text != "next task" || m.chat().Draft != "" {
+		t.Fatalf("wrong queued submission: %+v", m.outbox)
+	}
+	m.chat().Mailbox = session.NewMailbox([]session.QueuedPrompt{{RunID: 5, Text: "next task"}})
+	if got := strings.Join(plainRows(m), "\n"); !strings.Contains(got, "1 queued · next task") || !strings.Contains(got, "Ctrl+X Drop last") {
+		t.Fatal(got)
+	}
+	press(&m, "ctrl+x")
+	if cmd := m.outbox[len(m.outbox)-1]; cmd.Kind != session.Unqueue || cmd.QueuedID != 5 {
+		t.Fatal(cmd)
+	}
+	m.chat().insert("course correction")
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt})
+	m = updated.(model)
+	cmd := m.outbox[len(m.outbox)-1]
+	if cmd.Kind != session.Steer || cmd.RunID != 1 || cmd.Text != "course correction" || m.chat().Draft != "" {
+		t.Fatal(cmd)
+	}
+	m.apply(session.Event{Kind: session.Failure, Failed: &cmd, Notice: "turn ended"})
+	if m.chat().Draft != cmd.Text {
+		t.Fatal("lost unconfirmed steering draft")
+	}
+	m.chat().Approval = &session.Approval{ID: 1}
+	m.outbox = nil
+	m.send(true)
+	if len(m.outbox) != 0 || m.chat().Draft != cmd.Text {
+		t.Fatal("steering bypassed approval")
+	}
+	m.send(false)
+	if !sent(m, session.Prompt, 1) {
+		t.Fatal("could not queue during approval")
 	}
 }
 

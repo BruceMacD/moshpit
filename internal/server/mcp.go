@@ -98,10 +98,10 @@ func (a *agentTools) server() *mcp.Server {
 	addTool(srv, "read_session", "Read a page of prompts and assistant replies, newest page first.", a.readSession)
 	addTool(srv, "list_harnesses", "List installed local agent harnesses and capabilities.", a.listHarnesses)
 	addTool(srv, "list_models", "List model choices for an installed harness in the current project.", a.listModels)
-	addTool(srv, "send_message", "Start a turn in another idle session. Returns session_id and run_id. Set wait to collect the reply now.", a.sendMessage)
+	addTool(srv, "send_message", "Send to another session. Starts when idle or queues in order. To steer your own running request, use mode=steer and its run_id. Set wait to collect the reply.", a.sendMessage)
 	addTool(srv, "create_session", "Delegate a task to a new child in this project. Only top-level sessions can create children. The result resumes you when idle unless collected by a wait.", a.createSession)
 	addTool(srv, "wait_for_turn", "Collect the reply for a turn you started. A timeout leaves the turn running.", a.waitForTurn)
-	addTool(srv, "interrupt_session", "Cancel only the specified active turn you started in another session.", a.interruptSession)
+	addTool(srv, "interrupt_session", "Cancel only the specified queued or active turn you sent to another session.", a.interruptSession)
 	return srv
 }
 

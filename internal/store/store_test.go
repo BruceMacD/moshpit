@@ -156,10 +156,10 @@ func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 10 {
-		t.Fatalf("schema version = %d, want 10", version)
+	if version != 11 {
+		t.Fatalf("schema version = %d, want 11", version)
 	}
-	for _, table := range []string{"projects", "chats", "messages", "app_state", "receipts", "draft_attachments"} {
+	for _, table := range []string{"projects", "chats", "messages", "app_state", "receipts", "draft_attachments", "mailboxes"} {
 		var name string
 		if err := s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
 			t.Errorf("missing %s: %v", table, err)
@@ -220,8 +220,8 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 10 {
-		t.Fatalf("schema version = %d, want 10", version)
+	if version != 11 {
+		t.Fatalf("schema version = %d, want 11", version)
 	}
 	state := loadState(t, s)
 	if len(state.Chats) != 2 || len(state.Projects) != 1 || state.SelectedID != 3 ||

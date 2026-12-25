@@ -14,6 +14,8 @@ const (
 	AddProject    = "add-project"
 	Create        = "create"
 	Prompt        = "prompt"
+	Steer         = "steer"
+	Unqueue       = "unqueue"
 	StartLoop     = "start-loop"
 	Cancel        = "cancel"
 	Decide        = "decide"
@@ -31,6 +33,7 @@ type Command struct {
 	Kind                  string
 	ID, RunID, ApprovalID int
 	LoopID                int           `json:",omitempty"`
+	QueuedID              int           `json:",omitempty"`
 	Interval              time.Duration `json:",omitempty"`
 	Path, Text, Model     string
 	Thinking              string `json:",omitempty"`

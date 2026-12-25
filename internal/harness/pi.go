@@ -86,12 +86,20 @@ func runPi(ctx context.Context, req Request, emit func(Event)) error {
 	}
 	return runCLI(ctx, req.Directory, "pi", args, func(w wire) error {
 		w.approve = req.Approve
+		w.live = &req
 		return w.piPrompt(req.textPrompt(), emit, req.Images...)
 	})
 }
 
 func (w wire) piPrompt(prompt string, emit func(Event), images ...session.Image) error {
-	cmd := object{"id": "prompt", "type": "prompt", "message": prompt}
+	if err := w.piInput("prompt", prompt, images); err != nil {
+		return err
+	}
+	return w.piTurn(emit)
+}
+
+func (w wire) piInput(kind, prompt string, images []session.Image) error {
+	cmd := object{"id": kind, "type": kind, "message": prompt}
 	if len(images) > 0 {
 		var parts []object
 		for _, img := range images {
@@ -99,10 +107,7 @@ func (w wire) piPrompt(prompt string, emit func(Event), images ...session.Image)
 		}
 		cmd["images"] = parts
 	}
-	if err := w.Encode(cmd); err != nil {
-		return err
-	}
-	return w.piTurn(emit)
+	return w.Encode(cmd)
 }
 
 func (w wire) piTurn(emit func(Event)) error {
@@ -111,6 +116,14 @@ func (w wire) piTurn(emit func(Event)) error {
 	var session string
 	for {
 		f, err := w.nextPi()
+		if f.Type == "response" && f.ID == "steer" {
+			if err != nil {
+				emit(Event{Kind: "steer_error", Text: err.Error()})
+			} else {
+				emit(Event{Kind: "steered"})
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -137,8 +150,13 @@ func (w wire) piTurn(emit func(Event)) error {
 					session = file
 					emit(Event{Kind: "session", SessionID: file})
 				}
-				if f.ID == "settled" || (!f.Data.IsStreaming && !f.Data.IsCompacting) {
+				if !f.Data.IsStreaming && !f.Data.IsCompacting {
 					return failure
+				}
+				if w.read == nil {
+					defer w.listen(emit, func(req Request) error {
+						return w.piInput("steer", req.textPrompt(), req.Images)
+					})()
 				}
 			}
 		case "message_start":

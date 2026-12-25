@@ -27,11 +27,15 @@ type modelArgs struct {
 }
 
 func info(c *session.Chat) result {
+	queued := 0
+	if c.Mailbox != nil {
+		queued = c.Mailbox.Count
+	}
 	return result{
 		"session_id": c.ID, "parent_id": c.ParentID, "run_id": c.RunID, "title": c.Title,
 		"harness": strings.ToLower(session.Agents[c.Agent].Name), "model": c.Model,
 		"project": c.ProjectPath, "directory": c.Directory(), "status": c.Status,
-		"approval_pending": c.Approval != nil,
+		"approval_pending": c.Approval != nil, "queued": queued,
 	}
 }
 
@@ -118,7 +122,7 @@ func (a *agentTools) readSession(ctx context.Context, in readArgs) (result, erro
 				break
 			}
 			row := result{"role": m.Role, "text": clip(m.Text, 8192)}
-			for receipt >= 0 && c.Receipts[receipt].Start > i {
+			for receipt >= 0 && (c.Receipts[receipt].Start < 0 || c.Receipts[receipt].Start > i) {
 				receipt--
 			}
 			if receipt >= 0 && c.Receipts[receipt].Start == i {
@@ -141,7 +145,7 @@ func (a *agentTools) listHarnesses(ctx context.Context, _ noArgs) (result, error
 			if a.s.installed[i] {
 				items = append(items, result{
 					"harness": strings.ToLower(agent.Name), "thinking": session.ThinkingLevels[i],
-					"live_steering": false, "can_create_session": from.ParentID == 0,
+					"live_steering": true, "can_create_session": from.ParentID == 0,
 				})
 			}
 		}

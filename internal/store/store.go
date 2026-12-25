@@ -26,6 +26,7 @@ type Store struct {
 
 type checkpoint struct {
 	attachments *session.Attachments
+	mailbox     *session.Mailbox
 	count       int
 	last        session.Message
 	receipts    int
@@ -170,6 +171,11 @@ func (s *Store) migrate(ctx context.Context) error {
 	`, `
 		-- Drafts and prompts can arrive in the same second.
 		ALTER TABLE chats ADD COLUMN last_used_ns INTEGER;
+	`, `
+		CREATE TABLE mailboxes (
+			chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+			content BLOB NOT NULL
+		);
 	`}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -239,6 +245,20 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
 		saved := s.saved[c.ID]
+		if saved.mailbox != c.Mailbox {
+			if c.Mailbox == nil {
+				_, err = tx.ExecContext(ctx, "DELETE FROM mailboxes WHERE chat_id = ?", c.ID)
+			} else {
+				data, marshalErr := json.Marshal(c.Mailbox.Items)
+				if marshalErr != nil {
+					return marshalErr
+				}
+				_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO mailboxes(chat_id,content) VALUES (?,?)", c.ID, data)
+			}
+			if err != nil {
+				return fmt.Errorf("save queued messages: %w", err)
+			}
+		}
 		// Keep long pastes out of the chat row rewritten on every checkpoint.
 		if saved.attachments != c.Attachments {
 			if c.Attachments == nil {
@@ -257,7 +277,7 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 		for _, r := range c.Receipts[saved.receipts:] {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO receipts(chat_id,run_id,sender_id,start_pos,end_pos,status,pending_delivery)
 				VALUES (?,?,?,?,?,?,?) ON CONFLICT(chat_id,run_id) DO UPDATE SET end_pos=excluded.end_pos,
-				status=excluded.status, pending_delivery=excluded.pending_delivery`,
+				start_pos=excluded.start_pos, status=excluded.status, pending_delivery=excluded.pending_delivery`,
 				c.ID, r.RunID, r.SenderID, r.Start, r.End, r.Status, r.PendingDelivery); err != nil {
 				return fmt.Errorf("save turn receipt: %w", err)
 			}
@@ -301,14 +321,16 @@ func (s *Store) markSaved(chats []session.Chat) {
 	clear(s.saved)
 	for i := range chats {
 		c := &chats[i]
-		saved := checkpoint{attachments: c.Attachments}
+		saved := checkpoint{attachments: c.Attachments, mailbox: c.Mailbox}
 		if n := len(c.Messages); n > 0 {
 			saved.count, saved.last = n, c.Messages[n-1]
-			// A child can take another prompt before its parent collects the first.
-			// Keep that receipt writable until the delivery commits.
+			// Keep active and queued receipts writable even when another
+			// receipt follows them. Recovery marks the previous run interrupted
+			// in memory, so its first checkpoint must include that change too.
 			saved.receipts = max(0, len(c.Receipts)-1)
 			for j := range c.Receipts[:saved.receipts] {
-				if c.Receipts[j].PendingDelivery {
+				r := c.Receipts[j]
+				if r.PendingDelivery || r.Status == "queued" || r.Status == "working" || r.RunID == c.RunID && r.Status == "interrupted" {
 					saved.receipts = j
 					break
 				}
@@ -360,26 +382,37 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	// Older versions changed updated_at on every checkpoint. For those
 	// chats, use the latest prompt or the creation time of an unsent draft.
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
-		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, auto_review, a.content,
+		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, auto_review, a.content, q.content,
 		COALESCE(last_used_ns,
 			(SELECT unixepoch(created_at) * 1000000000 FROM messages WHERE chat_id = chats.id AND role = 'user' ORDER BY position DESC LIMIT 1),
 			CASE WHEN run_id = 0 AND session_id = '' AND trim(draft) != '' THEN unixepoch(chats.created_at) * 1000000000 END)
-		FROM chats LEFT JOIN draft_attachments a ON a.chat_id = chats.id ORDER BY id`)
+		FROM chats LEFT JOIN draft_attachments a ON a.chat_id = chats.id
+		LEFT JOIN mailboxes q ON q.chat_id = chats.id ORDER BY id`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var chat session.Chat
-		var attachments []byte
+		var attachments, mailbox []byte
 		var lastUsed sql.NullInt64
 		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
 			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
-			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.AutoReview, &attachments, &lastUsed); err != nil {
+			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.AutoReview, &attachments, &mailbox, &lastUsed); err != nil {
 			return err
 		}
 		if lastUsed.Valid {
 			chat.LastUsedAt = time.Unix(0, lastUsed.Int64).UTC()
+		}
+		if mailbox != nil {
+			var items []session.QueuedPrompt
+			if err := json.Unmarshal(mailbox, &items); err != nil {
+				return fmt.Errorf("load queued messages for chat %d: %w", chat.ID, err)
+			}
+			chat.Mailbox = session.NewMailbox(items)
+			for _, item := range items {
+				state.LastRunID = max(state.LastRunID, item.RunID)
+			}
 		}
 		if attachments != nil {
 			if err := json.Unmarshal(attachments, &chat.Attachments); err != nil || !chat.Attachments.Valid(chat.Draft) {
@@ -435,6 +468,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 				return err
 			}
 			c.Receipts = append(c.Receipts, r)
+			state.LastRunID = max(state.LastRunID, r.RunID)
 		}
 		if err := receipts.Err(); err != nil {
 			return err

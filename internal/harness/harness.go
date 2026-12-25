@@ -24,7 +24,13 @@ type Event struct {
 	ToolID, Step          string // Live activity only, not part of the transcript.
 }
 
+type Input struct {
+	Text   string
+	Images []session.Image
+}
+
 type Request struct {
+	Steer                               <-chan Input
 	Images                              []session.Image
 	AutoReview                          bool
 	MCP                                 *MCP
@@ -103,9 +109,55 @@ type object = map[string]any
 type wire struct {
 	approve func(session.Approval) bool
 	suggest func(func() string)
+	live    *Request
+	read    func(any) error
 	stdin   io.Closer
 	*json.Encoder
 	*json.Decoder
+}
+
+func (w wire) Decode(v any) error {
+	if w.read != nil {
+		return w.read(v)
+	}
+	return w.Decoder.Decode(v)
+}
+
+// Only the protocol loop writes to stdin, including approvals. Move the
+// blocking read to one worker while steering is enabled. Request one frame
+// at a time so a suggestion or subsequent RPC never loses its first frame.
+func (w *wire) listen(emit func(Event), send func(Request) error) func() {
+	if w.live == nil || w.live.Steer == nil {
+		return func() {}
+	}
+	req := *w.live
+	in := req.Steer
+	read := make(chan any)
+	done := make(chan error)
+	go func() {
+		for dst := range read {
+			done <- w.Decoder.Decode(dst)
+		}
+	}()
+	w.read = func(dst any) error {
+		read <- dst
+		for {
+			select {
+			case err := <-done:
+				return err
+			case msg, ok := <-in:
+				if !ok {
+					in = nil
+					continue
+				}
+				req.Prompt, req.Images = msg.Text, msg.Images
+				if err := send(req); err != nil {
+					emit(Event{Kind: "steer_error", Text: err.Error()})
+				}
+			}
+		}
+	}
+	return func() { close(read) }
 }
 
 // A CLI owns its tools too. Kill the whole process group on cancellation,

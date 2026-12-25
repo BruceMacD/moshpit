@@ -74,7 +74,7 @@ func (s *server) resumeDeliveries() {
 
 func (s *server) deliverResults(parent *session.Chat) {
 	if parent == nil || parent.ParentID != 0 || parent.Status == "working" ||
-		parent.Approval != nil || s.ctx.Err() != nil {
+		parent.Approval != nil || parent.Mailbox != nil || s.ctx.Err() != nil {
 		return
 	}
 	pending := s.delegations(parent.ID)

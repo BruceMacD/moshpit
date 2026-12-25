@@ -1,8 +1,6 @@
 package harness
 
 import (
-	"moshpit/internal/session"
-
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,6 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
+	"moshpit/internal/session"
 )
 
 func runClaude(ctx context.Context, req Request, emit func(Event)) error {
@@ -20,6 +21,9 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	}
 	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json",
 		"--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode}
+	if req.Steer != nil {
+		args = append(args, "--replay-user-messages")
+	}
 	if req.Model != "" {
 		args = append(args, "--model", claudeModel(req.Model))
 	}
@@ -41,6 +45,7 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	var received bool
 	talk := func(w wire) error {
 		w.approve, w.suggest = req.Approve, req.Suggest
+		w.live = &req
 		err := w.claudePrompt(prompt, emit, req.Images...)
 		received = w.InputOffset() != 0
 		return err
@@ -58,6 +63,13 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 }
 
 func (w wire) claudePrompt(prompt string, emit func(Event), images ...session.Image) error {
+	if err := w.claudeInput("", prompt, images); err != nil {
+		return err
+	}
+	return w.claudeStream(emit)
+}
+
+func (w wire) claudeInput(id, prompt string, images []session.Image) error {
 	var content any = prompt
 	if len(images) > 0 {
 		blocks := []object{{"type": "text", "text": prompt}}
@@ -66,10 +78,11 @@ func (w wire) claudePrompt(prompt string, emit func(Event), images ...session.Im
 		}
 		content = blocks
 	}
-	if err := w.Encode(object{"type": "user", "message": object{"role": "user", "content": content}}); err != nil {
-		return err
+	msg := object{"type": "user", "message": object{"role": "user", "content": content}}
+	if id != "" {
+		msg["uuid"] = id
 	}
-	return w.claudeStream(emit)
+	return w.Encode(msg)
 }
 
 // claudeAliases is the catalog when the CLI cannot report its own, for
@@ -195,6 +208,11 @@ func claudeApproval(name string, input json.RawMessage) session.Approval {
 }
 
 func (w wire) claudeStream(emit func(Event)) error {
+	var steerID string
+	defer w.listen(emit, func(req Request) error {
+		steerID = uuid.NewString()
+		return w.claudeInput(steerID, req.textPrompt(), req.Images)
+	})()
 	session := ""
 	suggestion := ""
 	pending := partials{}
@@ -202,6 +220,8 @@ func (w wire) claudeStream(emit func(Event)) error {
 	blockIndex := 0
 	for {
 		var frame struct {
+			UUID                              string
+			UserMessages                      []string `json:"user_message_uuids"`
 			Type, Subtype, Result, Suggestion string
 			RequestID                         string `json:"request_id"`
 			Request                           struct {
@@ -214,12 +234,7 @@ func (w wire) claudeStream(emit func(Event)) error {
 			IsError   bool   `json:"is_error"`
 			Errors    []string
 			Message   struct {
-				Content []struct {
-					Type, Text, Thinking, Name, ID string
-					ToolUseID                      string `json:"tool_use_id"`
-					Input, Content                 json.RawMessage
-					IsError                        bool `json:"is_error"`
-				}
+				Content json.RawMessage
 			}
 			Event struct {
 				Type  string
@@ -233,6 +248,10 @@ func (w wire) claudeStream(emit func(Event)) error {
 		}
 		if frame.Parent != "" {
 			continue
+		}
+		if steerID != "" && (frame.Type == "user" && frame.UUID == steerID || slices.Contains(frame.UserMessages, steerID)) {
+			steerID = ""
+			emit(Event{Kind: "steered"})
 		}
 		if frame.Type == "prompt_suggestion" {
 			if frame.SessionID == session || frame.SessionID == "" {
@@ -279,10 +298,20 @@ func (w wire) claudeStream(emit func(Event)) error {
 				pending.delta(key, "thinking", delta.Thinking, emit)
 			}
 		case "assistant", "user":
-			for i, block := range frame.Message.Content {
+			// Replayed stdin messages can have plain string content.
+			var blocks []struct {
+				Type, Text, Thinking, Name, ID string
+				ToolUseID                      string `json:"tool_use_id"`
+				Input, Content                 json.RawMessage
+				IsError                        bool `json:"is_error"`
+			}
+			if json.Unmarshal(frame.Message.Content, &blocks) != nil {
+				continue
+			}
+			for i, block := range blocks {
 				// Claude may send a single assistant frame per block.
 				key := strconv.Itoa(i)
-				if len(frame.Message.Content) == 1 {
+				if len(blocks) == 1 {
 					key = strconv.Itoa(blockIndex)
 				}
 				switch block.Type {
@@ -308,6 +337,7 @@ func (w wire) claudeStream(emit func(Event)) error {
 				}
 			}
 		case "result":
+			w.read = nil
 			if frame.IsError || frame.Subtype != "success" {
 				detail := strings.Join(frame.Errors, "\n")
 				if detail == "" {
