@@ -33,7 +33,8 @@
     "pi": "#58A6FF",
     "omp": "#D2A8FF",
     "opencode": "#B7BEC9",
-    "hermes": "#FAB965"
+    "hermes": "#FAB965",
+    "antigravity": "#75C8FF"
   },
   "syntax": {
     "keyword": "#FF7B72",

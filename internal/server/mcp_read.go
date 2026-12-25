@@ -154,8 +154,14 @@ func (a *agentTools) listHarnesses(ctx context.Context, _ noArgs) (result, error
 }
 
 func (s *server) agent(name string) (int, error) {
+	switch strings.ToLower(name) {
+	case "agy":
+		name = "antigravity"
+	case "claude-code":
+		name = "claude"
+	}
 	for i, h := range session.Agents {
-		if strings.EqualFold(name, h.Name) || i == session.Claude && name == "claude-code" {
+		if strings.EqualFold(name, h.Name) {
 			if !s.installed[i] {
 				return 0, fmt.Errorf("%s is not installed", h.Name)
 			}

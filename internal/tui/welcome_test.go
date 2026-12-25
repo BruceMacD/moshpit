@@ -1064,3 +1064,27 @@ func TestWelcomeReturnsToComposer(t *testing.T) {
 		t.Fatal("Esc did not return to composer")
 	}
 }
+
+func TestAllHarnessesSelectable(t *testing.T) {
+	m := resized(testModel(), 80, 24)
+	for i := range session.Agents {
+		m.installed[i] = true
+	}
+	m.openForm()
+	press(&m, "+")
+	first := m.form.agent
+	for i := range session.AgentCount {
+		want := (first + i) % session.AgentCount
+		if m.form.agent != want {
+			t.Fatalf("agent %d, want %d", m.form.agent, want)
+		}
+		row := plainRows(m)[m.welcomeLayout().harness]
+		if !strings.Contains(row, session.Agents[want].Name) {
+			t.Fatalf("missing selected harness %s in %q", session.Agents[want].Name, row)
+		}
+		press(&m, "right")
+	}
+	if m.form.agent != first {
+		t.Fatal("did not wrap")
+	}
+}

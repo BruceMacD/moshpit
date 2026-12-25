@@ -1,6 +1,6 @@
 # Session messaging and delegation over MCP
 
-Moshpit connects Claude Code, Codex, Pi, OMP, OpenCode and Hermes to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
+Moshpit connects Claude Code, Codex, Pi, OMP, OpenCode, Hermes and Antigravity to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
 
 ## Try it
 
@@ -125,7 +125,7 @@ Run `go test -race ./...` to exercise the real stdio bridge, local engine, Git w
 
 **Deferred.** Each harness currently manages its own configuration and credentials for external MCP servers.
 
-Later, a user could configure a server such as GitHub once in Moshpit and choose which harnesses can use it. Claude Code, Codex, Pi and OMP could then discover and call the same tools through the local engine.
+Later, a user could configure a server such as GitHub once in Moshpit and choose which harnesses can use it. All harnesses could then discover and call the same tools through the local engine.
 
 Zeron's `list_mcp_servers` and `request_mcp_change` separate inspection from changes. A future Moshpit design could follow that approach.
 

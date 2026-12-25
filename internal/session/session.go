@@ -16,6 +16,7 @@ const (
 	OMP
 	OpenCode
 	Hermes
+	Antigravity
 	AgentCount
 )
 
@@ -23,22 +24,24 @@ const DefaultModel = "Default"
 const Latest = 1<<31 - 1
 
 var Agents = [AgentCount]struct{ Name, Mark string }{
-	Claude:   {"Claude", "✳"},
-	Codex:    {"Codex", "✺"},
-	Pi:       {"Pi", "π"},
-	OMP:      {"OMP", "⊚"},
-	OpenCode: {"OpenCode", "▣"},
-	Hermes:   {"Hermes", "Ħ"},
+	Claude:      {"Claude", "✳"},
+	Codex:       {"Codex", "✺"},
+	Pi:          {"Pi", "π"},
+	OMP:         {"OMP", "⊚"},
+	OpenCode:    {"OpenCode", "▣"},
+	Hermes:      {"Hermes", "Ħ"},
+	Antigravity: {"Antigravity", "Λ"},
 }
 
 // ThinkingLevels uses the CLI's native values. Empty leaves its settings alone.
 var ThinkingLevels = [AgentCount][]string{
-	Claude:   {"", "low", "medium", "high", "xhigh", "max"},
-	Codex:    {"", "low", "medium", "high", "xhigh", "max"},
-	Pi:       {"", "off", "minimal", "low", "medium", "high", "xhigh", "max"},
-	OMP:      {"", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"},
-	OpenCode: {"", "minimal", "low", "medium", "high", "xhigh", "max"},
-	Hermes:   {"", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
+	Claude:      {"", "low", "medium", "high", "xhigh", "max"},
+	Codex:       {"", "low", "medium", "high", "xhigh", "max"},
+	Pi:          {"", "off", "minimal", "low", "medium", "high", "xhigh", "max"},
+	OMP:         {"", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"},
+	OpenCode:    {"", "minimal", "low", "medium", "high", "xhigh", "max"},
+	Hermes:      {"", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
+	Antigravity: {"", "none", "low", "medium", "high", "xhigh", "max"},
 }
 
 type Project struct {
