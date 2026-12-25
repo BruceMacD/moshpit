@@ -13,7 +13,7 @@ func skillHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "OMP_AGENT_DIR"} {
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "OMP_AGENT_DIR", "XDG_CONFIG_HOME"} {
 		t.Setenv(key, "")
 	}
 	return home
@@ -37,7 +37,7 @@ func TestSkillDiscovery(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(project, ".git"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	roots := []string{".claude/skills", ".codex/skills", ".pi/agent/skills", ".omp/agent/skills"}
+	roots := []string{".claude/skills", ".codex/skills", ".pi/agent/skills", ".omp/agent/skills", ".config/opencode/skills"}
 	for _, root := range roots {
 		writeSkill(t, filepath.Join(home, root, "review"), "name: review\ndescription: "+root)
 	}

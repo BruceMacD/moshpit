@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os/exec"
-	"strings"
 	"sync"
 	"time"
 
@@ -65,9 +63,8 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 		titles: make(map[int]titleJob), loops: make(map[int]*loop), jobs: make(chan func()),
 		checkpoint: time.NewTimer(time.Second)}
 	s.checkpoint.Stop()
-	for i, agent := range session.Agents {
-		_, err := exec.LookPath(strings.ToLower(agent.Name))
-		s.installed[i] = err == nil
+	for i := range session.Agents {
+		s.installed[i] = harness.Installed(i)
 	}
 	var acceptErr error
 	s.workers.Go(func() {

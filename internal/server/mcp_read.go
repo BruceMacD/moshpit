@@ -145,7 +145,7 @@ func (a *agentTools) listHarnesses(ctx context.Context, _ noArgs) (result, error
 			if a.s.installed[i] {
 				items = append(items, result{
 					"harness": strings.ToLower(agent.Name), "thinking": session.ThinkingLevels[i],
-					"live_steering": true, "can_create_session": from.ParentID == 0,
+					"live_steering": session.SupportsSteering(i), "can_create_session": from.ParentID == 0,
 				})
 			}
 		}

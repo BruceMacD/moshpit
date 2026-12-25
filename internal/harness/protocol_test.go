@@ -333,6 +333,7 @@ func TestPiHandledPrompt(t *testing.T) {
 
 func TestMissingExecutableAndEarlyExit(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	for i := range session.Agents {
 		err := (Local{}).Run(t.Context(), Request{Agent: i}, func(Event) {})
 		if err == nil || !strings.Contains(err.Error(), "executable file not found") {

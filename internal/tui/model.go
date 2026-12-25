@@ -763,6 +763,9 @@ func (m *model) send(steer bool) {
 		case c.Status != "working":
 			m.notice = "No active run to steer"
 			return
+		case !session.SupportsSteering(c.Agent):
+			m.notice = "Use Enter to queue a follow-up"
+			return
 		case c.Approval != nil:
 			m.notice = "Answer the approval before steering"
 			return

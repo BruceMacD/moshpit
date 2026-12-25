@@ -31,7 +31,8 @@
     "claude": "#FFA198",
     "codex": "#79C0FF",
     "pi": "#58A6FF",
-    "omp": "#D2A8FF"
+    "omp": "#D2A8FF",
+    "opencode": "#B7BEC9"
   },
   "syntax": {
     "keyword": "#FF7B72",
