@@ -23,7 +23,7 @@ type readArgs struct {
 	Offset int `json:"offset,omitempty" jsonschema:"Number of newest messages to skip"`
 }
 type modelArgs struct {
-	Harness string `json:"harness" jsonschema:"claude, codex or pi"`
+	Harness string `json:"harness" jsonschema:"Harness name from list_harnesses"`
 }
 
 func info(c *session.Chat) result {

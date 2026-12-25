@@ -13,6 +13,7 @@ const (
 	Claude = iota
 	Codex
 	Pi
+	OMP
 	AgentCount
 )
 
@@ -23,6 +24,7 @@ var Agents = [AgentCount]struct{ Name, Mark string }{
 	Claude: {"Claude", "✳"},
 	Codex:  {"Codex", "✺"},
 	Pi:     {"Pi", "π"},
+	OMP:    {"OMP", "⊚"},
 }
 
 // ThinkingLevels uses the CLI's native values. Empty leaves its settings alone.
@@ -30,6 +32,7 @@ var ThinkingLevels = [AgentCount][]string{
 	Claude: {"", "low", "medium", "high", "xhigh", "max"},
 	Codex:  {"", "low", "medium", "high", "xhigh", "max"},
 	Pi:     {"", "off", "minimal", "low", "medium", "high", "xhigh", "max"},
+	OMP:    {"", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"},
 }
 
 type Project struct {

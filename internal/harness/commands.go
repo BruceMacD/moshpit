@@ -31,6 +31,27 @@ func SlashCommands(ctx context.Context, agent int, dir string) ([]session.SlashC
 			}
 		}
 		commands = append(commands, aliases...) // Prefer real names on a collision.
+	case session.OMP:
+		err := runCLI(ctx, dir, "omp", []string{"--mode", "rpc", "--no-session"}, func(w wire) error {
+			if err := w.ompReady(); err != nil {
+				return err
+			}
+			if err := w.Encode(object{"id": "catalog", "type": "get_state"}); err != nil {
+				return err
+			}
+			for {
+				f, err := w.nextPi()
+				if err != nil || f.ID == "catalog" {
+					return err
+				}
+				if f.Type == "available_commands_update" {
+					commands = f.Commands
+				}
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
 	case session.Pi:
 		err := runCLI(ctx, dir, "pi", []string{"--mode", "rpc", "--no-session"}, func(w wire) error {
 			f, err := w.piCall(object{"type": "get_commands"})

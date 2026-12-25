@@ -468,7 +468,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		c := m.chat()
 		if key.String() == "shift+tab" {
 			if !session.SupportsAutoReview(c.Agent) {
-				m.notice = "Pi has no Auto mode"
+				m.notice = session.Agents[c.Agent].Name + " has no Auto mode"
 				return false
 			}
 			m.notice = ""

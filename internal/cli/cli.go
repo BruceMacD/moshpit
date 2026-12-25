@@ -41,7 +41,7 @@ func run(name string, args []string) error {
 		case "mcp":
 			return server.Bridge(os.Stdin, os.Stdout)
 		case "-h", "--help":
-			fmt.Printf(`Moshpit · a terminal workspace for Claude Code, Codex, and Pi
+			fmt.Printf(`Moshpit · a terminal workspace for local agent CLIs
 
 Usage: %s
 

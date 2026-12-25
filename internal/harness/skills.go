@@ -37,13 +37,13 @@ func Skills(agent int, dir string) []session.Skill {
 			session.Claude: filepath.Join(base, ".claude"),
 			session.Codex:  filepath.Join(base, ".codex"),
 			session.Pi:     filepath.Join(base, ".pi"),
+			session.OMP:    filepath.Join(base, ".omp"),
 		}
-		omp := filepath.Join(base, ".omp")
 		if user {
 			roots[session.Claude] = configDir("CLAUDE_CONFIG_DIR", roots[session.Claude])
 			roots[session.Codex] = configDir("CODEX_HOME", roots[session.Codex])
 			roots[session.Pi] = configDir("PI_CODING_AGENT_DIR", filepath.Join(roots[session.Pi], "agent"))
-			omp = configDir("OMP_AGENT_DIR", filepath.Join(omp, "agent"))
+			roots[session.OMP] = configDir("OMP_AGENT_DIR", filepath.Join(roots[session.OMP], "agent"))
 		}
 		scanSkillDir(filepath.Join(roots[agent], "skills"), true, add)
 		scanSkillDir(filepath.Join(base, ".agents", "skills"), agent == session.Codex || agent == session.Pi, add)
@@ -52,10 +52,9 @@ func Skills(agent int, dir string) []session.Skill {
 				scanSkillDir(filepath.Join(root, "skills"), false, add)
 			}
 		}
-		scanSkillDir(filepath.Join(omp, "skills"), false, add)
 		scanSkillDir(filepath.Join(base, ".agent", "skills"), false, add)
 		if user {
-			scanSkillDir(filepath.Join(omp, "managed-skills"), false, add)
+			scanSkillDir(filepath.Join(roots[session.OMP], "managed-skills"), false, add)
 		}
 	}
 	for filepath.IsAbs(dir) && dir != home {
@@ -182,7 +181,7 @@ func (req Request) textPrompt() string {
 		ref := "$" + refs[0].Name
 		if req.Prompt == ref || strings.HasPrefix(req.Prompt, ref+" ") {
 			prefix := "/"
-			if req.Agent == session.Pi {
+			if req.Agent == session.Pi || req.Agent == session.OMP {
 				prefix = "/skill:"
 			}
 			return prefix + req.Prompt[1:]

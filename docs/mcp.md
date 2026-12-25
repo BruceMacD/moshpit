@@ -1,6 +1,6 @@
 # Session messaging and delegation over MCP
 
-Moshpit connects Claude Code, Codex and Pi to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
+Moshpit connects Claude Code, Codex, Pi and OMP to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
 
 ## Try it
 
@@ -69,7 +69,7 @@ To correct an active turn you started, call `send_message` with its exact receip
 
 The call waits for the harness to accept the input and returns `delivery: "steered"` with the same receipt. With `wait: true`, confirmation and the reply share the timeout. If confirmation times out, the result includes `delivery: "unconfirmed"`. Check the transcript before retrying. Moshpit never queues a failed correction. Steering requires an active turn with no pending approval or other correction awaiting confirmation.
 
-Moshpit uses [Codex turn steering](https://developers.openai.com/codex/app-server/#steer-an-active-turn), [Pi’s steer command](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#steer) and [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode) with [user message replay](https://code.claude.com/docs/en/cli-reference#cli-flags).
+Moshpit uses [OMP steering](https://omp.sh/docs/rpc), [Codex turn steering](https://developers.openai.com/codex/app-server/#steer-an-active-turn), [Pi’s steer command](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#steer) and [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode) with [user message replay](https://code.claude.com/docs/en/cli-reference#cli-flags).
 
 ### Delegate a new task
 
@@ -112,7 +112,7 @@ Pi ─────────── stdio ── pit mcp ──┤             
 Terminal UI ──────────────────────┘                        harness runners
 ```
 
-The [harness adapters](../internal/harness/mcp.go) supply a temporary Claude MCP config, Codex thread configuration on start and resume, or a temporary Pi extension using `registerMcpServer`. Existing external MCP settings stay with the harness. The bridge runs the same executable as the engine. Air retains its last development binary under `.moshpit-air.bin/` so detached servers can launch it after the watcher exits.
+The [harness adapters](../internal/harness/mcp.go) supply a temporary Claude MCP config, Codex thread configuration on start and resume, a temporary Pi extension using `registerMcpServer`, or an OMP plugin directory containing a private MCP configuration. Existing external MCP settings stay with the harness. The bridge runs the same executable as the engine. Air retains its last development binary under `.moshpit-air.bin/` so detached servers can launch it after the watcher exits.
 
 The [server](../internal/server/mcp.go) binds the socket connection to a random grant valid for one live run. The engine derives the sender from this binding. The [read tools](../internal/server/mcp_read.go) use the project path for visibility. This is an application-level scope within one OS account. It does not sandbox other tools the CLI can run.
 
@@ -124,7 +124,7 @@ Run `go test -race ./...` to exercise the real stdio bridge, local engine, Git w
 
 **Deferred.** Each harness currently manages its own configuration and credentials for external MCP servers.
 
-Later, a user could configure a server such as GitHub once in Moshpit and choose which harnesses can use it. Claude Code, Codex, Pi and eventually OMP could then discover and call the same tools through the local engine.
+Later, a user could configure a server such as GitHub once in Moshpit and choose which harnesses can use it. Claude Code, Codex, Pi and OMP could then discover and call the same tools through the local engine.
 
 Zeron's `list_mcp_servers` and `request_mcp_change` separate inspection from changes. A future Moshpit design could follow that approach.
 
