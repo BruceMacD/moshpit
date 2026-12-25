@@ -121,11 +121,14 @@ type Chat struct {
 	Unread       bool
 	RunID        int
 	Loop         *Loop     `json:",omitempty"`
-	LastUsedAt   time.Time `json:",omitzero"` // Latest accepted prompt, including delegated turns.
+	LastUsedAt   time.Time `json:",omitzero"` // First draft until a prompt is accepted, then the latest prompt.
 	RunStartedAt time.Time `json:",omitzero"` // Live run only; runs do not survive a server restart.
 	RunStep      string    `json:",omitempty"`
 	SessionID    string
 	Approval     *Approval
+
+	// Original run while resuming a task after delegated work.
+	ContinuationOf int `json:",omitempty"`
 
 	// Only the preference persists. A running CLI keeps its launch mode.
 	AutoReview    bool `json:",omitempty"`
@@ -185,9 +188,16 @@ func PromptTitle(prompt string) string {
 	return Summary(line)
 }
 
-// Only the first draft names a chat. Later drafts are follow-ups.
-func (c *Chat) UpdateDraftTitle() {
-	if len(c.Messages) == 0 && c.SessionID == "" {
-		c.Title = PromptTitle(c.Draft)
+// Only the first draft names a chat. Its title follows edits, but its
+// position in Recent is set once, when the draft first becomes nonblank.
+func (c *Chat) UpdateDraftMetadata(editedAt time.Time) {
+	if len(c.Messages) != 0 || c.SessionID != "" {
+		return
+	}
+	c.Title = PromptTitle(c.Draft)
+	if strings.TrimSpace(c.Draft) == "" {
+		c.LastUsedAt = time.Time{}
+	} else if c.LastUsedAt.IsZero() {
+		c.LastUsedAt = editedAt
 	}
 }

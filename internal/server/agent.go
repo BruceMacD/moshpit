@@ -78,6 +78,13 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	}
 	s.state.LastRunID++
 	c.RunID, c.Status, c.Unread = s.state.LastRunID, "working", false
+	// Automatic turns while waiting continue the same task. A new prompt
+	// from a terminal or another chat starts a new one.
+	if prev.Status != "waiting" || p != nil || sender != 0 {
+		c.ContinuationOf = 0
+	} else if c.ContinuationOf == 0 {
+		c.ContinuationOf = prev.RunID
+	}
 	startingLoop := c.Loop != nil && c.Loop.ID == 0
 	if startingLoop {
 		c.Loop.ID = c.RunID
@@ -304,7 +311,7 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 
 func (s *server) finish(c *session.Chat, err error) {
 	name := session.Agents[c.Agent].Name
-	c.Status, c.Approval, c.Unread = "done", nil, true
+	c.Status, c.Approval = "done", nil
 	c.RunStartedAt = time.Time{}
 	c.RunAutoReview = false
 	c.RunStep = ""
@@ -329,14 +336,24 @@ func (s *server) finish(c *session.Chat, err error) {
 		if err != nil {
 			setPending(pending, false)
 		} else if len(pending) > 0 {
-			c.Status, c.Unread, notice = "waiting", false, ""
+			c.Status = "waiting"
 		}
 	}
-	s.changed(c, notice, delta...)
-	s.flush()
+	s.reportCompletion(c, notice, delta...)
 	if c.ParentID != 0 {
 		s.deliverResults(s.chat(c.ParentID))
 	} else if c.Status == "waiting" {
 		s.deliverResults(c)
 	}
+}
+
+// Deliver child results through their parent. Approvals still notify the
+// user immediately, but only a final top-level result gets a completion alert.
+func (s *server) reportCompletion(c *session.Chat, notice string, delta ...session.Message) {
+	c.Unread = c.ParentID == 0 && c.Status != "waiting"
+	if !c.Unread {
+		notice = ""
+	}
+	s.changed(c, notice, delta...)
+	s.flush()
 }

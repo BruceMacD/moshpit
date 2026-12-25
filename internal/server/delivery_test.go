@@ -25,6 +25,9 @@ func (c *terminal) awaitChat(id int, status string) *session.Chat {
 		if e.Kind == session.Failure || e.Kind == session.Stopped {
 			c.t.Fatalf("unexpected %s: %s", e.Kind, e.Notice)
 		}
+		if chat := e.Chat; chat != nil && chat.ParentID != 0 && chat.Approval == nil && (chat.Unread || e.Notice != "") {
+			c.t.Fatalf("child %d (%s) sent an update: unread=%t notice=%q", chat.ID, chat.Status, chat.Unread, e.Notice)
+		}
 		if e.Chat != nil && e.Chat.ID == id && e.Chat.Status == status {
 			return e.Chat
 		}
@@ -107,6 +110,9 @@ func TestDeliveryAfterDetach(t *testing.T) {
 	if target.Approval == nil || len(requests) > 0 {
 		t.Fatal("parent resumed before the user answered the child's approval")
 	}
+	if !target.Unread || pending.state.Chats[0].Unread {
+		t.Fatal("only the pending approval should need attention")
+	}
 	pending.Close()
 	ui.send(session.Command{Kind: session.Decide, ID: target.ID, RunID: target.RunID, ApprovalID: target.Approval.ID, Enabled: true})
 	ui.awaitChat(target.ID, "working")
@@ -128,6 +134,9 @@ func TestDeliveryAfterDetach(t *testing.T) {
 		ui.awaitChat(parent.ID, "done")
 	}
 	state := s.attach(t, dir).state
+	if state.Chats[1].Unread {
+		t.Fatal("child completion left an unread update after approval")
+	}
 	got := state.Chats[0]
 	if got.Draft != "private draft" || got.Cursor != 3 || got.Scroll != 7 || state.SelectedID != parent.ID ||
 		len(got.Messages) != 3 || got.Messages[1].Text != req.Prompt || got.Messages[2].Text != "added both tests" ||
@@ -202,6 +211,60 @@ func TestDeliveryBatchesUncollectedResults(t *testing.T) {
 	}
 }
 
+func TestSuccessiveDeliveriesKeepOneTask(t *testing.T) {
+	dir := t.TempDir()
+	requests := make(chan harness.Request, 1)
+	delegated := make(chan struct{})
+	s := start(t, dir, testRunner(func(ctx context.Context, req harness.Request, emit func(harness.Event)) error {
+		if req.Prompt == "delegate" {
+			requests <- req
+			select {
+			case <-delegated:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if strings.HasPrefix(req.Prompt, "[From Moshpit") {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}))
+	ui := s.attach(t, dir)
+	parent := ui.create(session.Pi)
+	ui.send(prompt(parent, "delegate"))
+	initial := ui.awaitChat(parent.ID, "working")
+	client := connectTools(t, nextRequest(t, requests).MCP)
+	var children []session.Command
+	for _, task := range []string{"first", "second"} {
+		child := invoke(t, client, "create_session", result{"prompt": task}, "")
+		children = append(children, session.Command{
+			Kind: session.Cancel, ID: int(child["session_id"].(float64)), RunID: int(child["run_id"].(float64)),
+		})
+	}
+	close(delegated)
+	for _, cancel := range children {
+		if waiting := ui.awaitChat(parent.ID, "waiting"); waiting.Unread {
+			t.Fatal("waiting parent triggered an unread update")
+		}
+		ui.send(cancel)
+		ui.awaitChat(cancel.ID, "cancelled")
+		resumed := ui.awaitChat(parent.ID, "working")
+		if resumed.ContinuationOf != initial.RunID || resumed.RunID <= initial.RunID || resumed.Unread {
+			t.Fatalf("delivery lost original task or notified early: %+v", resumed)
+		}
+	}
+	done := ui.awaitChat(parent.ID, "done")
+	if !done.Unread {
+		t.Fatal("missing final parent update")
+	}
+	ui.send(prompt(done, "new task"))
+	if next := ui.awaitChat(parent.ID, "working"); next.ContinuationOf != 0 {
+		t.Fatal("new user prompt inherited the previous task's position")
+	}
+}
+
 func TestCancelParentDisarmsDelivery(t *testing.T) {
 	for _, action := range []string{"cancel run", "cancel wait", "delete child", "delete parent"} {
 		t.Run(action, func(t *testing.T) {
@@ -270,7 +333,7 @@ func TestRecoverPendingDeliveryOnce(t *testing.T) {
 	// parent was busy. A second child was still working at the crash.
 	state := session.State{Projects: []session.Project{{Name: "project", Path: dir}}, Chats: []session.Chat{
 		{ID: 1, RunID: 1, Status: "working", Messages: []session.Message{{Role: "user", Text: "parent"}}},
-		{ID: 2, ParentID: 1, RunID: 3, Status: "done", Messages: []session.Message{
+		{ID: 2, ParentID: 1, RunID: 3, Status: "done", Unread: true, Messages: []session.Message{
 			{Role: "user", Text: "task"}, {Role: "agent", Text: "original result"}, {Role: "user", Text: "follow-up"}, {Role: "agent", Text: "later reply"}},
 			Receipts: []session.Receipt{{RunID: 2, SenderID: 1, End: 2, Status: "done", PendingDelivery: true}, {RunID: 3, SenderID: 1, Start: 2, End: 4, Status: "done"}}},
 		{ID: 3, ParentID: 1, RunID: 4, Status: "working", Messages: []session.Message{{Role: "user", Text: "slow"}},
@@ -296,6 +359,9 @@ func TestRecoverPendingDeliveryOnce(t *testing.T) {
 		t.Fatalf("recovery returned wrong reply: %q", req.Prompt)
 	}
 	ui := s.attach(t, dir)
+	if ui.state.Chats[1].Unread {
+		t.Fatal("restored an old child completion as unread")
+	}
 	if ui.state.Chats[0].Status != "done" {
 		ui.awaitChat(1, "done")
 	}

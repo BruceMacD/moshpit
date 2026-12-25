@@ -51,10 +51,9 @@ func (s *server) tickLoop(id int, l *loop) {
 	if err := s.startPrompt(nil, c, l.text, 0, false, l.images...); err != nil {
 		s.stopLoop(c)
 		msg := session.Message{Role: "notice", Text: "Loop stopped: " + err.Error()}
-		c.Status, c.Unread = "error", true
+		c.Status = "error"
 		c.Append(msg)
-		s.changed(c, "Loop stopped · see transcript", msg)
-		s.flush()
+		s.reportCompletion(c, "Loop stopped · see transcript", msg)
 		return
 	}
 	l.runID = c.RunID

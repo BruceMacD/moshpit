@@ -91,9 +91,11 @@ From either view, press `Ctrl+Y` to allow the action once or `Ctrl+N` to decline
 
 ## Local history
 
-Pinned chats stay above recent chats. Within each section, unread chats come first, followed by running chats and then idle chats. Unread and running chats each sort by newest run first.
+Pinned chats stay above recent chats. Within each section, unread chats come first, followed by active top-level chats, running child chats and idle chats. Active chats sort by when the task started, so a parent keeps its place while it waits for child results and resumes work.
 
-Each sidebar row shows the harness icon and chat title. A dotted ring spins while the chat generates a reply and fills when it finishes. The dot stays until you open the chat, or for about a second if you’re already reading it. Moshpit opens **New session** when there are no saved chats to show.
+Idle chats in Recent sort by the time of their latest prompt. A new chat gets its first timestamp when you enter a nonblank draft. Editing that draft or reopening the app keeps it in place until you send a prompt.
+
+Each sidebar row shows the harness icon and chat title. A dotted ring spins while the chat generates a reply. When a top-level chat finishes, the ring fills until you open the chat, or for about a second if you’re already reading it. Child chats alert you only when they need approval. Moshpit opens **New session** when there are no saved chats to show.
 
 Text fades at the top or bottom of the conversation when there’s more to scroll to. Long titles fade at the right edge of the sidebar. On terminals with fewer than 256 colors, titles use an ellipsis instead and the conversation stays at full brightness.
 
