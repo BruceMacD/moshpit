@@ -934,7 +934,10 @@ func (m model) statusBar(c *canvas) {
 		if m.chat().Status == "working" {
 			hint = "Esc Cancel   Tab Chats"
 			if m.chat().Draft != "" {
-				hint = "Enter Queue   Alt+Enter Steer   Esc Cancel"
+				hint = "Enter Queue   Esc Cancel"
+				if session.SupportsSteering(m.chat().Agent) {
+					hint = "Enter Queue   Alt+Enter Steer   Esc Cancel"
+				}
 			} else if m.chat().Mailbox != nil {
 				hint = "Ctrl+X Drop last   Esc Cancel run   Tab Chats"
 			}
@@ -964,7 +967,10 @@ func (m model) statusBar(c *canvas) {
 			if m.chat().Status == "waiting" {
 				hints = []string{hint, "Esc Stop waiting", "Esc Stop"}
 			} else if m.chat().Status == "working" && m.chat().Draft != "" {
-				hints = []string{hint, "↵ Queue   Alt+↵ Steer", "↵ Queue"}
+				hints = []string{hint, "↵ Queue"}
+				if session.SupportsSteering(m.chat().Agent) {
+					hints = []string{hint, "↵ Queue   Alt+↵ Steer", "↵ Queue"}
+				}
 			} else if m.chat().Mailbox != nil {
 				hints = []string{hint, "Ctrl+X Drop last", "^X Drop"}
 			} else if m.chat().Status != "working" {

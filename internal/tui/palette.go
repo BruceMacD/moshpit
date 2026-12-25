@@ -33,7 +33,7 @@ type palette struct {
 		Bold, Italic, InlineCode                     ink
 		Heading1, Heading2, Heading3To6, TableHeader ink
 	}
-	Agents struct{ Claude, Codex, Pi, OMP ink }
+	Agents struct{ Claude, Codex, Pi, OMP, OpenCode ink }
 	Syntax struct {
 		Keyword, Function, String, Number, Type ink
 		Comment, Added, Deleted                 ink

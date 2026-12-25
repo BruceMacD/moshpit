@@ -1822,3 +1822,21 @@ func TestStopWaitingForChildResults(t *testing.T) {
 		}
 	}
 }
+
+func TestQueueOnlyHarness(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	m.chat().Agent = session.OpenCode
+	m.chat().insert("follow up")
+	if got := plainRows(m)[m.statusY()]; strings.Contains(got, "Steer") || !strings.Contains(got, "Enter Queue") {
+		t.Fatal(got)
+	}
+	m.send(true)
+	if len(m.outbox) != 0 || m.chat().Draft != "follow up" {
+		t.Fatal("steering consumed draft")
+	}
+	m.send(false)
+	if !sent(m, session.Prompt, 1) {
+		t.Fatal("queue unavailable")
+	}
+}

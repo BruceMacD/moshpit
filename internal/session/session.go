@@ -14,6 +14,7 @@ const (
 	Codex
 	Pi
 	OMP
+	OpenCode
 	AgentCount
 )
 
@@ -21,18 +22,20 @@ const DefaultModel = "Default"
 const Latest = 1<<31 - 1
 
 var Agents = [AgentCount]struct{ Name, Mark string }{
-	Claude: {"Claude", "✳"},
-	Codex:  {"Codex", "✺"},
-	Pi:     {"Pi", "π"},
-	OMP:    {"OMP", "⊚"},
+	Claude:   {"Claude", "✳"},
+	Codex:    {"Codex", "✺"},
+	Pi:       {"Pi", "π"},
+	OMP:      {"OMP", "⊚"},
+	OpenCode: {"OpenCode", "▣"},
 }
 
 // ThinkingLevels uses the CLI's native values. Empty leaves its settings alone.
 var ThinkingLevels = [AgentCount][]string{
-	Claude: {"", "low", "medium", "high", "xhigh", "max"},
-	Codex:  {"", "low", "medium", "high", "xhigh", "max"},
-	Pi:     {"", "off", "minimal", "low", "medium", "high", "xhigh", "max"},
-	OMP:    {"", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"},
+	Claude:   {"", "low", "medium", "high", "xhigh", "max"},
+	Codex:    {"", "low", "medium", "high", "xhigh", "max"},
+	Pi:       {"", "off", "minimal", "low", "medium", "high", "xhigh", "max"},
+	OMP:      {"", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"},
+	OpenCode: {"", "minimal", "low", "medium", "high", "xhigh", "max"},
 }
 
 type Project struct {
@@ -164,6 +167,10 @@ type Chat struct {
 
 func SupportsAutoReview(agent int) bool {
 	return agent == Claude || agent == Codex
+}
+
+func SupportsSteering(agent int) bool {
+	return agent == Claude || agent == Codex || agent == Pi || agent == OMP
 }
 
 func (c *Chat) FinishReceipt(status string) {

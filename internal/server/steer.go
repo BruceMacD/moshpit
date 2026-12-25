@@ -22,6 +22,9 @@ type pendingSteer struct {
 // Steering belongs to one exact turn. It never silently becomes a new run
 // if that turn finishes before the harness acknowledges the input.
 func (s *server) steer(c *session.Chat, p *peer, cmd session.Command, reply chan error) error {
+	if !session.SupportsSteering(c.Agent) {
+		return errors.New("this harness only supports queued follow-ups")
+	}
 	r := s.runs[c.RunID]
 	if r == nil || r.cancelled || c.RunID != cmd.RunID {
 		return errStale

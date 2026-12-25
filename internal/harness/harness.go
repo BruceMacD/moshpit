@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -51,6 +53,26 @@ type Runner interface {
 
 type Local struct{}
 
+func executable(agent int) string {
+	name := strings.ToLower(session.Agents[agent].Name)
+	if agent == session.OpenCode {
+		// The OpenCode installer may only update the interactive shell's PATH.
+		if _, err := exec.LookPath(name); err != nil {
+			if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+				if path, err := exec.LookPath(filepath.Join(home, ".opencode", "bin", name)); err == nil {
+					return path
+				}
+			}
+		}
+	}
+	return name
+}
+
+func Installed(agent int) bool {
+	_, err := exec.LookPath(executable(agent))
+	return err == nil
+}
+
 func Models(ctx context.Context, agent int, dir string) ([]string, error) {
 	catalog, err := DiscoverModels(ctx, agent, dir)
 	return catalog.IDs, err
@@ -74,6 +96,8 @@ func DiscoverModels(ctx context.Context, agent int, dir string) (ModelCatalog, e
 	case session.Pi, session.OMP:
 		ids, err := piModels(ctx, dir, strings.ToLower(session.Agents[agent].Name))
 		return ModelCatalog{IDs: ids}, err
+	case session.OpenCode:
+		return acpModels(ctx, agent, dir)
 	default:
 		return ModelCatalog{}, errors.New("model discovery not supported for this harness")
 	}
@@ -99,6 +123,8 @@ func (Local) Run(ctx context.Context, req Request, emit func(Event)) error {
 		return runCodex(ctx, req, emit)
 	case session.OMP:
 		return runOMP(ctx, req, emit)
+	case session.OpenCode:
+		return runACP(ctx, req, emit)
 	case session.Pi:
 		return runPi(ctx, req, emit)
 	default:
