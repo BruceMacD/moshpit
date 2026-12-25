@@ -650,8 +650,13 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	switch key.String() {
 	case "shift+enter", "ctrl+j":
 		chat.insert("\n")
-	case "enter":
-		m.send()
+	case "ctrl+x":
+		if q := chat.Mailbox; q != nil {
+			m.queue(session.Command{Kind: session.Unqueue, ID: chat.ID, QueuedID: q.LastID})
+		}
+		return false
+	case "enter", "alt+enter":
+		m.send(key.String() == "alt+enter")
 		m.completion = nil
 		return false
 	case "backspace":
@@ -743,13 +748,9 @@ func (m *model) handleNotificationsKey(key tea.KeyPressMsg) bool {
 	return false
 }
 
-func (m *model) send() {
+func (m *model) send(steer bool) {
 	c := m.chat()
 	if strings.TrimSpace(c.Draft) == "" {
-		return
-	}
-	if c.Status == "working" {
-		m.notice = "This agent is already working"
 		return
 	}
 	cmd, err := c.prompt()
@@ -757,9 +758,29 @@ func (m *model) send() {
 		m.notice = err.Error()
 		return
 	}
+	if steer {
+		switch {
+		case c.Status != "working":
+			m.notice = "No active run to steer"
+			return
+		case c.Approval != nil:
+			m.notice = "Answer the approval before steering"
+			return
+		case c.Steering:
+			m.notice = "Waiting for steering confirmation"
+			return
+		case cmd.Kind != session.Prompt || c.slashCommand() != "":
+			m.notice = "Use Enter for commands"
+			return
+		}
+		cmd.Kind = session.Steer
+	}
+	m.notice = ""
 	m.queue(cmd)
 	m.dismissReply()
-	m.hideLastUsed = c.ID
+	if c.Status != "working" {
+		m.hideLastUsed = c.ID
+	}
 	c.Draft, c.Cursor, c.Attachments = "", 0, nil
 	if len(c.Messages) == 0 && c.SessionID == "" {
 		// Keep the row and live title until the server accepts the first prompt.

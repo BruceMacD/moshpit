@@ -18,7 +18,7 @@ Air rebuilds Moshpit when Go sources, module files or the embedded settings and 
 
 Quit the UI to stop watching and leave the server running. To watch only the foreground server, run `./run.sh serve` and connect with `pit` in another terminal.
 
-The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. Each chat can run one prompt at a time. Switch chats or draft a follow-up while a response streams.
+The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. While a response streams, you can switch chats, queue a follow-up or steer the current run.
 
 The first nonblank line of your draft appears as a live title. Once the agent starts responding, Moshpit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Moshpit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
@@ -68,14 +68,14 @@ Both `pit` and `moshpit` support the same commands.
 | --- | --- |
 | `pit` | Open the terminal UI and start the server if needed. |
 | `pit open` | Start or reuse the background server and print its PID and active agent count. This leaves the UI closed and doesn't register the current directory as a project. |
-| `pit close` | Cancel active runs, save chat history, stop the server and close all connected UIs. Safe to repeat when the server is already stopped. |
+| `pit close` | Cancel active runs and queued messages, save chat history, stop the server and close all connected UIs. Safe to repeat when the server is already stopped. |
 | `pit serve` | Run the server in the foreground. |
 
 These commands use the server for your data directory. Clients connect through a private Unix socket accessible only to your OS user. The server uses the environment and CLI paths it started with.
 
 - Enter `/exit` in the composer or close the terminal to detach. The server and active runs keep going. Run `pit` again to see live output or answer pending approvals. Multiple terminals can follow the same chats.
-- Enter `/quit-all` in a composer to cancel active runs, stop the server and close every attached UI. Use this before upgrading or changing the server environment.
-- If the server crashes, relaunch Moshpit to restore the last checkpoint. Interrupted runs return to ready, not running. A new prompt uses the saved native resume ID if available; Moshpit does not replay a prompt or reattach to a surviving child process.
+- Enter `/quit-all` in a composer to cancel active runs and queued messages, stop the server and close every attached UI. Use this before upgrading or changing the server environment.
+- If the server crashes, relaunch Moshpit to restore the last checkpoint. The server starts queued messages in order using the saved native session ID when available. It skips the interrupted prompt and leaves any surviving child process alone.
 
 | Harness | Transport | Resume state |
 | --- | --- | --- |
@@ -140,6 +140,12 @@ Pastes over 10 lines or 1,000 characters become text cards. Shorter pastes and t
 
 Press `Enter` to send. Moshpit expands text in place and sends images through the harness’s native image input. Choose a model that supports images. Drafts save pasted text and reference image files by path. Keep those files available until you send. If an image changes or disappears, Moshpit keeps the draft and asks you to paste the image again.
 
+## Queues and live steering
+
+While a chat is working, press **Enter** to queue a separate turn. For example, queue “Run the integration tests” while the agent finishes a fix. Each chat processes its queue in order, even when you detach. The activity line shows the count and a preview of the latest queued message. **Ctrl+X** in the composer removes that message. **Esc** cancels the active run and lets the next queued turn start.
+
+Press **Alt+Enter** to correct the current run, for example “Use the existing parser in config.go.” Codex, Pi and Claude Code handle the input through their native interfaces. Answer any pending approval first. Moshpit adds the correction to the transcript when the harness confirms receipt. If confirmation fails, check the draft and the agent’s response before resending. Moshpit never automatically queues an unconfirmed correction.
+
 ## Session tools
 
 Moshpit connects Claude Code, Codex and Pi to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”
@@ -176,7 +182,9 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `→` at the end of the draft | Accept the visible suggested reply and keep editing |
 | `/` at the start of a draft | Filter commands as you type. Move with `↑` or `↓`, insert with `Tab`, `Enter` or a click, or dismiss with `Esc`. Press `Enter` on a complete command to run it. |
 | `$` in the composer | Find a skill. Move with `↑` or `↓`, insert with `Tab` or `Enter`, or dismiss with `Esc`. |
-| `Enter` in the composer | Send the prompt to this chat’s harness |
+| `Enter` in the composer | Send the prompt or queue it if this chat is busy |
+| `Alt+Enter` in the composer | Steer the current run |
+| `Ctrl+X` in the composer | Remove the most recently queued message |
 | `Shift+Enter` or `Ctrl+J` in the composer | Insert a new line at the cursor. Use `↑` and `↓` to move between lines. |
 | `Esc` in the composer | Clear the draft and suggestion when idle. During a run or a wait for children, cancel the run or wait and keep the draft. |
 | `Esc` in the conversation | Cancel the active turn or stop waiting for child results. |

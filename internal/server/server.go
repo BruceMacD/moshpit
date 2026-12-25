@@ -83,6 +83,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 			}
 		}
 	})
+	s.resumeQueues()
 	s.resumeDeliveries()
 	for ctx.Err() == nil {
 		select {
@@ -92,6 +93,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 			s.flush()
 		case <-s.retryResults:
 			s.retryResults = nil
+			s.resumeQueues()
 			s.resumeDeliveries()
 		case <-ctx.Done():
 		}
@@ -104,11 +106,18 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 		// Crash recovery, in contrast, uses the last committed receipts.
 		for j := range c.Receipts {
 			c.Receipts[j].PendingDelivery = false
+			if c.Receipts[j].Status == "queued" {
+				c.Receipts[j].Status = "cancelled"
+			}
 		}
+		c.Mailbox = nil
 		if c.Status == "waiting" {
 			c.Status = "cancelled"
 		}
 		if c.Status == "working" {
+			if r := s.runs[c.RunID]; r != nil {
+				s.resolveSteer(c, r, errStale)
+			}
 			c.Status, c.Approval = "cancelled", nil
 			c.RunStartedAt = time.Time{}
 			c.RunStep = ""
@@ -169,7 +178,7 @@ func (s *server) connect(conn net.Conn) {
 				}
 				lastAttachments = d.Attachments
 			}
-			if cmd.Kind == session.Prompt || cmd.Kind == session.StartLoop {
+			if cmd.Kind == session.Prompt || cmd.Kind == session.StartLoop || cmd.Kind == session.Steer {
 				lastAttachments = nil
 			}
 			if first && cmd.Kind == session.MCP {

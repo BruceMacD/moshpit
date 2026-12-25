@@ -92,6 +92,28 @@ type Receipt struct {
 	PendingDelivery bool
 }
 
+// Queued prompts are immutable. Only a compact preview travels with chat
+// updates. Full text and submitted image bytes stay on the server until sent.
+type QueuedPrompt struct {
+	RunID, SenderID int
+	Text            string
+	Images          []Image `json:",omitempty"`
+}
+
+type Mailbox struct {
+	Items         []QueuedPrompt `json:"-"`
+	Count, LastID int
+	Preview       string
+}
+
+func NewMailbox(items []QueuedPrompt) *Mailbox {
+	if len(items) == 0 {
+		return nil
+	}
+	last := items[len(items)-1]
+	return &Mailbox{Items: items, Count: len(items), LastID: last.RunID, Preview: PromptTitle(last.Text)}
+}
+
 // Loop is live only for the lifetime of the server. Its first run identifies
 // the schedule even when a new iteration starts while /stop is in transit.
 type Loop struct {
@@ -126,6 +148,8 @@ type Chat struct {
 	RunStep      string    `json:",omitempty"`
 	SessionID    string
 	Approval     *Approval
+	Mailbox      *Mailbox `json:",omitempty"`
+	Steering     bool     `json:",omitempty"`
 
 	// Original run while resuming a task after delegated work.
 	ContinuationOf int `json:",omitempty"`
@@ -140,10 +164,14 @@ func SupportsAutoReview(agent int) bool {
 }
 
 func (c *Chat) FinishReceipt(status string) {
-	if n := len(c.Receipts); n > 0 {
-		r := &c.Receipts[n-1]
+	for i := len(c.Receipts) - 1; i >= 0; i-- {
+		r := &c.Receipts[i]
+		if r.RunID < c.RunID {
+			break
+		}
 		if r.RunID == c.RunID && r.Status == "working" {
 			r.Status, r.End = status, len(c.Messages)
+			return
 		}
 	}
 }

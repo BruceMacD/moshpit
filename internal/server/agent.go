@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +20,8 @@ type run struct {
 	changed    chan struct{}
 	cancel     context.CancelFunc
 	reply      chan bool
+	input      chan harness.Input
+	steering   *pendingSteer
 	tools      []activeTool
 	needsTitle bool
 	cancelled  bool // Set on the state loop, including a cancel racing the final event.
@@ -61,11 +62,23 @@ func (s *server) prompt(p *peer, c *session.Chat, cmd session.Command) error {
 	if cmd.Kind == session.StartLoop {
 		return s.startLoop(p, c, cmd)
 	}
+	if cmd.Kind == session.Steer {
+		return s.steer(c, p, cmd, nil)
+	}
+	if c.Status == "working" || c.Mailbox != nil {
+		_, err := s.enqueue(c, cmd.Text, cmd.Images, 0)
+		return err
+	}
 	return s.startPrompt(p, c, cmd.Text, 0, c == p.pending, cmd.Images...)
 }
 
 // Only a terminal submission consumes a draft or changes the saved selection.
 func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, fresh bool, images ...session.Image) error {
+	return s.startTurn(p, c, session.QueuedPrompt{Text: text, SenderID: sender, Images: images}, fresh)
+}
+
+func (s *server) startTurn(p *peer, c *session.Chat, input session.QueuedPrompt, fresh bool) error {
+	text, sender := input.Text, input.SenderID
 	if strings.TrimSpace(text) == "" {
 		return errors.New("empty prompt")
 	}
@@ -76,11 +89,21 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	if len(c.Messages) == 0 {
 		c.Title = session.PromptTitle(text)
 	}
-	s.state.LastRunID++
-	c.RunID, c.Status, c.Unread = s.state.LastRunID, "working", false
+	queued := input.RunID != 0
+	if queued {
+		// Dequeue, receipt and transcript commit together before the CLI starts.
+		c.Mailbox = session.NewMailbox(slices.Clone(c.Mailbox.Items[1:]))
+	} else {
+		if c.Mailbox != nil {
+			return errors.New("chat has pending messages")
+		}
+		s.state.LastRunID++
+		input.RunID = s.state.LastRunID
+	}
+	c.RunID, c.Status, c.Unread = input.RunID, "working", false
 	// Automatic turns while waiting continue the same task. A new prompt
 	// from a terminal or another chat starts a new one.
-	if prev.Status != "waiting" || p != nil || sender != 0 {
+	if prev.Status != "waiting" || p != nil || sender != 0 || queued {
 		c.ContinuationOf = 0
 	} else if c.ContinuationOf == 0 {
 		c.ContinuationOf = prev.RunID
@@ -96,11 +119,21 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	if p != nil {
 		c.Draft, c.Cursor, c.Scroll, c.Attachments = "", 0, session.Latest, nil
 	} else if sender != 0 {
-		c.Receipts = append(c.Receipts, session.Receipt{
-			RunID: c.RunID, SenderID: sender, Start: len(c.Messages), Status: "working",
-			PendingDelivery: fresh && c.ParentID == sender,
-		})
-		text = fmt.Sprintf("[From Moshpit session %d]\n\n%s", sender, strings.TrimSpace(text))
+		if queued {
+			c.Receipts = slices.Clone(c.Receipts)
+			r := queuedReceipt(c, c.RunID)
+			if r == nil {
+				*c = prev
+				return errors.New("missing queued receipt")
+			}
+			r.Status, r.Start = "working", len(c.Messages)
+		} else {
+			c.Receipts = append(c.Receipts, session.Receipt{
+				RunID: c.RunID, SenderID: sender, Start: len(c.Messages), Status: "working",
+				PendingDelivery: fresh && c.ParentID == sender,
+			})
+		}
+		text = peerPrompt(sender, text)
 	}
 	prompt := session.Message{Role: "user", Text: text}
 	c.Append(prompt)
@@ -135,15 +168,16 @@ func (s *server) startPrompt(p *peer, c *session.Chat, text string, sender int, 
 	ctx, cancel := context.WithCancel(s.ctx)
 	r := &run{
 		ctx: ctx, cancel: cancel, chatID: id, token: rand.Text(),
+		input:   make(chan harness.Input, 1),
 		changed: make(chan struct{}), reply: make(chan bool, 1), needsTitle: len(prev.Messages) == 0,
 	}
 	s.runs[runID] = r
 	req := harness.Request{
-		Agent: c.Agent, Prompt: text, Images: images, Model: c.Model, Thinking: c.Thinking,
+		Agent: c.Agent, Prompt: text, Images: input.Images, Model: c.Model, Thinking: c.Thinking,
 		Directory: c.Directory(), SessionID: c.SessionID, AutoReview: c.RunAutoReview,
-		MCP: &harness.MCP{Socket: s.socket, Token: r.token},
+		MCP: &harness.MCP{Socket: s.socket, Token: r.token}, Steer: r.input,
 	}
-	suggestions := p != nil && !startingLoop
+	suggestions := (p != nil || queued && sender == 0) && !startingLoop
 	s.workers.Go(func() { s.runAgent(r, runID, req, suggestions) })
 	return nil
 }
@@ -200,6 +234,7 @@ func (s *server) runAgent(r *run, runID int, req harness.Request, suggestions bo
 			if predicting && err == nil {
 				s.predictions[r.chatID] = r
 			}
+			s.resolveSteer(s.chat(r.chatID), r, errors.New("turn ended before steering was confirmed"))
 			delete(s.runs, runID)
 			s.finish(s.chat(r.chatID), err)
 			close(r.changed)
@@ -272,6 +307,17 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 	r := s.runs[c.RunID]
 	for _, e := range events {
 		switch e.Kind {
+		case "steered", "steer_error":
+			if r.steering == nil {
+				continue
+			}
+			if e.Kind == "steer_error" {
+				s.resolveSteer(c, r, errors.New(e.Text))
+			} else {
+				delta.Append(session.Message{Role: "user", Text: r.steering.cmd.Text})
+				s.resolveSteer(c, r, nil)
+			}
+			persist = true
 		case "provider":
 			r.provider = e.Text
 		case "session":
@@ -339,7 +385,16 @@ func (s *server) finish(c *session.Chat, err error) {
 			c.Status = "waiting"
 		}
 	}
-	s.reportCompletion(c, notice, delta...)
+	if c.Mailbox != nil && err == nil {
+		s.drain(c)
+	}
+	if c.Status != "working" {
+		s.reportCompletion(c, notice, delta...)
+		if err != nil {
+			// Publish the failure or cancellation before the next prompt.
+			s.drain(c)
+		}
+	}
 	if c.ParentID != 0 {
 		s.deliverResults(s.chat(c.ParentID))
 	} else if c.Status == "waiting" {
@@ -350,7 +405,7 @@ func (s *server) finish(c *session.Chat, err error) {
 // Deliver child results through their parent. Approvals still notify the
 // user immediately, but only a final top-level result gets a completion alert.
 func (s *server) reportCompletion(c *session.Chat, notice string, delta ...session.Message) {
-	c.Unread = c.ParentID == 0 && c.Status != "waiting"
+	c.Unread = c.ParentID == 0 && c.Status != "waiting" && c.Mailbox == nil
 	if !c.Unread {
 		notice = ""
 	}

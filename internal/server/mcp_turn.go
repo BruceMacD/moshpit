@@ -12,6 +12,8 @@ import (
 type sendArgs struct {
 	ID      int    `json:"session_id"`
 	Text    string `json:"text"`
+	Mode    string `json:"mode,omitempty" jsonschema:"queue (default) starts a new turn when available. steer adds input to a running turn you started."`
+	Run     int    `json:"run_id,omitempty" jsonschema:"Required only for steer. Use your active turn receipt."`
 	Wait    bool   `json:"wait,omitempty" jsonschema:"Wait for the reply instead of returning a receipt immediately"`
 	Timeout int    `json:"timeout_secs,omitempty" jsonschema:"Wait duration in seconds, default 30, maximum 300"`
 }
@@ -54,7 +56,17 @@ func (a *agentTools) sendMessage(ctx context.Context, in sendArgs) (result, erro
 	if err := validatePrompt(in.Text, in.Timeout); err != nil {
 		return nil, err
 	}
+	if in.Mode != "" && in.Mode != "queue" && in.Mode != "steer" {
+		return nil, errors.New("mode must be queue or steer")
+	}
+	if in.Mode == "steer" && in.Run <= 0 {
+		return nil, errors.New("steering requires the active run_id")
+	}
+	if in.Mode != "steer" && in.Run != 0 {
+		return nil, errors.New("omit run_id when queueing a message")
+	}
 	var sent result
+	var ack chan error
 	err := a.onLoop(ctx, func(from *session.Chat) error {
 		c := a.s.chat(in.ID)
 		if !visible(from, c) {
@@ -63,8 +75,26 @@ func (a *agentTools) sendMessage(ctx context.Context, in sendArgs) (result, erro
 		if c == from {
 			return errors.New("cannot send a message to your own session")
 		}
-		if c.Approval != nil {
-			return errors.New("target needs user approval in Moshpit")
+		if in.Mode == "steer" {
+			if _, _, err := a.receipt(from, c.ID, in.Run); err != nil {
+				return err
+			}
+			ack = make(chan error, 1)
+			cmd := session.Command{Kind: session.Steer, ID: c.ID, RunID: in.Run, Text: peerPrompt(from.ID, in.Text)}
+			if err := a.s.steer(c, nil, cmd, ack); err != nil {
+				return err
+			}
+			sent = info(c)
+			return nil
+		}
+		if c.Status == "working" || c.Mailbox != nil {
+			id, err := a.s.enqueue(c, in.Text, nil, from.ID)
+			if err != nil {
+				return err
+			}
+			sent = info(c)
+			sent["run_id"], sent["status"] = id, "queued"
+			return nil
 		}
 		if err := a.s.startPrompt(nil, c, in.Text, from.ID, false); err != nil {
 			return err
@@ -75,7 +105,7 @@ func (a *agentTools) sendMessage(ctx context.Context, in sendArgs) (result, erro
 	if err != nil {
 		return nil, err
 	}
-	return a.collect(ctx, sent, in.Wait, in.Timeout)
+	return a.collect(ctx, sent, in.Wait, in.Timeout, ack)
 }
 
 func (a *agentTools) createSession(ctx context.Context, in createArgs) (result, error) {
@@ -154,7 +184,7 @@ func (a *agentTools) createSession(ctx context.Context, in createArgs) (result, 
 		if res.err != nil {
 			return nil, res.err
 		}
-		return a.collect(ctx, res.sent, in.Wait, in.Timeout)
+		return a.collect(ctx, res.sent, in.Wait, in.Timeout, nil)
 	}
 }
 
@@ -174,21 +204,51 @@ func (a *agentTools) receipt(from *session.Chat, id, runID int) (*session.Chat, 
 }
 
 func (a *agentTools) interruptSession(ctx context.Context, in turnArgs) (result, error) {
+	status := "cancelling"
 	err := a.onLoop(ctx, func(from *session.Chat) error {
-		c, _, err := a.receipt(from, in.ID, in.Run)
+		c, r, err := a.receipt(from, in.ID, in.Run)
 		if err != nil {
 			return err
 		}
+		if r.Status == "queued" {
+			status = "cancelled"
+			return a.s.unqueue(c, in.Run)
+		}
 		return a.s.cancelRun(c, in.Run)
 	})
-	return result{"session_id": in.ID, "run_id": in.Run, "status": "cancelling"}, err
+	return result{"session_id": in.ID, "run_id": in.Run, "status": status}, err
 }
 
-func (a *agentTools) collect(ctx context.Context, sent result, wait bool, timeout int) (result, error) {
+func turnTimeout(seconds int) <-chan time.Time {
+	if seconds == 0 {
+		seconds = 30
+	}
+	return time.After(time.Duration(seconds) * time.Second)
+}
+
+func (a *agentTools) collect(ctx context.Context, sent result, wait bool, timeout int, ack <-chan error) (result, error) {
+	// A steering acknowledgement and the optional reply share one deadline.
+	deadline := turnTimeout(timeout)
+	if ack != nil {
+		select {
+		case err := <-ack:
+			if err != nil {
+				return nil, err
+			}
+			sent["delivery"] = "steered"
+		case <-deadline:
+			sent["status"], sent["delivery"] = "timed_out", "unconfirmed"
+			return sent, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-a.caller.ctx.Done():
+			return nil, errStale
+		}
+	}
 	if !wait {
 		return sent, nil
 	}
-	turn, err := a.waitForTurn(ctx, waitArgs{ID: sent["session_id"].(int), Run: sent["run_id"].(int), Timeout: timeout})
+	turn, err := a.awaitTurn(ctx, waitArgs{ID: sent["session_id"].(int), Run: sent["run_id"].(int)}, deadline)
 	if err != nil {
 		return nil, err
 	}
@@ -202,11 +262,10 @@ func (a *agentTools) waitForTurn(ctx context.Context, in waitArgs) (result, erro
 	if in.Timeout < 0 || in.Timeout > 300 {
 		return nil, errors.New("timeout_secs must be between 0 and 300")
 	}
-	if in.Timeout == 0 {
-		in.Timeout = 30
-	}
-	timer := time.NewTimer(time.Duration(in.Timeout) * time.Second)
-	defer timer.Stop()
+	return a.awaitTurn(ctx, in, turnTimeout(in.Timeout))
+}
+
+func (a *agentTools) awaitTurn(ctx context.Context, in waitArgs, deadline <-chan time.Time) (result, error) {
 	out := result{"session_id": in.ID, "run_id": in.Run}
 	for {
 		var changed <-chan struct{}
@@ -216,13 +275,19 @@ func (a *agentTools) waitForTurn(ctx context.Context, in waitArgs) (result, erro
 				return err
 			}
 			out["status"] = r.Status
-			if r.Status == "working" {
+			if r.Status == "working" && c.RunID != in.Run {
+				return errStale
+			}
+			if r.Status == "working" || r.Status == "queued" {
 				if c.Approval != nil {
 					out["status"] = "awaiting_approval"
 					return nil
 				}
-				active := a.s.runs[in.Run]
+				active := a.s.runs[c.RunID]
 				if active == nil {
+					if r.Status == "queued" {
+						return nil
+					}
 					return errStale
 				}
 				changed = active.changed
@@ -260,7 +325,7 @@ func (a *agentTools) waitForTurn(ctx context.Context, in waitArgs) (result, erro
 			return nil, ctx.Err()
 		case <-a.caller.ctx.Done():
 			return nil, errStale
-		case <-timer.C:
+		case <-deadline:
 			out["status"] = "timed_out"
 			return out, nil
 		case <-changed:
@@ -271,6 +336,9 @@ func (a *agentTools) waitForTurn(ctx context.Context, in waitArgs) (result, erro
 // Explicit waits and background continuations see the same bounded result,
 // even if the child has already moved on to a different turn.
 func turnReply(c *session.Chat, r *session.Receipt) (reply, notice string, err error) {
+	if r.Start < 0 && r.Status == "cancelled" {
+		return "", "Cancelled before delivery.", nil
+	}
 	if r.Start < 0 || r.End <= r.Start || r.End > len(c.Messages) {
 		return "", "", errors.New("turn transcript unavailable")
 	}

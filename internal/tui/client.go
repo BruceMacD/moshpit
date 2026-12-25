@@ -84,7 +84,7 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			c.lastAttachments = d.Attachments
 		}
-		if req.Kind == session.Prompt || req.Kind == session.StartLoop {
+		if req.Kind == session.Prompt || req.Kind == session.StartLoop || req.Kind == session.Steer {
 			c.lastAttachments = nil
 		}
 		c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -296,7 +296,7 @@ func (m *model) apply(e session.Event) {
 			m.catalog[e.Failed.Agent] = catalogIdle
 		case session.Create:
 			m.form.creating = false
-		case session.Prompt, session.StartLoop:
+		case session.Prompt, session.StartLoop, session.Steer:
 			if e.Failed.Kind == session.StartLoop && strings.Contains(e.Notice, "unknown command") {
 				m.notice = "Restart Moshpit server to use /loop"
 			}
@@ -450,7 +450,7 @@ func (m *model) syncPreferences(before preferences) {
 	}
 	if n := len(m.outbox); n > 0 {
 		switch m.outbox[n-1].Kind {
-		case session.Prompt, session.StartLoop:
+		case session.Prompt, session.StartLoop, session.Steer:
 			// The server clears the draft atomically with the accepted prompt.
 			return
 		case session.QuitAll:

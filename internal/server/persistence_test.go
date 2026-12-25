@@ -330,8 +330,12 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	if !got.RunStartedAt.Equal(working.RunStartedAt) || got.RunStep != "Writing reply" {
 		t.Fatalf("reattaching during approval lost run activity: %+v", got)
 	}
-	b.send(prompt(&got, "duplicate"))
-	b.expect(session.Failure)
+	steer := prompt(&got, "redirect")
+	steer.Kind = session.Steer
+	b.send(steer)
+	if e := b.expect(session.Failure); !strings.Contains(e.Notice, "approval") {
+		t.Fatal(e.Notice)
+	}
 	decision := session.Command{Kind: session.Decide, ID: got.ID, RunID: got.RunID, ApprovalID: got.Approval.ID, Enabled: true}
 	b.send(decision)
 	b.expect(session.Changed)

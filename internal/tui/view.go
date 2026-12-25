@@ -721,6 +721,13 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 			}
 		}
 		room := width - 4 - len(timer)
+		if q := chat.Mailbox; q != nil {
+			queued := fmt.Sprintf("%d queued · %s", q.Count, q.Preview)
+			label = fittingHint(room, label+" · "+queued, queued)
+		}
+		if chat.Steering {
+			label = "Sending steering message…"
+		}
 		if room >= 4 {
 			label = fit(cleanContent(label), room, true) + "  "
 		} else {
@@ -926,6 +933,11 @@ func (m model) statusBar(c *canvas) {
 		hint = "Enter Send   Tab Chats"
 		if m.chat().Status == "working" {
 			hint = "Esc Cancel   Tab Chats"
+			if m.chat().Draft != "" {
+				hint = "Enter Queue   Alt+Enter Steer   Esc Cancel"
+			} else if m.chat().Mailbox != nil {
+				hint = "Ctrl+X Drop last   Esc Cancel run   Tab Chats"
+			}
 		} else if m.chat().Status == "waiting" {
 			hint = "Esc Stop waiting   Tab Chats"
 		} else if m.chat().Draft != "" {
@@ -951,6 +963,10 @@ func (m model) statusBar(c *canvas) {
 			hints = []string{hint, "Tab Chats"}
 			if m.chat().Status == "waiting" {
 				hints = []string{hint, "Esc Stop waiting", "Esc Stop"}
+			} else if m.chat().Status == "working" && m.chat().Draft != "" {
+				hints = []string{hint, "↵ Queue   Alt+↵ Steer", "↵ Queue"}
+			} else if m.chat().Mailbox != nil {
+				hints = []string{hint, "Ctrl+X Drop last", "^X Drop"}
 			} else if m.chat().Status != "working" {
 				hints = []string{hint, "↵ Send   Tab Chats", "Tab Chats"}
 			}
@@ -991,6 +1007,14 @@ func (m model) statusBar(c *canvas) {
 	}
 	if m.chat().Approval != nil && (m.focus == focusComposer || m.focus == focusChat) {
 		hint = fittingHint(room, "Ctrl+Y Allow once   Ctrl+N Deny", "^Y Allow once  ^N Deny", "^Y Yes  ^N No")
+		if q := m.chat().Mailbox; q != nil {
+			count := fmt.Sprintf("%d queued   ", q.Count)
+			if m.focus == focusComposer {
+				hint = fittingHint(room, count+"Ctrl+X Drop last   "+hint, count+hint, hint)
+			} else {
+				hint = fittingHint(room, count+hint, hint)
+			}
+		}
 	}
 	if mode != "" {
 		hint = fittingHint(room, mode+" (Shift+Tab)   "+hint, mode+"  "+hint, hint)
@@ -1167,7 +1191,8 @@ var helpEntries = []helpEntry{
 	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
 	{"Tab", "Switch between chat list and conversation"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
-	{"i / Enter", "Edit the composer"}, {"Enter", "Send the prompt"},
+	{"i / Enter", "Edit the composer"}, {"Enter", "Send now or queue while working"},
+	{"Alt+Enter", "Steer the current run"}, {"Ctrl+X", "Remove the last queued message"},
 	{"Shift+Enter", "Insert a new line (also Ctrl+J)"},
 	{"Paste", "Attach screenshots or long text"},
 	{"Backspace", "Remove the preceding attachment or character"},

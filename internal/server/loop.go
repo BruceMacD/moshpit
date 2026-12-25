@@ -45,7 +45,7 @@ func (s *server) tickLoop(id int, l *loop) {
 	}
 	c := s.chat(id)
 	l.timer.Reset(c.Loop.Interval)
-	if c.Status == "working" {
+	if c.Status == "working" || c.Mailbox != nil {
 		return
 	}
 	if err := s.startPrompt(nil, c, l.text, 0, false, l.images...); err != nil {

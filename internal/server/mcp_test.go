@@ -129,8 +129,9 @@ func TestSessionTools(t *testing.T) {
 	if err != nil || len(tools.Tools) != 10 {
 		t.Fatalf("tools: %v %v", tools, err)
 	}
-	if got := call("whoami", result{}); got["session_id"] != float64(parent.ID) || got["harness"] != "codex" {
-		t.Fatal(got)
+	identity := call("whoami", result{})
+	if identity["session_id"] != float64(parent.ID) || identity["harness"] != "codex" {
+		t.Fatal(identity)
 	}
 	if got := call("list_sessions", result{}); len(got["sessions"].([]any)) != 2 {
 		t.Fatal(got)
@@ -154,7 +155,17 @@ func TestSessionTools(t *testing.T) {
 	old := result{"session_id": peer.ID, "run_id": first["run_id"]}
 	slow := call("send_message", result{"session_id": peer.ID, "text": "slow"})
 	active := result{"session_id": peer.ID, "run_id": slow["run_id"]}
-	invoke(t, client, "send_message", result{"session_id": peer.ID, "text": "busy"}, "already working")
+	queued := call("send_message", result{"session_id": peer.ID, "text": "busy"})
+	if queued["status"] != "queued" || queued["run_id"] == slow["run_id"] {
+		t.Fatal(queued)
+	}
+	pending := result{"session_id": peer.ID, "run_id": queued["run_id"]}
+	if got := call("interrupt_session", pending); got["status"] != "cancelled" {
+		t.Fatal(got)
+	}
+	if got := call("wait_for_turn", pending); got["status"] != "cancelled" {
+		t.Fatal(got)
+	}
 	invoke(t, client, "interrupt_session", old, "no longer active")
 	if got := call("wait_for_turn", old); got["reply"] != first["reply"] {
 		t.Fatal(got)
@@ -179,7 +190,7 @@ func TestSessionTools(t *testing.T) {
 	}
 	invoke(t, other, "create_session", result{"prompt": "nested"}, "child")
 	invoke(t, other, "wait_for_turn", old, "no matching")
-	invoke(t, other, "send_message", result{"session_id": parent.ID, "text": "cycle"}, "already working")
+	invoke(t, other, "send_message", result{"session_id": parent.ID, "run_id": identity["run_id"], "mode": "steer", "text": "cycle"}, "no matching")
 	call("interrupt_session", result{"session_id": child["session_id"], "run_id": child["run_id"]})
 	if got := call("get_session", result{"session_id": child["session_id"]}); got["parent_id"] != child["parent_id"] {
 		t.Fatal(got)
@@ -193,7 +204,11 @@ func TestSessionTools(t *testing.T) {
 	if approval["status"] != "awaiting_approval" {
 		t.Fatal(approval)
 	}
-	invoke(t, client, "send_message", result{"session_id": peer.ID, "text": "hi"}, "approval")
+	invoke(t, client, "send_message", result{"session_id": peer.ID, "mode": "steer", "run_id": approval["run_id"], "text": "hi"}, "approval")
+	held := call("send_message", result{"session_id": peer.ID, "mode": "queue", "text": "hi", "wait": true})
+	if held["status"] != "awaiting_approval" {
+		t.Fatal(held)
+	}
 	if err := ipc.Stop(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -202,6 +217,9 @@ func TestSessionTools(t *testing.T) {
 	ui = next.attach(t, dir)
 	p := slices.IndexFunc(ui.state.Chats, func(c session.Chat) bool { return c.ID == parent.ID })
 	client = startHost(ui, &ui.state.Chats[p])
+	if got := call("wait_for_turn", result{"session_id": peer.ID, "run_id": held["run_id"]}); got["status"] != "cancelled" {
+		t.Fatal(got)
+	}
 	if got := call("wait_for_turn", old); got["reply"] != first["reply"] {
 		t.Fatalf("lost receipt after restart: %v", got)
 	}

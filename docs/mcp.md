@@ -24,10 +24,10 @@ Use numeric Moshpit session IDs from `list_sessions`. A **receipt** is the pair 
 | `read_session` | `session_id`, optional `limit` and `offset` | Prompts and assistant messages in chronological order. Skip `offset` newest messages first. Default 10, maximum 50. Each entry is clipped at 8 KiB. Check `has_more` for older pages. |
 | `list_harnesses` | None | Locally installed harnesses, thinking levels, steering support and whether the caller can create a child. Installation does not guarantee sign-in. |
 | `list_models` | `harness` | Model IDs from the selected CLI in the caller's directory. Claude Code falls back to Sonnet, Opus and Haiku aliases if discovery fails. |
-| `send_message` | `session_id` and `text`, optional `wait` and `timeout_secs` | Start another idle session's next turn. Return session metadata and a receipt. |
+| `send_message` | `session_id` and `text`, optional `mode`, `run_id`, `wait` and `timeout_secs` | Start a turn, queue a follow-up or steer a turn you started. Return session metadata and a receipt. |
 | `create_session` | `prompt` and optional settings below | Start a child. Return its metadata, directory and first receipt. Uncollected results resume the parent automatically. |
 | `wait_for_turn` | `session_id` and `run_id`, optional `timeout_secs` | Collect the status and final assistant message for a turn you sent. Replies are clipped at 64 KiB. |
-| `interrupt_session` | `session_id` and `run_id` | Request cancellation of the specific active turn you sent. Use `wait_for_turn` to confirm its outcome. |
+| `interrupt_session` | `session_id` and `run_id` | Remove a queued message or cancel an active turn you sent. Use `wait_for_turn` to confirm its outcome. |
 
 ### Ask a peer
 
@@ -54,8 +54,22 @@ The result contains `status` and, when available, `reply` or a failure `notice`.
 - `wait` defaults to false. Set it to true on either sending tool to collect the result in the same call. A wait defaults to 30 seconds and accepts up to 300 seconds.
 - `timed_out` leaves the target running. Wait again with the same receipt. Sending the prompt again would request another turn.
 - `awaiting_approval` means the user needs to approve or decline in the target chat. Wait again after the decision.
-- Final outcomes are `done`, `error`, `cancelled` or `interrupted`. An engine crash interrupts unfinished work. Moshpit does not replay the prompt.
-- A prompt must be nonblank and at most 64 KiB. Self-sends and messages to busy targets fail immediately. No message is held for later. An old receipt cannot interrupt a newer run.
+- Final outcomes are `done`, `error`, `cancelled` or `interrupted`. An engine crash interrupts the active turn. On restart, Moshpit starts messages still in the queue. Explicit shutdown with `pit close` or `/quit-all` cancels them.
+- A prompt must be nonblank and at most 64 KiB. Self-sends fail. An old receipt cannot interrupt a newer run.
+
+### Queue a follow-up or steer the active turn
+
+The default `mode` is `queue`. Omit `run_id`. An idle session starts immediately. A busy one returns `status: "queued"` and a new receipt. The `queued` field counts pending messages. The session processes them in order, including messages from the terminal. Only delivered prompts appear in `read_session`. Waiting on a queued receipt covers both time in the queue and the turn itself. An earlier turn may need approval before the queue can advance.
+
+To correct an active turn you started, call `send_message` with its exact receipt.
+
+```json
+{"session_id": 27, "run_id": 93, "mode": "steer", "text": "Include the new pagination fields."}
+```
+
+The call waits for the harness to accept the input and returns `delivery: "steered"` with the same receipt. With `wait: true`, confirmation and the reply share the timeout. If confirmation times out, the result includes `delivery: "unconfirmed"`. Check the transcript before retrying. Moshpit never queues a failed correction. Steering requires an active turn with no pending approval or other correction awaiting confirmation.
+
+Moshpit uses [Codex turn steering](https://developers.openai.com/codex/app-server/#steer-an-active-turn), [Pi’s steer command](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#steer) and [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode) with [user message replay](https://code.claude.com/docs/en/cli-reference#cli-flags).
 
 ### Delegate a new task
 
@@ -105,10 +119,6 @@ The [server](../internal/server/mcp.go) binds the socket connection to a random 
 The [turn tools](../internal/server/mcp_turn.go) reuse [session creation](../internal/server/session.go) and the [prompt handler](../internal/server/agent.go). The engine saves the prompt and receipt before launching the harness. A waiter listens for approval or completion outside the state loop. [SQLite](../internal/store/store.go) stores the parent link and each receipt's sender, run ID, status, transcript range and delivery flag. Replies come from that range, so later messages cannot replace an earlier result. [Delivery](../internal/server/delivery.go) clears the flag in the same transaction that saves the follow-up prompt, before launching the parent harness. Receipts from versions before automatic delivery stay inactive.
 
 Run `go test -race ./...` to exercise the real stdio bridge, local engine, Git worktrees, persistence and fixture harnesses without sending prompts to paid providers.
-
-## Future work
-
-Ordered mailboxes could handle messages to busy sessions, with live steering only where a harness acknowledges it.
 
 ## Shared MCP server management
 
