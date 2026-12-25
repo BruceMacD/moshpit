@@ -13,9 +13,14 @@ import (
 )
 
 type piFrame struct {
-	Type, ID, Command, Method, Error, ToolName, ToolCallID, Title string
-	Success, IsError                                              bool
-	Data                                                          struct {
+	Type, ID, Command, Method, ToolName, ToolCallID, Title string
+	Status                                                 string
+	Error                                                  json.RawMessage
+	Options                                                []string
+	Commands                                               []session.SlashCommand
+	Success, IsError, Approval                             bool
+	Data                                                   struct {
+		AgentInvoked                        *bool
 		SessionFile, SessionID, Disposition string
 		IsStreaming, IsCompacting           bool
 		Model                               struct{ Provider, ID string }
@@ -37,13 +42,13 @@ func (w wire) nextPi() (piFrame, error) {
 			return f, err
 		}
 		if f.Type == "response" && !f.Success {
-			return f, fmt.Errorf("%s: %s", f.Command, f.Error)
+			return f, fmt.Errorf("%s: %s", f.Command, f.errorText())
 		}
 		if f.Type != "extension_ui_request" {
 			return f, nil
 		}
 		switch f.Method {
-		case "confirm", "select", "input", "editor":
+		case "confirm", "select", "input", "editor", "form":
 			response := object{"type": "extension_ui_response", "id": f.ID}
 			if f.Method == "confirm" && w.approve != nil {
 				var message string
@@ -51,6 +56,8 @@ func (w wire) nextPi() (piFrame, error) {
 					message = string(f.Message)
 				}
 				response["confirmed"] = w.approve(session.Approval{Title: f.Title, Text: message})
+			} else if f.Method == "select" && w.live != nil && w.live.Agent == session.OMP {
+				response = w.ompApproval(f)
 			} else {
 				response["cancelled"] = true
 			}
@@ -159,53 +166,76 @@ func (w wire) piTurn(emit func(Event)) error {
 					})()
 				}
 			}
-		case "message_start":
-			clear(pending)
-		case "message_update":
-			u := f.AssistantMessageEvent
-			switch u.Type {
-			case "thinking_start":
-				emit(Event{Kind: "thinking"})
-			case "text_delta", "thinking_delta":
-				pending.delta(strconv.Itoa(u.ContentIndex), strings.TrimSuffix(u.Type, "_delta"), u.Delta, emit)
-			}
-		case "message_end":
-			var msg struct {
-				Role, StopReason, ErrorMessage string
-				Content                        []struct{ Type, Text, Thinking string }
-			}
-			if json.Unmarshal(f.Message, &msg) != nil || msg.Role != "assistant" {
-				continue
-			}
-			failure = nil
-			if msg.StopReason == "error" || msg.StopReason == "aborted" {
-				if msg.ErrorMessage == "" {
-					msg.ErrorMessage = "Pi run " + msg.StopReason
-				}
-				failure = errors.New(msg.ErrorMessage)
-			}
-			for i, part := range msg.Content {
-				switch part.Type {
-				case "text":
-					pending.complete(strconv.Itoa(i), "text", part.Text, emit)
-				case "thinking":
-					pending.complete(strconv.Itoa(i), "thinking", part.Thinking, emit)
-				}
-			}
-		case "tool_execution_start":
-			emit(toolCall(f.ToolCallID, f.ToolName, f.Args))
-		case "tool_execution_end":
-			var output strings.Builder
-			for _, part := range f.Result.Content {
-				output.WriteString(part.Text + "\n")
-			}
-			emit(toolResult(f.ToolCallID, output.String(), f.IsError))
 		case "agent_settled":
 			if err := w.Encode(object{"id": "settled", "type": "get_state"}); err != nil {
 				return err
 			}
+		default:
+			failure = f.output(pending, failure, emit)
 		}
 	}
+}
+
+// Pi and OMP stream the same message and tool events, but have different
+// startup handshakes and completion signals.
+func (f piFrame) output(pending partials, failure error, emit func(Event)) error {
+	switch f.Type {
+	case "message_start":
+		clear(pending)
+	case "message_update":
+		u := f.AssistantMessageEvent
+		switch u.Type {
+		case "thinking_start":
+			emit(Event{Kind: "thinking"})
+		case "text_delta", "thinking_delta":
+			pending.delta(strconv.Itoa(u.ContentIndex), strings.TrimSuffix(u.Type, "_delta"), u.Delta, emit)
+		}
+	case "message_end":
+		var msg struct {
+			Role, StopReason, ErrorMessage string
+			Content                        []struct{ Type, Text, Thinking string }
+		}
+		if json.Unmarshal(f.Message, &msg) != nil || msg.Role != "assistant" {
+			return failure
+		}
+		failure = nil
+		if msg.StopReason == "error" || msg.StopReason == "aborted" {
+			if msg.ErrorMessage == "" {
+				msg.ErrorMessage = "Agent run " + msg.StopReason
+			}
+			failure = errors.New(msg.ErrorMessage)
+		}
+		for i, part := range msg.Content {
+			switch part.Type {
+			case "text":
+				pending.complete(strconv.Itoa(i), "text", part.Text, emit)
+			case "thinking":
+				pending.complete(strconv.Itoa(i), "thinking", part.Thinking, emit)
+			}
+		}
+	case "tool_execution_start":
+		emit(toolCall(f.ToolCallID, f.ToolName, f.Args))
+	case "tool_execution_end":
+		var output strings.Builder
+		for _, part := range f.Result.Content {
+			output.WriteString(part.Text + "\n")
+		}
+		emit(toolResult(f.ToolCallID, output.String(), f.IsError))
+	}
+	return failure
+}
+
+func (f piFrame) errorText() string {
+	var msg string
+	if json.Unmarshal(f.Error, &msg) != nil {
+		var obj struct{ Message string }
+		_ = json.Unmarshal(f.Error, &obj)
+		msg = obj.Message
+	}
+	if msg == "" {
+		return "request failed"
+	}
+	return msg
 }
 
 func (w wire) piCall(command object) (piFrame, error) {
@@ -221,9 +251,14 @@ func (w wire) piCall(command object) (piFrame, error) {
 	}
 }
 
-func piModels(ctx context.Context, dir string) ([]string, error) {
+func piModels(ctx context.Context, dir, name string) ([]string, error) {
 	var models []string
-	err := runCLI(ctx, dir, "pi", []string{"--mode", "rpc", "--no-session"}, func(w wire) error {
+	err := runCLI(ctx, dir, name, []string{"--mode", "rpc", "--no-session"}, func(w wire) error {
+		if name == "omp" {
+			if err := w.ompReady(); err != nil {
+				return err
+			}
+		}
 		f, err := w.piCall(object{"type": "get_available_models"})
 		if err != nil {
 			return err

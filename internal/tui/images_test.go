@@ -164,7 +164,7 @@ func TestHarnessLogoPadding(t *testing.T) {
 		t.Helper()
 		screen := m.renderCanvas()
 		items := m.choiceStrip(l, field)
-		if len(items) != session.AgentCount {
+		if len(items) != len(m.harnesses()) {
 			t.Fatalf("expected all harnesses to fit, got %+v", items)
 		}
 		for _, item := range items {
@@ -184,7 +184,7 @@ func TestHarnessLogoPadding(t *testing.T) {
 	}
 	check(comboField, l.combo)
 	press(&m, "+")
-	for range session.AgentCount {
+	for range m.harnesses() {
 		check(agentField, l.harness)
 		press(&m, "right")
 	}

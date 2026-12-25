@@ -71,8 +71,8 @@ func DiscoverModels(ctx context.Context, agent int, dir string) (ModelCatalog, e
 	case session.Codex:
 		ids, err := codexModels(ctx, dir)
 		return ModelCatalog{IDs: ids}, err
-	case session.Pi:
-		ids, err := piModels(ctx, dir)
+	case session.Pi, session.OMP:
+		ids, err := piModels(ctx, dir, strings.ToLower(session.Agents[agent].Name))
 		return ModelCatalog{IDs: ids}, err
 	default:
 		return ModelCatalog{}, errors.New("model discovery not supported for this harness")
@@ -97,6 +97,8 @@ func (Local) Run(ctx context.Context, req Request, emit func(Event)) error {
 		return runClaude(ctx, req, emit)
 	case session.Codex:
 		return runCodex(ctx, req, emit)
+	case session.OMP:
+		return runOMP(ctx, req, emit)
 	case session.Pi:
 		return runPi(ctx, req, emit)
 	default:

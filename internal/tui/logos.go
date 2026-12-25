@@ -22,6 +22,8 @@ var (
 	claudeLogo []byte
 	//go:embed pi.png
 	piLogo []byte
+	//go:embed omp.png
+	ompLogo []byte
 )
 
 type agentLogo struct{ onDark, onLight int }
@@ -38,6 +40,7 @@ func (p *imagePreviews) uploadLogos(colors palette) string {
 		session.Claude: {claudeLogo, colors.Agents.Claude, colors.Agents.Claude.blend(ink{}, 45)},
 		session.Codex:  {openAILogo, color.White, color.Black},
 		session.Pi:     {piLogo, colors.Agents.Pi, colors.Agents.Pi.blend(ink{}, 45)},
+		session.OMP:    {ompLogo, colors.Agents.OMP, colors.Agents.OMP.blend(ink{}, 45)},
 	} {
 		mask, err := png.Decode(bytes.NewReader(icon.mask))
 		if err != nil {

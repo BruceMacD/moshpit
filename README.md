@@ -1,10 +1,10 @@
 # Moshpit
 
-A terminal workspace for Claude Code, Codex, and Pi. The Bubble Tea client connects to a local server that owns your chats and runs agents in the background.
+A terminal workspace for Claude Code, Codex, Pi, and OMP. The Bubble Tea client connects to a local server that owns your chats and runs agents in the background.
 
 ## Run
 
-Install and sign in to the CLIs you want to use. Moshpit finds `claude`, `codex`, and `pi` on `PATH` and uses their existing settings and credentials.
+Install and sign in to the CLIs you want to use. Moshpit finds `claude`, `codex`, `pi`, and `omp` on `PATH` and uses their existing settings and credentials.
 
 Install both commands from the repository root with `go install ./cmd/...`. Run `moshpit` or its short alias `pit` from any project directory. Both commands use the same server, settings, and chat history.
 
@@ -20,11 +20,11 @@ Quit the UI to stop watching and leave the server running. To watch only the for
 
 The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. While a response streams, you can switch chats, queue a follow-up or steer the current run.
 
-The first nonblank line of your draft appears as a live title. Once the agent starts responding, Moshpit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Moshpit uses up to seven words from the first line. Follow-ups don't rename the chat.
+The first nonblank line of your draft appears as a live title. For Claude Code, Codex and Pi, once the agent starts responding, Moshpit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. If no lightweight model is available or generation fails, Moshpit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
 The chat header shows the harness, model, and how long ago the last prompt was sent. Sending a message hides the time until you leave the chat and return. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
 
-In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, and a pi symbol for Pi. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, and `π`.
+In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, a pi symbol for Pi and a purple ring for OMP. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, `π` and `⊚`.
 
 The welcome screen lists the current project first, followed by previously opened projects.
 
@@ -82,6 +82,7 @@ These commands use the server for your data directory. Clients connect through a
 | [Claude Code](https://code.claude.com/docs/en/headless) | `claude --print` with streaming JSON input and output | Session ID |
 | [Codex](https://developers.openai.com/codex/app-server/) | `codex app-server` with JSON-RPC over stdio | Thread ID |
 | [Pi](https://pi.dev/docs/latest/rpc) | `pi --mode rpc` with newline-delimited JSON | Native session file |
+| [OMP](https://omp.sh/docs/rpc) | `omp --mode rpc` with newline-delimited JSON | Native session file |
 
 New chats use the CLI and model shown in **Harness**. Moshpit loads available models from each CLI. Claude Code supplies versioned names and model IDs through its `initialize` response. Search by either in **[see all]**. New chats save the exact ID you choose. If Claude Code cannot report its models, Moshpit offers the Sonnet, Opus and Haiku aliases. If no models appear, check the CLI's setup and select **Retry**. Each turn starts a local CLI in the selected project or worktree.
 
@@ -92,7 +93,7 @@ New Claude Code and Codex chats start in **Auto**, including sessions created th
 - **Ask** sends approval requests to you. Tools the harness already permits can run without a prompt.
 - **Auto** uses [Claude Code’s auto mode](https://code.claude.com/docs/en/permission-modes) or [Codex’s automatic reviewer](https://developers.openai.com/codex/agent-approvals-security/) for eligible requests. The harness can still deny an action or ask you. Moshpit keeps the configured sandbox.
 
-During a run, `Shift+Tab` sets the mode for the next turn. For example, **Ask → Auto next** means the current turn still uses Ask. Changing modes leaves pending requests unanswered. Pi uses its extension prompts and has no native Auto switch.
+During a run, `Shift+Tab` sets the mode for the next turn. For example, **Ask → Auto next** means the current turn still uses Ask. Changing modes leaves pending requests unanswered. Pi and OMP use their own permission settings and extension prompts.
 
 Moshpit previews the requested action, the agent’s reason and the working directory when available. For a long command, press `Ctrl+O` to inspect the full request. Scroll with the arrow keys, Page Up, Page Down or the mouse wheel. `Esc` returns to your draft without answering.
 
@@ -144,11 +145,11 @@ Press `Enter` to send. Moshpit expands text in place and sends images through th
 
 While a chat is working, press **Enter** to queue a separate turn. For example, queue “Run the integration tests” while the agent finishes a fix. Each chat processes its queue in order, even when you detach. The activity line shows the count and a preview of the latest queued message. **Ctrl+X** in the composer removes that message. **Esc** cancels the active run and lets the next queued turn start.
 
-Press **Alt+Enter** to correct the current run, for example “Use the existing parser in config.go.” Codex, Pi and Claude Code handle the input through their native interfaces. Answer any pending approval first. Moshpit adds the correction to the transcript when the harness confirms receipt. If confirmation fails, check the draft and the agent’s response before resending. Moshpit never automatically queues an unconfirmed correction.
+Press **Alt+Enter** to correct the current run, for example “Use the existing parser in config.go.” Codex, Pi, OMP and Claude Code handle the input through their native interfaces. Answer any pending approval first. Moshpit adds the correction to the transcript when the harness confirms receipt. If confirmation fails, check the draft and the agent’s response before resending. Moshpit never automatically queues an unconfirmed correction.
 
 ## Session tools
 
-Moshpit connects Claude Code, Codex and Pi to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”
+Moshpit connects Claude Code, Codex, Pi and OMP to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”
 
 When an agent creates a child session, it can end its turn and let the child work in the background. Moshpit shows **Waiting for child results** and resumes the parent with the result when it’s free, even with the UI closed. A result already collected by an explicit wait won’t start another turn. These follow-ups use the parent’s current model and permissions and can incur provider charges.
 

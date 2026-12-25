@@ -30,7 +30,8 @@
   "agents": {
     "claude": "#FFA198",
     "codex": "#79C0FF",
-    "pi": "#58A6FF"
+    "pi": "#58A6FF",
+    "omp": "#D2A8FF"
   },
   "syntax": {
     "keyword": "#FF7B72",

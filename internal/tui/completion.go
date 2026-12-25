@@ -107,7 +107,7 @@ func (m *model) slashMenu() *completionMenu {
 		return nil
 	}
 	s.localCount = len(s.matches)
-	if c.Agent == session.Claude || c.Agent == session.Pi {
+	if c.Agent == session.Claude || c.Agent == session.Pi || c.Agent == session.OMP {
 		catalog := m.chatCommands(c.ID)
 		if catalog.expires.IsZero() && len(s.matches) == 0 {
 			// A prefix with no visible choices is still a normal prompt.
