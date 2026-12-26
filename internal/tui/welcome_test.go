@@ -208,6 +208,9 @@ func TestCompactRecentHarnessSelection(t *testing.T) {
 	m := resized(testModel(), 26, 10)
 	m.openForm()
 	l := m.welcomeLayout()
+	if row := plainRows(m)[l.combo+1]; !strings.HasSuffix(strings.TrimSpace(row), "More") {
+		t.Fatalf("missing More button at the end of the harness list: %q", row)
+	}
 	for _, want := range []string{"Sonnet", "gpt-test"} {
 		line := plainRows(m)[l.combo]
 		before, _, found := strings.Cut(line, "›")
