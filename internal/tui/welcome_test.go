@@ -114,9 +114,9 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 		press(&m, "tab")
 		press(&m, "right")
 		press(&m, "enter")
-		press(&m, "left")
+		press(&m, "right")
 		if m.form.agent != session.Pi {
-			t.Fatal("selection did not wrap past a missing agent")
+			t.Fatal("expected Pi after Codex")
 		}
 		press(&m, "down")
 		if m.form.field != modelField || m.form.agent != session.Pi {
@@ -262,9 +262,9 @@ func TestHarnessStrip(t *testing.T) {
 	if !strings.Contains(row(), "✳ Claude  ✺ Codex  π Pi  Π Omp") {
 		t.Fatalf("missing installed harnesses: %q", row())
 	}
-	check("Codex", false, false)
+	check("Codex", false, true)
 	press(&m, "tab")
-	check("Codex", false, false)
+	check("Codex", false, true)
 	m = resized(m, 24, 10)
 	check("Codex", true, true)
 	press(&m, "up")
@@ -274,11 +274,17 @@ func TestHarnessStrip(t *testing.T) {
 	press(&m, "right")
 	check("Pi", true, true)
 	press(&m, "right")
-	check("Omp", true, false)
+	check("Omp", true, true)
+	for range 3 {
+		press(&m, "right")
+	}
+	if m.form.agent != session.Antigravity {
+		t.Fatal("missing harnesses must follow installed harnesses")
+	}
 	press(&m, "right")
 	check("Claude", false, true)
 	m = resized(m, 110, 24)
-	check("Claude", false, false)
+	check("Claude", false, true)
 }
 
 func TestModelStrip(t *testing.T) {
@@ -371,8 +377,8 @@ func TestHarnessChangesOnlyOnExplicitSelection(t *testing.T) {
 	press(&m, "up")
 	press(&m, "space")
 	press(&m, "down")
-	if screen := strings.Join(plainRows(m), "\n"); !strings.Contains(screen, "Choose harness") || !strings.Contains(screen, "› π Pi") || strings.Contains(screen, "✺ Codex") {
-		t.Fatalf("expected only installed harnesses in the picker:\n%s", screen)
+	if screen := strings.Join(plainRows(m), "\n"); !strings.Contains(screen, "Choose harness") || !strings.Contains(screen, "› π Pi") || !strings.Contains(screen, "✺ Codex") {
+		t.Fatalf("expected both installed and missing harnesses in the picker:\n%s", screen)
 	}
 	press(&m, "esc")
 	if m.selectedModel() != "Opus" {
@@ -392,6 +398,100 @@ func TestHarnessChangesOnlyOnExplicitSelection(t *testing.T) {
 	pressApply(&m)
 	pressStart(&m)
 	acceptCreation(t, &m, session.Pi, "test/model", "/repo")
+}
+
+func TestMissingHarnessSelection(t *testing.T) {
+	m := testModel()
+	for i := range m.installed {
+		m.installed[i] = i != session.OpenCode
+	}
+	// An old session and a cached model must not make the CLI available.
+	m.chats = append(m.chats, chat{ID: 9, Agent: session.OpenCode, Model: "old-model"})
+	m.models[session.OpenCode] = []string{"old-model"}
+	m.openForm()
+	original := m.form.combo
+	for _, pair := range m.form.recent {
+		if pair.agent == session.OpenCode {
+			t.Fatal("uninstalled harness in recent choices")
+		}
+	}
+	press(&m, "+")
+	press(&m, "space")
+	p := m.pickerLayout()
+	y := p.y + 1 + p.rows
+	rows := plainRows(m)
+	if !strings.Contains(rows[y-1], "Antigravity") || !strings.Contains(rows[y], "OpenCode") {
+		t.Fatalf("OpenCode must follow the installed harnesses: %q", rows[p.y+2:y+1])
+	}
+	role := func(x, y int) string {
+		c := m.renderCanvas()
+		return c.theme.styles[c.rows[y][x].style].key.role
+	}
+	if role(p.x+6, y) != "disabled" {
+		t.Fatal("missing harness is not gray in the picker")
+	}
+	m.outbox = nil
+	click(&m, p.x+6, y)
+	l := m.welcomeLayout()
+	rows = plainRows(m)
+	prefix, _, found := strings.Cut(rows[l.harness], "OpenCode")
+	if !found || role(ansi.StringWidth(prefix), l.harness) != "disabledSelected" {
+		t.Fatalf("missing harness lost its disabled highlight: %q", rows[l.harness])
+	}
+	if !strings.Contains(rows[l.footer], "OpenCode is not installed  [ Apply ]") || role(l.x+l.width-3, l.footer) != "disabled" {
+		t.Fatalf("expected explanation and disabled Apply: %q", rows[l.footer])
+	}
+	if strings.Contains(rows[l.model], "old-model") || strings.Contains(rows[l.model], "[see all]") {
+		t.Fatalf("missing harness offered model selection: %q", rows[l.model])
+	}
+	click(&m, l.x+l.width-2, l.footer)
+	click(&m, l.x+3, l.thinking)
+	click(&m, l.x+l.width-2, l.model)
+	press(&m, "/")
+	press(&m, "x")
+	pressApply(&m)
+	if m.form.agent != session.OpenCode || m.form.field != agentField || m.form.picking || m.form.previous == nil || len(m.outbox) != 0 {
+		t.Fatalf("missing harness accepted input: %+v, requests %v", m.form, m.outbox)
+	}
+	click(&m, l.x+1, l.footer)
+	if m.form.previous != nil || m.form.combo != original {
+		t.Fatal("Cancel should restore the previous harness and model")
+	}
+}
+
+func TestMissingHarnessNavigation(t *testing.T) {
+	for _, size := range [][2]int{{120, 38}, {80, 24}, {49, 24}, {32, 14}, {24, 10}} {
+		m := resized(testModel(), size[0], size[1])
+		m.installed = [session.AgentCount]bool{session.Codex: true}
+		m.openForm()
+		press(&m, "+")
+		m.outbox = nil
+		press(&m, "left")
+		l := m.welcomeLayout()
+		rows := plainRows(m)
+		message := strings.Join(strings.Fields(strings.Join(rows[l.footer-2:l.footer+1], " ")), " ")
+		if m.form.agent != session.Antigravity || !strings.Contains(message, "Antigravity is not installed") || !strings.Contains(rows[l.footer], "[ Apply ]") {
+			t.Fatalf("missing explanation at %v: %q", size, message)
+		}
+		click(&m, l.x+l.width-2, l.footer)
+		press(&m, "enter")
+		if m.form.previous == nil || len(m.outbox) != 0 {
+			t.Fatalf("activated an unavailable harness at %v", size)
+		}
+		press(&m, "space")
+		if !m.form.picking || m.form.choice != session.AgentCount-1 {
+			t.Fatalf("could not reopen the picker on the missing harness at %v", size)
+		}
+		press(&m, "esc")
+		press(&m, "right")
+		if m.form.agent != session.Codex || strings.Contains(plainRows(m)[l.footer], "not installed") {
+			t.Fatalf("failed to return to an installed harness at %v", size)
+		}
+		pressApply(&m)
+		if m.form.previous != nil || m.form.agent != session.Codex {
+			t.Fatalf("Apply stayed disabled at %v", size)
+		}
+	}
 }
 
 func TestWelcomeMosh(t *testing.T) {
@@ -492,17 +592,20 @@ func TestWelcomeVisualBounds(t *testing.T) {
 
 func TestWelcomeMouseAndNoAgents(t *testing.T) {
 	m := resized(newModel("/project", session.Event{State: &session.State{Projects: []session.Project{{Name: "project", Path: "/project"}}}}, testTheme()), 80, 24)
+	if !strings.Contains(m.View().Content, "PATH") || !strings.Contains(m.View().Content, "More") {
+		t.Fatal("missing install guidance or harness list")
+	}
 	press(&m, "down")
 	press(&m, "enter")
-	if sent(m, session.Create, 0) || !strings.Contains(m.View().Content, "PATH") {
-		t.Fatal("missing install guidance")
+	if len(m.outbox) != 0 || !strings.Contains(m.View().Content, "Claude is not installed") {
+		t.Fatal("the harness list should work with no installed agents")
 	}
 	m = resized(welcome("/project"), 80, 24)
 	l := m.welcomeLayout()
 	click(&m, l.x+l.width-2, l.combo)
 	click(&m, l.x+5, l.harness)
-	if !m.form.picking || m.choiceCount() != 2 {
-		t.Fatal("clicking Harness should list just the installed agents")
+	if !m.form.picking || m.choiceCount() != session.AgentCount {
+		t.Fatal("clicking Harness should list every supported agent")
 	}
 	picker := m.pickerLayout()
 	click(&m, picker.x+3, picker.y+3)

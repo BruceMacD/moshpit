@@ -50,6 +50,12 @@ type peer struct {
 	pending  *session.Chat // blank composer, private to this connection
 }
 
+func (s *server) refreshHarnesses() {
+	for i := range session.Agents {
+		s.installed[i] = harness.Installed(i)
+	}
+}
+
 func Serve(ctx context.Context, listener net.Listener, db Storage, runner harness.Runner) error {
 	state, err := db.Load(ctx)
 	if err != nil {
@@ -63,9 +69,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 		titles: make(map[int]titleJob), loops: make(map[int]*loop), jobs: make(chan func()),
 		checkpoint: time.NewTimer(time.Second)}
 	s.checkpoint.Stop()
-	for i := range session.Agents {
-		s.installed[i] = harness.Installed(i)
-	}
+	s.refreshHarnesses()
 	var acceptErr error
 	s.workers.Go(func() {
 		for {

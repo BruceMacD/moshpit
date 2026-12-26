@@ -237,7 +237,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uv.KittyGraphicsEvent:
 		if m.trueColor && m.images == nil && msg.Options.ID == graphicsQueryID && string(msg.Payload) == "OK" {
 			m.images = newImagePreviews()
-			cmd = tea.Raw(ansi.WindowOp(16) + m.images.uploadLogos(m.theme.colors) + m.images.uploadSpinner(m.theme.colors))
+			cmd = tea.Raw(ansi.WindowOp(16) + m.images.uploadLogos(m.theme.colors, m.installed) + m.images.uploadSpinner(m.theme.colors))
 		}
 	case imageLoaded:
 		cmd = m.finishImage(msg)
@@ -1228,7 +1228,7 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 		return
 	}
 	if m.form.open && mouse.X >= m.conversationX() {
-		m.form.move(direction, false)
+		m.moveForm(direction, false)
 		return
 	}
 	if m.completion != nil && m.completionLayout().contains(mouse.X, mouse.Y) {

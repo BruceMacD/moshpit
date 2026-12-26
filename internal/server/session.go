@@ -38,6 +38,8 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			s.scheduleSave()
 		}
 		p.attached = true
+		// A detached server can outlive a CLI install or removal.
+		s.refreshHarnesses()
 		s.send(p, session.Event{Kind: session.Snapshot, State: &s.state, Installed: s.installed, SupportsAttachments: true})
 		return nil
 	}

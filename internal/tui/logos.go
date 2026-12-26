@@ -32,11 +32,11 @@ var (
 	antigravityLogo []byte
 )
 
-type agentLogo struct{ onDark, onLight int }
+type agentLogo struct{ onDark, onLight, disabled int }
 type agentLogos map[string]agentLogo
 
 // Reuse these placements for every label, independently of reply images.
-func (p *imagePreviews) uploadLogos(colors palette) string {
+func (p *imagePreviews) uploadLogos(colors palette, installed [session.AgentCount]bool) string {
 	var out strings.Builder
 	logos := make(agentLogos)
 	// The original wing is pure blue. The default palette brightens it for dark backgrounds.
@@ -86,7 +86,14 @@ func (p *imagePreviews) uploadLogos(colors palette) string {
 		if err != nil {
 			return ""
 		}
-		logos[session.Agents[agent].Mark] = agentLogo{dark, light}
+		logo := agentLogo{onDark: dark, onLight: light}
+		if !installed[agent] {
+			logo.disabled, err = upload(darkMask, colors.Subtle)
+			if err != nil {
+				return ""
+			}
+		}
+		logos[session.Agents[agent].Mark] = logo
 	}
 	p.logos = logos
 	return out.String()
@@ -109,7 +116,9 @@ func (c *canvas) agentIcon(y, x int) {
 		bg = c.theme.colors.Pane
 	}
 	key.imageID = logo.onDark
-	if color.GrayModel.Convert(bg).(color.Gray).Y >= 128 {
+	if key.role == "disabled" || key.role == "disabledSelected" {
+		key.imageID = logo.disabled
+	} else if color.GrayModel.Convert(bg).(color.Gray).Y >= 128 {
 		key.imageID = logo.onLight
 	}
 	style := c.theme.id(key)

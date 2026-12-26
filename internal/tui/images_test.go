@@ -101,10 +101,20 @@ func TestHarnessLogos(t *testing.T) {
 	m = next.(model)
 	raw := runImageCommands(t, &m, cmd)
 	logos := m.images.logos
-	if len(logos) != session.AgentCount || strings.Count(raw, "c=2,r=1") != 2*session.AgentCount {
-		t.Fatalf("expected two reusable two-cell placements per harness: %+v", logos)
+	placements := 2 * session.AgentCount
+	for i, installed := range m.installed {
+		if !installed {
+			placements++
+		}
+		hasDisabledIcon := logos[session.Agents[i].Mark].disabled != 0
+		if installed == hasDisabledIcon {
+			t.Fatalf("wrong disabled icon for %s", session.Agents[i].Name)
+		}
 	}
-	if m.images.spinnerID == 0 || strings.Count(raw, "U=1") != 2*session.AgentCount+1 ||
+	if len(logos) != session.AgentCount || strings.Count(raw, "c=2,r=1") != placements {
+		t.Fatalf("expected %d reusable two-cell placements: %+v", placements, logos)
+	}
+	if m.images.spinnerID == 0 || strings.Count(raw, "U=1") != placements+1 ||
 		!strings.Contains(raw, fmt.Sprintf("c=2,r=%d", filledFrame+1)) {
 		t.Fatal("expected one reusable placement for all spinner frames")
 	}
@@ -157,17 +167,20 @@ func TestHarnessLogos(t *testing.T) {
 func TestHarnessLogoPadding(t *testing.T) {
 	m := testModel()
 	m.trueColor, m.images = true, newImagePreviews()
-	m.images.uploadLogos(m.theme.colors)
+	m.images.uploadLogos(m.theme.colors, m.installed)
 	m.openForm()
 	l := m.welcomeLayout()
 	check := func(field, y int) {
 		t.Helper()
 		screen := m.renderCanvas()
 		items := m.choiceStrip(l, field)
-		if len(items) != len(m.harnesses()) {
-			t.Fatalf("expected all harnesses to fit, got %+v", items)
+		if field == comboField && len(items) != len(m.form.recent) {
+			t.Fatalf("expected all recent harnesses to fit, got %+v", items)
 		}
 		for _, item := range items {
+			if item.role == "accent" {
+				continue // Scroll arrow.
+			}
 			width := item.width
 			if field == comboField {
 				width-- // Exclude the gap between recent choices.
@@ -177,7 +190,15 @@ func TestHarnessLogoPadding(t *testing.T) {
 				row[1].text != imageCell(0, 0, 0).text || row[2].text != imageCell(0, 1, 0).text {
 				t.Fatalf("expected padded logo and name for choice %d: %q", item.index, plainRows(m)[y])
 			}
-			if item.role == "selected" && (row[0].style != row[4].style || row[width-1].style != row[4].style) {
+			if field == agentField {
+				agent := m.harnesses()[item.index]
+				id := screen.theme.styles[row[1].style].key.imageID
+				logo := screen.logos[session.Agents[agent].Mark]
+				if id == 0 || (id == logo.disabled) == m.installed[agent] {
+					t.Fatalf("wrong icon for %s", session.Agents[agent].Name)
+				}
+			}
+			if (item.role == "selected" || item.role == "disabledSelected") && (row[0].style != row[4].style || row[width-1].style != row[4].style) {
 				t.Fatal("the highlight must include both padding cells")
 			}
 		}
@@ -193,14 +214,15 @@ func TestHarnessLogoPadding(t *testing.T) {
 func TestCodexLogoInHarnessChoices(t *testing.T) {
 	m := testModel()
 	m.trueColor, m.images = true, newImagePreviews()
-	m.images.uploadLogos(m.theme.colors)
 	m.chats = nil
 	m.installed = [session.AgentCount]bool{session.Codex: true}
+	m.images.uploadLogos(m.theme.colors, m.installed)
 	m.openForm()
 	check := func(y int) {
 		t.Helper()
 		row := plainRows(m)[y]
-		if strings.Count(row, string(kitty.Placeholder)) != 2 || !strings.Contains(row, "Codex") || ansi.StringWidth(row) != m.width {
+		before, _, found := strings.Cut(row, "Codex")
+		if !found || strings.Count(before, string(kitty.Placeholder)) != 2 || ansi.StringWidth(row) != m.width {
 			t.Fatalf("unexpected Codex label: %q", row)
 		}
 	}

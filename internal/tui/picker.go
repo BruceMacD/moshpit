@@ -17,7 +17,7 @@ func (m model) choiceCount() int {
 	case projectField:
 		return len(m.projects)
 	case agentField:
-		return len(m.harnesses())
+		return session.AgentCount
 	case thinkingField:
 		return len(session.ThinkingLevels[m.form.agent])
 	default:
@@ -109,6 +109,9 @@ func (m *model) openChatModels() {
 // Keep the first keystroke even if the CLI hasn't returned its catalog yet.
 func (m *model) openModelSearch(query string) {
 	f := &m.form
+	if !m.installed[f.agent] {
+		return
+	}
 	m.requestModels(f.agent)
 	f.field, f.choice, f.picking, f.more = modelField, f.model, true, false
 	m.filterModels(query)
@@ -120,9 +123,6 @@ func (m *model) openPicker() {
 	case projectField:
 		f.choice = f.project
 	case agentField:
-		if !m.installed[f.agent] {
-			return
-		}
 		f.choice = slices.Index(m.harnesses(), f.agent)
 	case modelField:
 		if m.choiceCount() == 0 {
@@ -373,6 +373,9 @@ func (m model) pickerView(c *canvas) {
 		prefix, role := "  ", "text"
 		if i == f.choice {
 			prefix, role = "› ", "focus"
+		}
+		if f.field == agentField {
+			role = m.harnessRole(agents[i], i == f.choice)
 		}
 		c.band(l.y+2+row, l.x, l.x+2, fit(prefix+label, width, true), role)
 		if f.field == agentField {
