@@ -24,7 +24,7 @@ The first nonblank line of your draft appears as a live title. For Claude Code, 
 
 The chat header shows the harness, model, and how long ago the last prompt was sent. Sending a message hides the time until you leave the chat and return. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
 
-In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, a blue π for Pi, a purple π for Omp, a square for OpenCode, a winged H for Hermes and an arch for Antigravity. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, `π`, `Π`, `▣`, `Ħ` and `Λ`.
+In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, a blue π for Pi, a purple π for Omp, a square for OpenCode, a blue wing for Hermes and an arch for Antigravity. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, `π`, `Π`, `▣`, `Ħ` and `Λ`.
 
 The welcome screen lists the current project first, followed by previously opened projects.
 

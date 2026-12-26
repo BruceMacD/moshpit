@@ -26,6 +26,8 @@ var (
 	opencodeLogo []byte
 	//go:embed hermes.png
 	hermesLogo []byte
+	//go:embed hermes-dark.png
+	hermesDarkLogo []byte
 	//go:embed antigravity.png
 	antigravityLogo []byte
 )
@@ -37,6 +39,11 @@ type agentLogos map[string]agentLogo
 func (p *imagePreviews) uploadLogos(colors palette) string {
 	var out strings.Builder
 	logos := make(agentLogos)
+	// The original wing is pure blue. The default palette brightens it for dark backgrounds.
+	hermesOnLight := colors.Agents.Hermes.blend(ink{}, 45)
+	if colors.Agents.Hermes == defaultPalette.Agents.Hermes {
+		hermesOnLight.R, hermesOnLight.G, hermesOnLight.B = 0, 0, 255
+	}
 	for agent, icon := range [...]struct {
 		mask            []byte
 		onDark, onLight color.Color
@@ -46,14 +53,22 @@ func (p *imagePreviews) uploadLogos(colors palette) string {
 		session.Pi:          {piLogo, colors.Agents.Pi, colors.Agents.Pi.blend(ink{}, 45)},
 		session.OMP:         {piLogo, colors.Agents.OMP, colors.Agents.OMP.blend(ink{}, 45)},
 		session.OpenCode:    {opencodeLogo, colors.Agents.OpenCode, colors.Agents.OpenCode.blend(ink{}, 45)},
-		session.Hermes:      {hermesLogo, colors.Agents.Hermes, colors.Agents.Hermes.blend(ink{}, 45)},
+		session.Hermes:      {hermesLogo, colors.Agents.Hermes, hermesOnLight},
 		session.Antigravity: {antigravityLogo, colors.Agents.Antigravity, colors.Agents.Antigravity.blend(ink{}, 45)},
 	} {
 		mask, err := png.Decode(bytes.NewReader(icon.mask))
 		if err != nil {
 			return ""
 		}
-		upload := func(tint color.Color) (int, error) {
+		darkMask := mask
+		if agent == session.Hermes {
+			// Fill the fine feather outlines so they survive at one row high.
+			darkMask, err = png.Decode(bytes.NewReader(hermesDarkLogo))
+			if err != nil {
+				return ""
+			}
+		}
+		upload := func(mask image.Image, tint color.Color) (int, error) {
 			id := p.allocateID()
 			img := image.NewRGBA(mask.Bounds())
 			draw.DrawMask(img, img.Bounds(), image.NewUniform(tint), image.Point{}, mask, image.Point{}, draw.Src)
@@ -63,11 +78,11 @@ func (p *imagePreviews) uploadLogos(colors palette) string {
 			})
 			return id, err
 		}
-		dark, err := upload(icon.onDark)
+		dark, err := upload(darkMask, icon.onDark)
 		if err != nil {
 			return ""
 		}
-		light, err := upload(icon.onLight)
+		light, err := upload(mask, icon.onLight)
 		if err != nil {
 			return ""
 		}
