@@ -347,7 +347,13 @@ func (m model) sidebar(c *canvas) {
 		}
 		mark := session.Agents[chat.Agent].Mark
 		markWidth := runewidth.StringWidth(mark)
-		titleWidth := right - 4 - markWidth
+		// Keep the shortcut at the right edge as activity comes and goes.
+		edge, shortcut := right, ""
+		if chat.pinned() {
+			shortcut = fmt.Sprintf("/%d", chat.PinNumber)
+			edge -= len(shortcut) + 2 // Same inset as the New chat shortcut.
+		}
+		titleWidth := edge - 4 - markWidth
 		filled := chat.Unread || (row.chatIndex == m.selected && m.doneTicks > 0)
 		if chat.Loop != nil {
 			// Keep the cycle icon still as the progress indicator comes and goes.
@@ -363,13 +369,16 @@ func (m model) sidebar(c *canvas) {
 		}
 		item.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
 		item.agentIcon(row.y, 1)
+		if shortcut != "" {
+			item.put(row.y, edge, shortcut, "muted", len(shortcut), 0)
+		}
 		if chat.Loop != nil {
-			item.put(row.y, right-5, "↻", "accent", 1, 0)
+			item.put(row.y, edge-5, "↻", "accent", 1, 0)
 		}
 		if filled {
-			item.progress(row.y, right-3, filledFrame)
+			item.progress(row.y, edge-3, filledFrame)
 		} else if chat.Status == "working" {
-			item.progress(row.y, right-3, m.spinner)
+			item.progress(row.y, edge-3, m.spinner)
 		}
 	}
 	if m.form.open {
@@ -993,6 +1002,12 @@ func (m model) statusBar(c *canvas) {
 	if m.focus == focusComposer && m.completion == nil {
 		if cmd := m.chat().slashCommand(); cmd == "/loop" {
 			hint = fittingHint(available, loopUsage, "/loop 5m Check CI", "/loop 5m …")
+		} else if isPinCommand(cmd) {
+			if i := m.pinIndex(cmd[1:]); i >= 0 {
+				hint = fit("Enter Open "+m.chats[i].Title, available, true)
+			} else {
+				hint = "No chat pinned to " + cmd
+			}
 		} else if cmd != "" {
 			hint = fittingHint(available, "Enter Run "+cmd+"   Tab Chats", "Enter Run "+cmd, "Enter Run")
 		}
@@ -1195,6 +1210,7 @@ var helpEntries = []helpEntry{
 	{"Type or /", "Search models in Moshpit / Harness"},
 	{"Esc (new chat)", "Back to chats"},
 	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
+	{"/1, /2, …", "Open a pinned chat by number"},
 	{"Tab", "Switch between chat list and message input"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send now or queue while working"},

@@ -66,7 +66,7 @@ func TestSidebarFadesOnlyOverflowingTitles(t *testing.T) {
 	m := testModel()
 	y := m.sidebarRows()[0].y
 	m.chat().Unread = true
-	end := m.sidebarRight() - 4 // space before the unread indicator
+	end := m.sidebarRight() - 8 // space before the unread indicator and /1
 	fitTitle := strings.Repeat("x", end-4)
 	m.chat().Title = fitTitle
 	draw := func() *canvas {

@@ -351,6 +351,9 @@ func (m *model) apply(e session.Event) {
 			m.returnChatID = m.chat().ID
 		}
 		m.chats = append(m.chats, localChat(e.Chat, nil))
+		if e.Chat.PinNumber != 0 {
+			m.refreshPinCommands()
+		}
 		if e.Self {
 			m.selected = len(m.chats) - 1
 			m.form = sessionForm{}
@@ -364,6 +367,7 @@ func (m *model) apply(e session.Event) {
 		}
 		discarded := e.Self && i == m.selected
 		m.removeChat(i)
+		m.refreshPinCommands()
 		if discarded {
 			m.notice = ""
 			if previous := m.index(m.returnChatID); previous >= 0 {
@@ -379,6 +383,9 @@ func (m *model) apply(e session.Event) {
 			// The first update to a skipped blank chat contains its whole transcript.
 			if !e.Chat.Empty() {
 				m.chats = append(m.chats, localChat(e.Chat, nil))
+				if e.Chat.PinNumber != 0 {
+					m.refreshPinCommands()
+				}
 			}
 			return
 		}
@@ -389,6 +396,9 @@ func (m *model) apply(e session.Event) {
 		c.Attachments = old.Attachments
 		c.Append(delta...)
 		m.chats[i] = localChat(c, &old)
+		if c.PinNumber != old.PinNumber || c.PinNumber != 0 && c.Title != old.Title {
+			m.refreshPinCommands()
+		}
 		// Only a rename after submission is a generated title. Draft edits,
 		// restored chats and the initial prompt should appear immediately.
 		if len(old.Messages) > 0 && c.Title != old.Title && m.focus != focusSearch {

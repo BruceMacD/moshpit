@@ -151,7 +151,7 @@ type Chat struct {
 	Scroll       int
 	Project      string
 	ProjectPath  string
-	Pinned       bool
+	PinNumber    int `json:",omitempty"` // Zero for unpinned chats.
 	Unread       bool
 	RunID        int
 	Loop         *Loop     `json:",omitempty"`
@@ -201,7 +201,7 @@ func (c *Chat) Directory() string {
 
 // Empty reports whether closing the composer would lose no saved work.
 func (c *Chat) Empty() bool {
-	return len(c.Messages) == 0 && c.SessionID == "" && !c.Pinned &&
+	return len(c.Messages) == 0 && c.SessionID == "" && c.PinNumber == 0 &&
 		c.Status != "working" && strings.TrimSpace(c.Draft) == ""
 }
 

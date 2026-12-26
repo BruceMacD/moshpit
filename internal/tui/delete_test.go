@@ -80,7 +80,7 @@ func TestDeleteChatConfirmation(t *testing.T) {
 		t.Fatal("clicking outside should cancel")
 	}
 	// Deleting the bottom pin should select the unread chat at the top of Recent.
-	m.chats[2].Pinned = true
+	m.chats[2].PinNumber = 2
 	press(&m, "down")
 	press(&m, "d")
 	press(&m, "y")

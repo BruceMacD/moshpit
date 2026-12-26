@@ -349,7 +349,7 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	a.Close()
 	b := s.attach(t, "/other")
 	got := b.state.Chats[0]
-	if got.Status != "working" || got.Approval == nil || *got.Approval != *pending.Approval || got.Approval.Reason != "Fix a typo" || got.Messages[1].Text != "Hello" || got.Draft != "follow up" || b.state.SidebarWidth != 42 || !got.Pinned {
+	if got.Status != "working" || got.Approval == nil || *got.Approval != *pending.Approval || got.Approval.Reason != "Fix a typo" || got.Messages[1].Text != "Hello" || got.Draft != "follow up" || b.state.SidebarWidth != 42 || got.PinNumber != 1 {
 		t.Fatalf("lost live state: %+v", got)
 	}
 	if !got.RunStartedAt.Equal(working.RunStartedAt) || got.RunStep != "Writing reply" {

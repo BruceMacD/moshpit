@@ -91,6 +91,7 @@ func TestImageCapabilities(t *testing.T) {
 
 func TestHarnessLogos(t *testing.T) {
 	m := testModel()
+	m.resizeSidebar(38) // Fit the full title, spinner and /1 for the selection check.
 	m.trueColor, m.ticking = true, true
 	m.openSelectedChat()
 	if !strings.Contains(m.View().Content, "✺") {

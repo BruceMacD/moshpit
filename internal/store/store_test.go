@@ -50,7 +50,7 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	state := oneChat()
 	state.Projects = append(state.Projects, session.Project{Name: "website", Path: "/website"})
 	state.Chats[0].Title = "Persist this session"
-	state.Chats[0].Pinned = true
+	state.Chats[0].PinNumber = 7
 	state.Chats[0].Unread = true
 	state.Chats[0].Status = "done"
 	state.Chats[0].SessionID = "claude-session-123"
@@ -81,7 +81,7 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	if !chat.AutoReview {
 		t.Error("lost Auto mode after reopening the chat")
 	}
-	if chat.Title != "Persist this session" || !chat.Pinned || !chat.Unread || chat.Status != "done" || chat.SessionID != "claude-session-123" {
+	if chat.Title != "Persist this session" || chat.PinNumber != 7 || !chat.Unread || chat.Status != "done" || chat.SessionID != "claude-session-123" {
 		t.Errorf("wrong chat state: %+v", chat)
 	}
 	if chat.Thinking != "high" {
@@ -409,7 +409,7 @@ func TestRestoreSkipsOldEmptyChatsAcrossProjectsAndAgents(t *testing.T) {
 		state.Chats = append(state.Chats, c)
 	}
 	state.Chats[1].Draft = "keep this"
-	state.Chats[2].Pinned = true
+	state.Chats[2].PinNumber = 1
 	state.Chats[3].SessionID = "resume"
 	state.Chats[4].Messages = []session.Message{{Role: "user", Text: "New chat"}}
 	state.Chats[5].Worktree = "/tmp/worktree"

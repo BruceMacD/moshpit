@@ -53,6 +53,9 @@ func (c *chat) slashCommand() string {
 }
 
 func localCommand(value string) bool {
+	if isPinCommand(value) {
+		return true
+	}
 	for _, cmd := range slashCommands {
 		if value == cmd.value {
 			return true
@@ -99,12 +102,15 @@ func (m *model) slashMenu() *completionMenu {
 		return nil
 	}
 	q := strings.TrimLeft(c.Draft, " \t")
-	if !strings.HasPrefix(q, "/") || strings.Contains(q[1:], "/") || strings.IndexFunc(q, unicode.IsSpace) >= 0 {
+	if !strings.HasPrefix(q, "/") || isPinCommand(q) || strings.Contains(q[1:], "/") || strings.IndexFunc(q, unicode.IsSpace) >= 0 {
 		return nil
 	}
 	s := &completionMenu{id: c.ID, start: c.Cursor - len(q), end: c.Cursor, slash: true, query: q}
 	if !s.matchCommands(slashCommands) {
 		return nil
+	}
+	if q == "/" {
+		s.matches = append(s.matches, m.pinCommands()...)
 	}
 	s.localCount = len(s.matches)
 	if c.Agent == session.Claude || c.Agent == session.Pi || c.Agent == session.OMP {

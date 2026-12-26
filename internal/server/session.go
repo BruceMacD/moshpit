@@ -159,10 +159,14 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		}
 		return s.delete(c)
 	case session.Pin:
-		prev := c.Pinned
-		c.Pinned = cmd.Enabled
+		prev := c.PinNumber
+		if !cmd.Enabled {
+			c.PinNumber = 0
+		} else if c.PinNumber == 0 {
+			c.PinNumber = s.nextPinNumber()
+		}
 		if err := s.syncHistory(p, c); err != nil {
-			c.Pinned = prev
+			c.PinNumber = prev
 			return err
 		}
 		s.updateSettings(p, c)
@@ -212,6 +216,19 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 	}
 	s.scheduleSave()
 	return nil
+}
+
+// Reuse the lowest free shortcut without changing any other pin.
+func (s *server) nextPinNumber() int {
+	used := make(map[int]bool)
+	for i := range s.state.Chats {
+		used[s.state.Chats[i].PinNumber] = true
+	}
+	for n := 1; ; n++ {
+		if !used[n] {
+			return n
+		}
+	}
 }
 
 func (s *server) cancelRun(c *session.Chat, runID int) error {
