@@ -124,6 +124,9 @@ func TestAddProjectPasteAndClick(t *testing.T) {
 	click(&m, r.x+3, r.y+1)
 	updated, _ := m.Update(tea.PasteMsg{Content: "/srv/projects/é\r\n"})
 	m = updated.(model)
+	if m.View().Cursor == nil {
+		t.Fatal("pasting a path should focus the editor")
+	}
 	m.apply(session.Event{Kind: session.Directories, Path: "/srv/projects/", Dirs: []string{"app/", "école/", "études/"}})
 	l := m.pathLayout()
 	if !strings.Contains(plainRows(m)[l.y+3], "école/") {
@@ -136,8 +139,12 @@ func TestAddProjectPasteAndClick(t *testing.T) {
 		t.Fatalf("wrong selection: %+v", req)
 	}
 	m.apply(session.Event{Kind: session.Failure, Failed: &req, Notice: "Not a directory"})
-	if !strings.Contains(plainRows(m)[l.y+2], "Not a directory") || m.View().Cursor == nil {
-		t.Fatal("invalid path not editable")
+	if !strings.Contains(plainRows(m)[l.y+2], "Not a directory") || m.View().Cursor != nil {
+		t.Fatal("failed tap should show the directory error without focusing the path")
+	}
+	click(&m, l.x+1, l.y+1)
+	if m.View().Cursor == nil {
+		t.Fatal("invalid path not editable on tap")
 	}
 	press(&m, "esc")
 	m.apply(session.Event{Kind: session.Directories, Path: req.Path, Dirs: []string{"late/"}})

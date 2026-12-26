@@ -653,12 +653,32 @@ func TestNewSessionSidebar(t *testing.T) {
 }
 
 func TestNewSessionMobileBack(t *testing.T) {
-	m := resized(testModel(), 40, 24)
-	press(&m, "n")
-	click(&m, m.width-1, 3)
-	if m.form.open || m.focus != focusSidebar {
-		t.Fatal("tapping the header padding did not return to the chat list")
+	for _, size := range [][2]int{{40, 24}, {32, 13}, {28, 11}, {24, 9}, {24, 8}} {
+		m := resized(testModel(), size[0], size[1])
+		press(&m, "n")
+		l := m.welcomeLayout()
+		rows := plainRows(m)
+		if !strings.Contains(rows[l.title], "New session") || !strings.Contains(rows[l.project], "Project") ||
+			!strings.Contains(rows[l.footer], "Start") || l.footer >= m.statusY() {
+			t.Fatalf("header crowded the form at %v:\n%s", size, strings.Join(rows, "\n"))
+		}
+		if m.height >= 13 && !strings.Contains(rows[l.project+1], m.projects[m.form.project].Path) {
+			t.Fatalf("header displaced the project path at %v", size)
+		}
+		click(&m, l.x+1, l.project)
+		if !m.form.choosingProject() {
+			t.Fatalf("header covered the project at %v", size)
+		}
+		click(&m, 1, 0)
+		if !m.form.open || m.form.choosingProject() {
+			t.Fatalf("Back did not restore the form at %v", size)
+		}
+		click(&m, m.width-1, m.mobileHeaderHeight()-1)
+		if m.form.open || m.focus != focusSidebar {
+			t.Fatalf("tapping the header padding did not return to the chat list at %v", size)
+		}
 	}
+	m := resized(testModel(), 40, 24)
 	press(&m, "enter")
 	m.chat().insert("/new")
 	press(&m, "enter")
@@ -668,6 +688,109 @@ func TestNewSessionMobileBack(t *testing.T) {
 	click(&m, 1, 1)
 	if m.form.open || m.focus != focusComposer || m.View().Cursor == nil {
 		t.Fatal("back did not return to the composer")
+	}
+}
+
+func TestMobileNewSessionBrowseWithoutKeyboard(t *testing.T) {
+	m := resized(testModel(), 42, 32)
+	tap := func(x, y int) {
+		t.Helper()
+		click(&m, x, y)
+		if cursor := m.View().Cursor; cursor != nil {
+			t.Fatalf("tap at (%d, %d) focused text at (%d, %d):\n%s", x, y, cursor.X, cursor.Y, strings.Join(plainRows(m), "\n"))
+		}
+	}
+	tap(5, m.paneBottom())
+	l := m.welcomeLayout()
+	tap(l.x+3, l.project)
+	tap(l.x+3, l.project)
+	if m.form.dir == nil {
+		t.Fatal("Add project did not open the directory list")
+	}
+	m.apply(session.Event{Kind: session.Directories, Dirs: []string{"work/", "src/"}})
+	path := m.pathLayout()
+	tap(path.x+3, path.y+3)
+	if m.form.dir.path != "work/" {
+		t.Fatal("tapping a directory should browse into it")
+	}
+	click(&m, path.x+2, path.y+1)
+	if cursor := m.View().Cursor; cursor == nil || cursor.Y != path.y+1 {
+		t.Fatal("tapping the path should enable editing")
+	}
+	tap(2, 1)
+	tap(2, 1)
+	tap(l.x+2, l.worktree)
+	tap(l.x+l.width-2, l.combo)
+	tap(l.x+l.width-2, l.model)
+	if !m.form.picking || m.form.field != modelField {
+		t.Fatal("See all did not open the model list")
+	}
+	p := m.pickerLayout()
+	click(&m, p.x+4, p.y+1)
+	if cursor := m.View().Cursor; cursor == nil || cursor.Y != p.y+1 {
+		t.Fatal("tapping model search should focus it")
+	}
+	tap(p.x+4, p.y+2)
+	tap(l.x+l.width-2, l.model)
+	press(&m, "t")
+	if m.form.query != "t" || m.View().Cursor == nil {
+		t.Fatal("typing while browsing should start a search with the first key")
+	}
+}
+
+func TestMobileSessionActionTargets(t *testing.T) {
+	for _, size := range [][2]int{{42, 32}, {32, 24}, {32, 14}, {24, 9}} {
+		m := resized(testModel(), size[0], size[1])
+		click(&m, 5, m.paneBottom())
+		l := m.welcomeLayout()
+		rows := plainRows(m)
+		if strings.Trim(strings.TrimSpace(rows[l.footer]), "│[] ") != "Start" {
+			t.Fatalf("missing Start button at %v: %q", size, rows[l.footer])
+		}
+		first, last := l.footer, l.footer
+		if m.height >= 24 {
+			first, last = first-1, last+1
+			if !strings.Contains(rows[first], "╭") || !strings.Contains(rows[last], "╯") || last >= m.statusY() {
+				t.Fatalf("misplaced Start outline at %v", size)
+			}
+		}
+		for y := first; y <= last; y++ {
+			for _, x := range []int{l.x, m.width / 2, l.x + l.width - 1} {
+				tapped := m
+				click(&tapped, x, y)
+				if !tapped.form.creating || tapped.form.worktree {
+					t.Fatalf("missed Start at %v (%d, %d)", size, x, y)
+				}
+			}
+		}
+		click(&m, l.x+l.width-2, l.combo)
+		for y := first; y <= last; y++ {
+			for _, x := range []int{l.x, l.x + l.width - 1} {
+				tapped := m
+				click(&tapped, x, y)
+				if tapped.form.previous != nil || !tapped.form.open || tapped.form.creating {
+					t.Fatalf("missed Cancel or Apply at %v (%d, %d)", size, x, y)
+				}
+			}
+		}
+	}
+}
+
+func TestDesktopNewSessionStillFocusesTextFields(t *testing.T) {
+	m := resized(testModel(), 100, 30)
+	m.openForm()
+	l := m.welcomeLayout()
+	click(&m, l.x+1, l.project)
+	click(&m, l.x+1, l.project)
+	if m.form.dir == nil || m.View().Cursor == nil {
+		t.Fatal("desktop path field should open focused")
+	}
+	press(&m, "esc")
+	press(&m, "esc")
+	click(&m, l.x+l.width-2, l.combo)
+	click(&m, l.x+l.width-2, l.model)
+	if !m.form.picking || m.View().Cursor == nil {
+		t.Fatal("desktop model search should open focused")
 	}
 }
 
@@ -822,7 +945,11 @@ func TestProjectStepsUseWelcomeColumn(t *testing.T) {
 		check := func(title string, y int) {
 			t.Helper()
 			rows := plainRows(m)
-			if !strings.Contains(rows[l.title], title) || !strings.Contains(rows[l.footer], "Esc") {
+			back := "Cancel"
+			if title == "Add project" {
+				back = "Back"
+			}
+			if !strings.Contains(rows[l.title], title) || !strings.Contains(rows[l.footer], back) {
 				t.Fatalf("missing project page at %v:\n%s", size, strings.Join(rows, "\n"))
 			}
 			for i, row := range rows {
@@ -981,8 +1108,8 @@ func TestModelSearchSelectionAndCancel(t *testing.T) {
 		t.Fatalf("expected [see all] instead of model scrolling: %q", line)
 	}
 	click(&m, ansi.StringWidth(before)+1, l.model)
-	if m.View().Cursor == nil || !strings.Contains(plainRows(m)[m.pickerLayout().y+1], "Search models") {
-		t.Fatal("search should open with the query focused")
+	if m.View().Cursor != nil || !strings.Contains(plainRows(m)[m.pickerLayout().y+1], "Search models") {
+		t.Fatal("tapping See all should show the list without focusing search")
 	}
 	for _, key := range []string{"q", "w", "e", "n", "/"} {
 		press(&m, key)

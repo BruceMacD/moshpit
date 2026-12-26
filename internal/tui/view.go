@@ -235,10 +235,17 @@ func (m model) View() tea.View {
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
 		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), m.sidebarSearchY())
-	} else if c.hasInput && (m.form.dir != nil || (m.form.picking && m.form.field == modelField) || (m.focus == focusComposer && !dialogOpen)) {
+	} else if c.hasInput && (m.formInputFocused() || (m.focus == focusComposer && !dialogOpen)) {
 		view.Cursor = tea.NewCursor(c.inputX, c.inputY)
 	}
 	return view
+}
+
+func (m model) formInputFocused() bool {
+	if m.narrow() && m.form.browsing {
+		return false
+	}
+	return m.form.dir != nil && !m.form.dir.saving || m.form.picking && m.form.field == modelField
 }
 
 // Single-pane layouts keep the full terminal width. A short session form
@@ -341,7 +348,8 @@ func (m model) sidebar(c *canvas) {
 		}
 	}
 	rows := m.sidebarRows()
-	if top := searchY + 2; len(rows) == 0 && m.searchQuery != "" && top < m.paneBottom() {
+	newChat := m.newChatAction()
+	if top := searchY + 2; len(rows) == 0 && m.searchQuery != "" && top < newChat.y {
 		c.put(top, 2, "No matching chats", "muted", right-3, 0)
 	}
 	for _, row := range rows {
@@ -407,7 +415,13 @@ func (m model) sidebar(c *canvas) {
 			item.progress(y, edge-3, m.spinner)
 		}
 	}
-	if m.form.open {
+	if m.narrow() {
+		label := fittingHint(right-4, "+ New chat", "+ New", "+")
+		c.mobileButton(1, m.paneBottom(), right-2, label, newChat.height == 3)
+		if m.focus == focusSidebar && right >= 24 {
+			c.put(m.paneBottom(), right-4, "n", "muted", 1, 0)
+		}
+	} else if m.form.open {
 		role := "accent"
 		if m.lowColor {
 			role = "selected"
@@ -589,50 +603,51 @@ func (m model) mobileHeaderHeight() int {
 		return 0
 	}
 	if m.form.open {
-		// The form keeps padding below its two header rows when space allows.
-		const formHeader = 2 + 2*panePadding
-		return max(1, min(formHeader, m.height-7)) // Reserve six form rows and a notice.
+		// Keep six form rows and a notice even with the keyboard open.
+		return max(1, min(m.transcriptTop(), m.height-7))
 	}
 	return m.transcriptTop()
 }
 
-func (m model) mobileFormHeader(c *canvas, title string) {
-	height := m.mobileHeaderHeight()
-	back := " ← Chats "
-	if m.form.choosingProject() || m.form.previous != nil || m.focus == focusComposer || m.focus == focusChat {
-		back = " ← Back "
-	}
-	y := min(panePadding, max(0, height-2))
-	width := ansi.StringWidth(back)
-	c.put(y, 1, back, "accent", width, 0)
-	if height == 1 {
-		room := max(0, m.width-width-4)
-		c.put(y, width+2, fit(title, room, true), "title", room, 0)
-	} else {
-		c.put(y+1, 2, fit(title, m.width-4, true), "title", max(0, m.width-4), 0)
-	}
+// The title follows the button, or is absent (-1) outside the mobile header.
+func (m model) mobileTitleY() int {
+	return min(3, m.mobileHeaderHeight()-1)
 }
 
-// Keep the label and model on the same row as the keyboard opens and closes.
-func (m model) allChatsButton(c *canvas) (width, titleY int) {
-	label := "← All chats"
-	if m.width < 28 { // Leave space for the icon and a short model name.
-		label = fittingHint(m.width-6, "← Chats", "←")
+// Center the label on y. On short screens brackets keep the button visible
+// without using a line above and below it.
+func (c *canvas) mobileButton(x, y, width int, label string, tall bool) {
+	labelWidth := ansi.StringWidth(label)
+	if width < labelWidth+2 {
+		c.put(y, x, label, "title", labelWidth, 0)
+		return
 	}
-	width = ansi.StringWidth(label) + 4
 	left, right := "[", "]"
-	titleY = 2
-	if m.transcriptTop() > 3 {
+	if tall {
 		left, right = "│", "│"
 		border := strings.Repeat("─", width-2)
-		c.put(0, 1, "╭"+border+"╮", "accent", width, 0)
-		c.put(2, 1, "╰"+border+"╯", "accent", width, 0)
-		titleY = 3
+		c.put(y-1, x, "╭"+border+"╮", "accent", width, 0)
+		c.put(y+1, x, "╰"+border+"╯", "accent", width, 0)
+	} else if width > labelWidth+4 {
+		x += (width - labelWidth - 4) / 2
+		width = labelWidth + 4
 	}
-	c.put(1, 1, left, "accent", 1, 0)
-	c.put(1, 3, label, "title", width-4, 0)
-	c.put(1, width, right, "accent", 1, 0)
-	return width, titleY
+	c.put(y, x, left, "accent", 1, 0)
+	c.put(y, x+(width-labelWidth)/2, label, "title", labelWidth, 0)
+	c.put(y, x+width-1, right, "accent", 1, 0)
+}
+
+func (m model) mobileBackButton(c *canvas, titleY int) int {
+	label := "← All chats"
+	if m.form.open && (m.form.choosingProject() || m.form.previous != nil || m.focus == focusComposer || m.focus == focusChat) {
+		label = fittingHint(m.width-6, "← Back", "←")
+	} else if m.width < 28 { // Leave space for the icon and a short model name.
+		label = fittingHint(m.width-6, "← Chats", "←")
+	}
+	width := ansi.StringWidth(label) + 4
+	y := min(panePadding, max(0, titleY-1))
+	c.mobileButton(1, y, width, label, titleY == 3)
+	return width
 }
 
 func timeAgo(elapsed time.Duration) string {
@@ -676,8 +691,8 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	title := fit(m.displayTitle(&chat), titleWidth, true)
 	y := 2
 	if m.narrow() {
-		var buttonWidth int
-		buttonWidth, titleY = m.allChatsButton(c)
+		titleY = m.mobileTitleY()
+		buttonWidth := m.mobileBackButton(c, titleY)
 		room := max(0, right-buttonWidth-2)
 		if markWidth+ansi.StringWidth(modelLabel) > room {
 			modelLabel = modelName

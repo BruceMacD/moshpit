@@ -46,12 +46,12 @@ func TestMobileSwipePace(t *testing.T) {
 }
 
 func TestMobileSwipeScrollsWithoutSelecting(t *testing.T) {
-	m := resized(testModel(), 42, 20)
+	m := resized(testModel(), 42, 21)
 	m.chat().Scroll = 4
 	before := plainRows(m)
 	swipeList(&m, 1)
 	after := plainRows(m)
-	top, bottom := m.sidebarListY(), m.paneBottom()
+	top, bottom := m.sidebarListY(), m.newChatAction().y
 	if !slices.Equal(before[:top], after[:top]) || !slices.Equal(before[bottom:], after[bottom:]) ||
 		!slices.Equal(before[top+1:bottom], after[top:bottom-1]) || !strings.Contains(after[bottom-1], m.chats[1].Title) {
 		t.Fatalf("first scroll should move just the list by one line:\n%s", strings.Join(after, "\n"))
@@ -79,8 +79,8 @@ func TestMobileSwipeScrollsWithoutSelecting(t *testing.T) {
 }
 
 func TestMobileSwipeClipsTapTargets(t *testing.T) {
-	m := resized(testModel(), 42, 19)
-	top, bottom := m.sidebarListY(), m.paneBottom()
+	m := resized(testModel(), 42, 20)
+	top, bottom := m.sidebarListY(), m.newChatAction().y
 	tap := func(y int) model {
 		tapped := m
 		tapped.chats = slices.Clone(m.chats)
@@ -114,10 +114,10 @@ func TestMobileSwipeClipsTapTargets(t *testing.T) {
 }
 
 func TestMobileSwipeKeepsPlaceWhenReturningFromChat(t *testing.T) {
-	m := resized(testModel(), 42, 20)
+	m := resized(testModel(), 42, 21)
 	dragListDown(&m, 6)
 	before := plainRows(m)
-	y := m.paneBottom() - 3
+	y := m.newChatAction().y - 3
 	if !strings.Contains(before[y], m.chats[3].Title) {
 		t.Fatalf("expected a chat in the middle of the scrolled list:\n%s", strings.Join(before, "\n"))
 	}
@@ -166,7 +166,7 @@ func TestMobileSwipeOnShortScreens(t *testing.T) {
 			for _, row := range m.sidebarRows() {
 				if row.height > 0 {
 					visible = true
-					if row.y < m.sidebarListY() || row.y+row.height > m.paneBottom() {
+					if row.y < m.sidebarListY() || row.y+row.height > m.newChatAction().y {
 						t.Fatalf("height %d has an overlapping tap target: %+v", height, row)
 					}
 				}

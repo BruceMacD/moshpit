@@ -50,6 +50,7 @@ type sessionForm struct {
 	worktree bool
 	creating bool
 	picking  bool
+	browsing bool // Touch navigation leaves the path and search fields unfocused.
 	choice   int
 	query    string
 	matches  []int
@@ -277,6 +278,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.resizeSidebar(m.sidebarWidth)
 	case tea.PasteMsg:
+		m.form.browsing = false
 		if d := m.form.dir; d != nil {
 			if !d.saving {
 				m.insertPath(strings.TrimRight(msg.Content, "\r\n"))
@@ -293,6 +295,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.selection = textSelection{}
 	case tea.KeyPressMsg:
+		m.form.browsing = false
 		var handled bool
 		if m.selection.down || m.selection.active() {
 			if handled, cmd = m.handleSelectionKey(msg); handled {
@@ -1051,10 +1054,20 @@ func (m model) sidebarAction(y int) rect {
 	return rect{0, y, m.sidebarRight(), height}
 }
 
+func (m model) newChatAction() rect {
+	r := m.sidebarAction(m.paneBottom())
+	// The full wordmark, Search and two chat rows still fit at 17 lines.
+	if m.narrow() && m.height >= 17 {
+		r.y--
+		r.height++
+	}
+	return r
+}
+
 func (m model) sidebarLayout() sidebarLayout {
 	visible := m.visibleChats()
 	all := make([]sidebarRow, 0, len(visible))
-	top, bottom := m.sidebarListY(), m.paneBottom()
+	top, bottom := m.sidebarListY(), m.newChatAction().y
 	available := bottom - top
 	height, headerRows := 1, 2
 	if m.narrow() {
@@ -1210,6 +1223,8 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 	if m.form.creating || (m.form.dir != nil && m.form.dir.saving) || mouse.Button != tea.MouseLeft {
 		return
 	}
+	// The text fields opt back in only when tapped directly.
+	m.form.browsing = m.narrow() && m.form.open
 	if m.handleDialogClick(mouse) {
 		return
 	}
@@ -1273,7 +1288,7 @@ func (m *model) handleSidebarClick(mouse tea.Mouse) {
 		return
 	}
 	m.focus = focusSidebar
-	if m.sidebarAction(m.paneBottom()).contains(mouse.X, mouse.Y) {
+	if m.newChatAction().contains(mouse.X, mouse.Y) {
 		m.openForm()
 	}
 }

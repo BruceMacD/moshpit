@@ -264,8 +264,13 @@ func (m *model) clickPicker(x, y int) {
 		}
 		return
 	}
-	if y == l.y+1 && m.form.field == projectField {
-		m.choose(-1)
+	if y == l.y+1 {
+		switch m.form.field {
+		case projectField:
+			m.choose(-1)
+		case modelField:
+			m.form.browsing = false
+		}
 	} else if row := y - l.y - 2; row >= 0 && row < l.rows {
 		m.choose(l.first + row)
 	} else if y == l.y+l.height-2 && m.choiceCount() > l.rows && m.form.choice >= 0 {
@@ -289,7 +294,7 @@ func (m model) projectView(c *canvas) {
 	l := m.pickerLayout()
 	choice := m.form.choice
 	label := "+ Add project"
-	if l.width >= 20 {
+	if l.width >= 20 && !m.narrow() {
 		label += strings.Repeat(" ", l.width-len(label)-3) + "a"
 	}
 	l.choiceRow(c, l.y+1, label, "accent", choice == -1)
@@ -390,5 +395,9 @@ func (m model) pickerView(c *canvas) {
 	}
 	m.pickerStatus(c, l)
 	m.dialogFrame(c, l.rect, title)
+	if m.narrow() && f.browsing {
+		m.dialogFooter(c, l.rect, " Tap outside to cancel ", " Tap outside ")
+		return
+	}
 	m.dialogFooter(c, l.rect, " ↑↓ Move   Enter Select   Esc Cancel ", " ↵ Select  Esc Back ", " ↵ Pick  Esc ")
 }

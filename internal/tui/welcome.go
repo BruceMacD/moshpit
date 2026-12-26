@@ -339,7 +339,8 @@ func (m model) welcomeLayout() welcomeLayout {
 	}
 	width := max(0, min(welcomeWidth, room-2*inset))
 	r := rect{x: left + (room-width)/2, width: width}
-	header := m.mobileHeaderHeight()
+	headerTitle := m.mobileTitleY()
+	header := headerTitle + 1 // The form supplies the padding below the title.
 	available := m.height - header
 	if m.showSidebar() {
 		available-- // The footer spans both panes.
@@ -357,12 +358,15 @@ func (m model) welcomeLayout() welcomeLayout {
 	h := r.height - art
 	l := welcomeLayout{rect: r, title: r.y + art, footer: r.y + r.height - 1}
 	if header > 0 {
-		l.title = min(2, header-1)
+		l.title = headerTitle
 		h++ // The title already has its own row in the header.
 	}
 	l.worktree = l.footer - 1
 	if h >= 9 {
 		l.worktree--
+	}
+	if m.narrow() && h >= 12 && l.footer+1 < m.statusY() {
+		l.worktree-- // Leave a touch row between Worktree and the Start outline.
 	}
 	l.combo = l.worktree - 2 // Harness name, then model.
 	if h >= 10 {
@@ -381,7 +385,14 @@ func (m model) welcomeLayout() welcomeLayout {
 	return l
 }
 
-func (m model) showMosh() bool { return m.height >= 22 && m.width >= 24 }
+func (m model) showMosh() bool {
+	// On phones leave room for the touch controls before adding the animation.
+	minHeight := 22
+	if m.narrow() {
+		minHeight = m.mobileTitleY() + 1 + 24
+	}
+	return m.width >= 24 && m.height >= minHeight
+}
 
 const (
 	crowd = iota
@@ -458,6 +469,21 @@ func (m *model) clickWelcome(x, y int) {
 		return
 	}
 	l := m.welcomeLayout()
+	for _, action := range m.welcomeActions(l) {
+		if !action.contains(x, y) {
+			continue
+		}
+		m.notice = ""
+		switch action.key {
+		case "confirm":
+			m.confirmForm()
+		case "enter":
+			m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+		case "esc":
+			m.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+		}
+		return
+	}
 	if y < l.y || y >= l.y+l.height {
 		return
 	}
@@ -465,22 +491,6 @@ func (m *model) clickWelcome(x, y int) {
 	f := &m.form
 	if !m.narrow() && y == l.title && len(m.chats) > 0 && f.previous == nil && !f.choosingProject() && x >= l.x+l.width-10 && x < l.x+l.width {
 		m.handleWelcomeKey("esc")
-		return
-	}
-	if y == l.footer {
-		for _, action := range m.welcomeActions(l.width) {
-			if x >= l.x+action.x && x < l.x+action.x+runewidth.StringWidth(action.label) {
-				switch action.key {
-				case "confirm":
-					m.confirmForm()
-				case "enter":
-					m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-				case "esc":
-					m.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
-				}
-				return
-			}
-		}
 		return
 	}
 	switch {
@@ -542,7 +552,7 @@ func (m *model) clickWelcome(x, y int) {
 			}
 		}
 		return
-	case y == l.worktree:
+	case y == l.worktree || m.narrow() && y > l.combo+1 && y < l.footer-1:
 		f.field, f.more = worktreeField, false
 	default:
 		return
@@ -582,7 +592,13 @@ func (m model) welcomeView(c *canvas) {
 		title = "Moshpit / Harness"
 	}
 	if m.mobileHeaderHeight() > 0 {
-		m.mobileFormHeader(c, title)
+		buttonWidth := m.mobileBackButton(c, l.title)
+		x, room := 2, m.width-4
+		if l.title == 0 {
+			x = buttonWidth + 2
+			room = m.width - x
+		}
+		c.put(l.title, x, fit(title, room, true), "title", room, 0)
 	} else if f.previous != nil || f.choosingProject() {
 		put(l.title, title, "title")
 	} else {
@@ -649,7 +665,14 @@ func (m model) welcomeView(c *canvas) {
 		put(l.footer, label, "accent")
 		return
 	}
-	for _, a := range m.welcomeActions(l.width) {
+	for _, a := range m.welcomeActions(l) {
+		if a.button {
+			c.mobileButton(a.x, l.footer, a.width, a.label, a.height == 3)
+			if a.key == "confirm" && (m.welcomeFocus(startField) || m.welcomeFocus(applyField)) {
+				c.put(l.footer, a.x+(a.width-len(a.label))/2, a.label, "focus", len(a.label), 0)
+			}
+			continue
+		}
 		role := "muted"
 		if a.key == "confirm" || a.key == "enter" {
 			role = "accent"
@@ -657,7 +680,7 @@ func (m model) welcomeView(c *canvas) {
 				role = "focus"
 			}
 		}
-		c.put(l.footer, l.x+a.x, a.label, role, runewidth.StringWidth(a.label), 0)
+		c.put(l.footer, a.x, a.label, role, a.width, 0)
 	}
 }
 
@@ -1023,43 +1046,78 @@ func (m model) welcomeOption(c *canvas, l welcomeLayout, y, field int, label, va
 }
 
 type welcomeAction struct {
-	x          int
+	rect
 	label, key string
+	button     bool
 }
 
-func (m model) welcomeActions(width int) []welcomeAction {
+// Keep the entire button, including its outline, tappable. A secondary
+// action shares the row with the primary one.
+func (l welcomeLayout) buttons(back, primary, key string, tall bool) []welcomeAction {
+	r := rect{l.x, l.footer, l.width, 1}
+	if tall {
+		r.y, r.height = l.footer-1, 3
+	}
+	if back == "" {
+		return []welcomeAction{{r, primary, key, true}}
+	}
+	left := r
+	left.width = (r.width - 1) / 2
+	r.x, r.width = left.x+left.width+1, r.width-left.width-1
+	return []welcomeAction{{left, back, "esc", true}, {r, primary, key, true}}
+}
+
+func (m model) welcomeActions(l welcomeLayout) []welcomeAction {
 	f := m.form
+	width := l.width
+	text := func(x int, label, key string) welcomeAction {
+		return welcomeAction{rect{l.x + x, l.footer, len(label), 1}, label, key, false}
+	}
 	if f.choosingProject() {
-		back, action := "Esc Cancel", "Select"
+		back, action := "Cancel", "Select"
 		if f.dir != nil {
-			back, action = "Esc Back", "Add"
+			back, action = "Back", "Add"
 			if f.dir.selected >= 0 {
 				action = "Open"
 			}
 		} else if f.choice == -1 {
 			action = "Add"
 		}
+		if m.narrow() && width >= 21 {
+			// Directory listings and the page count use the row above.
+			return l.buttons(back, action, "enter", false)
+		}
+		back = "Esc " + back
 		label := fittingHint(width-len(back)-1, "[ Enter "+action+" ]", "Enter "+action, action)
-		return []welcomeAction{{0, back, "esc"}, {width - len(label), label, "enter"}}
+		return []welcomeAction{text(0, back, "esc"), text(width-len(label), label, "enter")}
 	}
-	primary := "Start"
-	var actions []welcomeAction
 	if !m.installed[f.agent] {
 		if f.previous == nil {
 			return nil
 		}
 		back, _, _ := m.unavailableFooter(width)
-		return []welcomeAction{{0, back, "esc"}}
+		return []welcomeAction{text(0, back, "esc")}
 	}
+	back, primary := "", "Start"
 	if f.previous != nil {
-		actions = append(actions, welcomeAction{0, "Esc Cancel", "esc"})
-		primary = "Apply"
+		back, primary = "Cancel", "Apply"
 	}
 	if len(m.models[f.agent]) == 0 {
 		if m.catalog[f.agent] == catalogLoading {
-			return actions
+			if back == "" {
+				return nil
+			}
+			return []welcomeAction{text(0, "Esc Cancel", "esc")}
 		}
 		primary = "Retry"
+	}
+	if m.narrow() && width >= 21 {
+		tall := l.footer-l.worktree >= 2 && l.footer+1 < m.statusY()
+		return l.buttons(back, primary, "confirm", tall)
+	}
+	var actions []welcomeAction
+	if back != "" {
+		actions = append(actions, text(0, "Esc "+back, "esc"))
 	}
 	if width >= 44 && (f.field == startField || f.field == applyField) {
 		primary = "Enter " + primary
@@ -1067,5 +1125,5 @@ func (m model) welcomeActions(width int) []welcomeAction {
 	if width >= 21 {
 		primary = "[ " + primary + " ]"
 	}
-	return append(actions, welcomeAction{width - len(primary), primary, "confirm"})
+	return append(actions, text(width-len(primary), primary, "confirm"))
 }
