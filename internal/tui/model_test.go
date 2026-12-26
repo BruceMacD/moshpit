@@ -148,6 +148,44 @@ func TestSidebarNewChatShortcut(t *testing.T) {
 	}
 }
 
+func TestMobileNewChatButton(t *testing.T) {
+	const label = "+ New chat"
+	for _, size := range [][2]int{{44, 28}, {33, 17}, {32, 16}, {24, 10}, {20, 7}} {
+		m := resized(testModel(), size[0], size[1])
+		y, x := m.height-3, (m.width-len(label))/2
+		rows := plainRows(m)
+		if ansi.Cut(rows[y], x, x+len(label)) != label {
+			t.Fatalf("misaligned New chat label at %v: %q", size, rows[y])
+		}
+		first, edge := y, x-2
+		if m.height >= 17 {
+			first, edge = y-1, 1
+			line := strings.Repeat("─", m.width-4)
+			if rows[y-1] != " ╭"+line+"╮ " || rows[y+1] != " ╰"+line+"╯ " {
+				t.Fatalf("missing New chat outline at %v: %q", size, rows[y-1:y+2])
+			}
+		} else if !strings.Contains(rows[y], "[ + New chat ]") {
+			t.Fatalf("missing compact button at %v: %q", size, rows[y])
+		}
+		screen := uv.NewScreenBuffer(m.width, m.height)
+		uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+		fg := screen.CellAt(edge, y).Style.Fg
+		if fg == nil || color.RGBAModel.Convert(fg) != color.RGBAModel.Convert(m.theme.colors.Accent) ||
+			screen.CellAt(x, y).Style.Attrs&uv.AttrBold == 0 {
+			t.Fatalf("expected an accent border and bold New chat label at %v", size)
+		}
+		for line := first; line < m.statusY(); line++ {
+			for _, col := range []int{0, m.width / 2, m.width - 1} {
+				tapped := m
+				click(&tapped, col, line)
+				if !tapped.form.open || tapped.selected != m.selected {
+					t.Fatalf("tap at (%d, %d) missed New chat at %v", col, line, size)
+				}
+			}
+		}
+	}
+}
+
 func TestEnterOpensChatComposer(t *testing.T) {
 	m := testModel()
 	m.chat().Status = "ready"
@@ -780,7 +818,7 @@ func TestSidebarHeadingSpacing(t *testing.T) {
 }
 
 func TestMobileSidebarTapTargets(t *testing.T) {
-	m := resized(testModel(), narrowWidth-1, 28)
+	m := resized(testModel(), narrowWidth-1, 29)
 	m.chats[1].PinNumber = 2
 	for _, query := range []string{"", "test/model"} {
 		if query != "" {
@@ -1617,8 +1655,10 @@ func TestNarrowLayoutShowsOnePane(t *testing.T) {
 	m := resized(testModel(), 44, 28)
 	m.chat().Status = "ready"
 	m.sidebarWidth = 34
-	rows := strings.Join(plainRows(m), "\n")
-	if strings.Contains(rows, "│") || !strings.Contains(rows, "Trace the auth regression") || strings.Contains(rows, "Message…") {
+	sidebar := plainRows(m)
+	rows := strings.Join(sidebar, "\n")
+	if strings.Contains(strings.Join(sidebar[:m.newChatAction().y], "\n"), "│") ||
+		!strings.Contains(rows, "Trace the auth regression") || strings.Contains(rows, "Message…") {
 		t.Fatalf("narrow sidebar is not shown alone:\n%s", rows)
 	}
 	press(&m, "enter")
@@ -1668,6 +1708,8 @@ func TestSidebarRightArrowOnlyOpensChatInWideLayout(t *testing.T) {
 
 func TestNarrowChatHeaderOnResize(t *testing.T) {
 	m := testModel()
+	form := m
+	form.openForm()
 	m.openSelectedChat()
 	m.chat().Title, m.chat().Model = "Auth", "gpt-5.5"
 	m.chat().Messages = []session.Message{{Role: "agent", Text: "First reply"}}
@@ -1678,7 +1720,8 @@ func TestNarrowChatHeaderOnResize(t *testing.T) {
 	}{
 		{32, 28, 5, 3, "│ ← All chats │"},
 		{32, 13, 5, 3, "│ ← All chats │"},
-		{32, 12, 4, 3, "│ ← All chats │"},
+		{28, 12, 4, 3, "│ ← All chats │"},
+		{27, 12, 4, 3, "│ ← Chats │"},
 		{32, 11, 3, 2, "[ ← All chats ]"},
 		{24, 10, 3, 2, "[ ← Chats ]"},
 		{24, 18, 5, 3, "│ ← Chats │"},
@@ -1693,6 +1736,18 @@ func TestNarrowChatHeaderOnResize(t *testing.T) {
 		cursor := m.View().Cursor
 		if cursor == nil || cursor.Y <= size.header || cursor.Y > m.paneBottom() || strings.TrimSpace(rows[cursor.Y]) != "unfinished" {
 			t.Fatalf("draft hidden at height %d:\n%s", m.height, strings.Join(rows, "\n"))
+		}
+
+		form = resized(form, size.width, size.height)
+		if form.mobileHeaderHeight() != size.header || !strings.Contains(plainRows(form)[size.title], "New session") {
+			t.Fatalf("misplaced New session header at %dx%d", m.width, m.height)
+		}
+		chatView, formView := m.renderCanvas(), form.renderCanvas()
+		end := 1 + ansi.StringWidth(size.button)
+		for y := range size.title {
+			if !slices.Equal(formView.rows[y][:end], chatView.rows[y][:end]) {
+				t.Fatalf("New session and chat buttons differ at %dx%d on row %d", m.width, m.height, y)
+			}
 		}
 	}
 }
@@ -1748,8 +1803,11 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 		check("welcome")
 		screen := strings.Join(plainRows(m), "\n")
 		back := "Esc Back"
-		if m.narrow() {
+		switch {
+		case m.width < 28:
 			back = "← Chats"
+		case m.narrow():
+			back = "← All chats"
 		}
 		for _, want := range []string{"New session", back, "Project", "Harness", "Pi", "Worktree", "Start"} {
 			if !strings.Contains(screen, want) {
@@ -1824,7 +1882,7 @@ func TestSidebarKeepsSelectionVisible(t *testing.T) {
 					selected = row.y
 				}
 			}
-			if selected < m.sidebarListY() || selected+2 >= m.paneBottom() {
+			if selected < m.sidebarListY() || selected+2 >= m.newChatAction().y {
 				t.Fatalf("height %d clipped selected chat %d at %d", height, m.selected, selected)
 			}
 			canvas := m.renderCanvas()

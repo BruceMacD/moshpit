@@ -194,7 +194,12 @@ func (m model) pathLayout() pickerLayout {
 func (m *model) clickPath(x, y int) {
 	d := m.form.dir
 	l := m.pathLayout()
-	if l.contains(x, y) && y >= l.y+3 && y < l.y+3+l.rows {
+	if !l.contains(x, y) {
+		return
+	}
+	if y == l.y+1 {
+		m.form.browsing = false
+	} else if y >= l.y+3 && y < l.y+3+l.rows {
 		d.selected = l.first + y - l.y - 3
 		m.completeDir()
 	}
@@ -211,6 +216,9 @@ func (m model) pathView(c *canvas) {
 	text, role := d.path[start:], "input"
 	if d.path == "" {
 		text, role = "Type or paste a path…", "inputMuted"
+		if m.narrow() && m.form.browsing {
+			text = "Tap to enter a path…"
+		}
 	}
 	c.put(l.y+1, x, fit(text, w, false), role, w, 0)
 	c.hasInput, c.inputX, c.inputY = !d.saving, x+ansi.StringWidth(d.path[start:d.cursor]), l.y+1
@@ -233,5 +241,13 @@ func (m model) pathView(c *canvas) {
 		l.choiceRow(c, l.y+3+row, d.matches[i], "text", i == d.selected)
 	}
 	hint := fittingHint(w, "↑↓ Select   Tab Complete   ~ Home", "Tab Complete")
+	if m.narrow() && m.form.browsing {
+		hint = ""
+		if len(d.matches) > 0 {
+			hint = "Tap a folder to open"
+		} else if d.path != "" {
+			hint = "Tap the path to edit"
+		}
+	}
 	c.put(l.y+l.height-2, x, hint, "muted", w, 0)
 }
