@@ -582,7 +582,7 @@ func (m model) welcomeView(c *canvas) {
 		title = "Moshpit / Harness"
 	}
 	if m.mobileHeaderHeight() > 0 {
-		m.mobileHeader(c, title)
+		m.mobileFormHeader(c, title)
 	} else if f.previous != nil || f.choosingProject() {
 		put(l.title, title, "title")
 	} else {

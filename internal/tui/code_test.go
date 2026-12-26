@@ -18,7 +18,7 @@ func TestFencedCodeInTranscript(t *testing.T) {
 			c := newCanvas(m.width, m.height, m.theme)
 			m.transcript(c)
 			x, _ := m.codeBounds()
-			y := transcriptTop + 2
+			y := m.transcriptTop() + 2
 			if role == "user" {
 				y++
 			}
@@ -46,9 +46,9 @@ func TestFramedCodeWrapsBeforeBorder(t *testing.T) {
 	width := m.width - m.sidebarWidth - 2
 	line := strings.Repeat("x", width-2) + "界"
 	m.chat().Messages = []session.Message{{Role: "agent", Text: "```text\n" + line + "next\n```"}}
-	rows := plainRows(m)
-	if !strings.HasSuffix(rows[transcriptTop+1], "│"+line+"│") || !strings.Contains(rows[transcriptTop+2], "│next") {
-		t.Fatalf("frame clipped code: %q", rows[transcriptTop+1:transcriptTop+3])
+	rows := plainRows(m)[m.transcriptTop()+1:]
+	if !strings.HasSuffix(rows[0], "│"+line+"│") || !strings.Contains(rows[1], "│next") {
+		t.Fatalf("frame clipped code: %q", rows[:2])
 	}
 	// The same pane width without a sidebar has two more usable columns.
 	m = resized(m, width+2, 24)
@@ -74,15 +74,16 @@ func TestVisibleMarkersAndDiffColors(t *testing.T) {
 	m := resized(testModel(), 42, 24)
 	m.focus = focusChat
 	m.chat().Messages = []session.Message{{Role: "agent", Text: "---\n\n```diff\n-old\n+new\n````\n\n~~~text\n~~~"}}
+	top := m.transcriptTop()
 	rows := plainRows(m)
 	for i, want := range []string{"---", "", "```diff", "-old", "+new", "````", "", "~~~text", "~~~"} {
-		if got := strings.TrimSpace(rows[transcriptTop+i]); got != want {
+		if got := strings.TrimSpace(rows[top+i]); got != want {
 			t.Fatalf("row %d: got %q, want %q", i, got, want)
 		}
 	}
 	c := newCanvas(m.width, m.height, m.theme)
 	m.transcript(c)
-	if c.rows[transcriptTop+3][0].style == c.rows[transcriptTop+4][0].style {
+	if c.rows[top+3][0].style == c.rows[top+4][0].style {
 		t.Fatal("added and deleted lines have the same style")
 	}
 }
@@ -112,11 +113,12 @@ func TestCodeGraphemesAndControls(t *testing.T) {
 	m := resized(testModel(), 32, 24)
 	m.focus = focusChat
 	m.chat().Messages = []session.Message{{Role: "agent", Text: "```go\r\ns := \"👩‍💻 é\" // \x1b[31mhi\x1b[0m\a\r\n👩‍💻 := 1\r\n```"}}
-	row := plainRows(m)[transcriptTop+1]
+	rows := plainRows(m)[m.transcriptTop()+1:]
+	row := rows[0]
 	if ansi.StringWidth(row) != m.width || !strings.Contains(row, "s := \"👩‍💻 é\" // hi") || strings.ContainsAny(row, "\a\r") {
 		t.Fatalf("code row (%d columns) = %q", ansi.StringWidth(row), row)
 	}
-	if !strings.HasPrefix(plainRows(m)[transcriptTop+2], "👩‍💻 := 1") {
+	if !strings.HasPrefix(rows[1], "👩‍💻 := 1") {
 		t.Fatal("lost grapheme or inserted indentation in code")
 	}
 }
@@ -125,7 +127,8 @@ func TestPlainCodeSelection(t *testing.T) {
 	m := resized(testModel(), 42, 24)
 	m.focus = focusChat
 	m.chat().Messages = []session.Message{{Role: "agent", Text: "> ```python\n> def double(x):\n>     y = x * 2\n>\n>     return y\n> ```"}}
-	rows := plainRows(m)[transcriptTop+1 : transcriptTop+5]
+	top := m.transcriptTop()
+	rows := plainRows(m)[top+1 : top+5]
 	for i := range rows {
 		rows[i] = strings.TrimRight(rows[i], " ")
 	}

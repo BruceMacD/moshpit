@@ -30,7 +30,7 @@ func (m model) attachmentHeight() int {
 		return 0
 	}
 	_, width := m.conversationLayout()
-	room := m.paneBottom() - transcriptTop + 1 - m.composerHeight() - 4
+	room := m.transcriptHeight() - m.composerHeight() - 4
 	if width < minAttachmentCardWidth || room < 3 {
 		return 0
 	}

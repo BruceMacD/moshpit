@@ -10,7 +10,7 @@ import (
 )
 
 func TestPinOrderStaysFixedDuringActivity(t *testing.T) {
-	m := resized(testModel(), 36, 23)
+	m := resized(testModel(), 36, 28)
 	m.chats[0].PinNumber = 12
 	m.chats[1].PinNumber = 2
 	m.chats[2].PinNumber = 1
@@ -19,7 +19,7 @@ func TestPinOrderStaysFixedDuringActivity(t *testing.T) {
 		screen := plainRows(m)
 		var got []int
 		for _, row := range m.sidebarRows() {
-			s := screen[row.y]
+			s := screen[row.titleY()]
 			want := []string{"/12", "/2", "/1", ""}[row.chatIndex]
 			if ansi.StringWidth(s) != m.width || !strings.HasSuffix(strings.TrimSpace(s), want) {
 				t.Fatalf("missing shortcut %q in %q", want, s)

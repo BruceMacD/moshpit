@@ -270,7 +270,7 @@ func TestReplyImage(t *testing.T) {
 		t.Fatal("image missing or text fallback left behind")
 	}
 	margin, _ := m.conversationLayout()
-	x, y := m.conversationX()+margin, transcriptTop+1
+	x, y := m.conversationX()+margin, m.transcriptTop()+1
 	screen := uv.NewScreenBuffer(m.width, m.height)
 	uv.NewStyledString(view).Draw(screen, screen.Bounds())
 	last := screen.CellAt(x+block.cells.X-1, y+rows-1)

@@ -235,7 +235,7 @@ func TestDragSkillAndFooter(t *testing.T) {
 	if m.selection.text() != `\m/` || m.showNotifications {
 		t.Fatal("a drag on the status bar opened notifications or copied the wrong text")
 	}
-	updated, _ := m.Update(tea.MouseWheelMsg{X: m.conversationX() + 1, Y: transcriptTop, Button: tea.MouseWheelUp})
+	updated, _ := m.Update(tea.MouseWheelMsg{X: m.conversationX() + 1, Y: m.transcriptTop(), Button: tea.MouseWheelUp})
 	if updated.(model).selection.active() {
 		t.Fatal("scroll left a stale selection")
 	}

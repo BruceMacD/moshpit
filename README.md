@@ -135,7 +135,7 @@ The server saves messages, tool activity, native resume state, drafts, pins, unr
 
 The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy Omp chats and chats for placeholder projects stay out of the sidebar.
 
-Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap anywhere in the **← Chats** header or press `Tab` to return to the list.
+Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap a chat title or the padding above or below it to open the chat. Tap anywhere in the **← All chats** header or press `Tab` to return to the list. The button reads **← Chats** below 28 columns.
 
 Prompts and replies render Markdown, including lists, tables and links. Code blocks show their original fences and language labels, with syntax highlighting for recognized languages. `Ctrl+K` copies only the code from the last block at or above your scroll position, preserving tabs and original line breaks.
 
@@ -199,7 +199,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `[` and `]` | Resize the sidebar |
 | Drag the gap between the outlined panes | Resize the sidebar. A line marks the edge while you drag. |
 | Drag across text | Select text within a pane. `Cmd+C` or `Ctrl+C` copies it and `Esc` clears the selection. |
-| Click a chat | Select and open it, with keyboard focus in the sidebar |
+| Click a chat | Open it. Focus stays in the sidebar on wide screens and moves to the composer on narrow screens. |
 | Scroll wheel or swipe | Scroll the conversation |
 | Click outside a dialog | Close it |
 | `i` or `Enter` | Edit the composer |

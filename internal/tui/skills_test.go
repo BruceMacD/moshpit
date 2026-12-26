@@ -109,7 +109,7 @@ func TestSkillClickAndLateResults(t *testing.T) {
 		}
 		m.apply(skillResults(m.chat().ID))
 		l := m.completionLayout()
-		if l.rows < 1 || l.x < m.conversationX() || l.y < transcriptTop || l.y+l.rows > m.paneBottom()+1 ||
+		if l.rows < 1 || l.x < m.conversationX() || l.y < m.transcriptTop() || l.y+l.rows > m.paneBottom()+1 ||
 			l.contains(l.x, m.composerInputY()) || m.View().Cursor == nil {
 			t.Fatalf("invalid menu bounds at %v: %+v", size, l)
 		}
