@@ -20,16 +20,21 @@ import (
 
 const graphicsQueryID = 54998
 
+func inTmuxOrScreen() bool {
+	term := os.Getenv("TERM")
+	return os.Getenv("TMUX") != "" || strings.HasPrefix(term, "screen") || strings.HasPrefix(term, "tmux")
+}
+
 // A successful Kitty query alone doesn't establish Unicode placeholder support.
 func supportsImagePlaceholders() bool {
-	term := os.Getenv("TERM")
-	if os.Getenv("TMUX") != "" || strings.HasPrefix(term, "screen") || strings.HasPrefix(term, "tmux") {
+	if inTmuxOrScreen() {
 		return false
 	}
 	switch os.Getenv("TERM_PROGRAM") {
 	case "rex", "kitty", "ghostty":
 		return true
 	}
+	term := os.Getenv("TERM")
 	return term == "xterm-kitty" || term == "xterm-ghostty"
 }
 

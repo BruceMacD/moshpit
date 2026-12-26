@@ -15,6 +15,7 @@ var defaultSettingsJSON []byte
 
 type settings struct {
 	ColorfulMarkdown bool
+	RexNotifications bool
 }
 
 var defaultSettings = configDefaults[settings](defaultSettingsJSON)

@@ -18,6 +18,7 @@ import (
 // receives ordered updates for every chat, regardless of which one has focus.
 type client struct {
 	model
+	activity        rexActivity
 	lastAttachments *session.Attachments
 	conn            net.Conn
 	in              *json.Decoder
@@ -46,6 +47,7 @@ func Run(conn net.Conn, project string) error {
 		return fmt.Errorf("expected workspace from Moshpit server: %s", initial.Notice)
 	}
 	c.model = newModel(project, initial, newTheme(colors, prefs))
+	c.activity.enabled = prefs.RexNotifications
 	c.legacyPaste = !initial.SupportsAttachments
 	_, err = tea.NewProgram(c).Run()
 	return errors.Join(err, c.err)
@@ -62,7 +64,7 @@ func (c *client) receive() tea.Msg {
 }
 
 func (c *client) Init() tea.Cmd {
-	return tea.Batch(c.model.Init(), c.receive, tea.RequestBackgroundColor)
+	return tea.Batch(c.model.Init(), tea.Sequence(c.activity.attach(c.chats), c.receive), tea.RequestBackgroundColor)
 }
 
 func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -99,7 +101,9 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	clear(c.outbox)
 	c.outbox = c.outbox[:0]
 	if event, ok := msg.(session.Event); ok && event.Kind != session.Stopped {
-		cmd = tea.Batch(cmd, c.receive)
+		// Report transitions in server order, even when two turns finish
+		// within one frame or another prompt starts immediately.
+		cmd = tea.Batch(cmd, tea.Sequence(c.activity.update(event), c.receive))
 	}
 	return c, cmd
 }
