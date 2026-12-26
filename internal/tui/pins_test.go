@@ -19,7 +19,7 @@ func TestPinOrderStaysFixedDuringActivity(t *testing.T) {
 		screen := plainRows(m)
 		var got []int
 		for _, row := range m.sidebarRows() {
-			s := screen[row.titleY()]
+			s := screen[row.titleY]
 			want := []string{"/12", "/2", "/1", ""}[row.chatIndex]
 			if ansi.StringWidth(s) != m.width || !strings.HasSuffix(strings.TrimSpace(s), want) {
 				t.Fatalf("missing shortcut %q in %q", want, s)

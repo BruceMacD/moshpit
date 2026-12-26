@@ -345,11 +345,14 @@ func (m model) sidebar(c *canvas) {
 		c.put(top, 2, "No matching chats", "muted", right-3, 0)
 	}
 	for _, row := range rows {
-		chat := m.chats[row.chatIndex]
-		y := row.titleY()
 		if row.header != "" {
 			c.put(row.headerY, 2, row.header, "muted", right-3, 0)
 		}
+		if row.height == 0 {
+			continue
+		}
+		chat := m.chats[row.chatIndex]
+		y := row.titleY
 		item := *c
 		titleRole := "text"
 		if row.chatIndex == m.selected && !m.form.open {
@@ -380,8 +383,10 @@ func (m model) sidebar(c *canvas) {
 		}
 		title := m.displayTitle(&chat)
 		visible := fit(title, titleWidth, m.lowColor)
-		if row.height > 1 {
+		if row.y < y {
 			item.put(y-1, 0, "", titleRole, right, 0)
+		}
+		if y+1 < row.y+row.height {
 			item.put(y+1, 0, "", titleRole, right, 0)
 		}
 		item.put(y, 0, "  "+mark+" "+visible, titleRole, right, 0)

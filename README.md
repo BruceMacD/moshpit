@@ -200,7 +200,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | Drag the gap between the outlined panes | Resize the sidebar. A line marks the edge while you drag. |
 | Drag across text | Select text within a pane. `Cmd+C` or `Ctrl+C` copies it and `Esc` clears the selection. |
 | Click a chat | Open it. Focus stays in the sidebar on wide screens and moves to the composer on narrow screens. |
-| Scroll wheel or swipe | Scroll the conversation |
+| Scroll wheel or swipe | Scroll the conversation. On narrow screens, swipe the chat list to browse without changing the selected chat. |
 | Click outside a dialog | Close it |
 | `i` or `Enter` | Edit the composer |
 | `→` at the end of the draft | Accept the visible suggested reply and keep editing |

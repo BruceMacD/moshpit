@@ -761,7 +761,7 @@ func TestSidebarHeadingSpacing(t *testing.T) {
 			y := -1
 			for _, row := range m.sidebarRows() {
 				if row.chatIndex == i {
-					y = row.titleY() - size.gap
+					y = row.titleY - size.gap
 				}
 			}
 			if y < 0 || !strings.Contains(screen[y], heading) {
