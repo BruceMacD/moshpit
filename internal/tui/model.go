@@ -136,7 +136,7 @@ func (g *chatGlow) tick() tea.Cmd {
 }
 
 func (m *model) glowChat(c *chat) tea.Cmd {
-	if m.lowColor || !m.showSidebar() || m.focus == focusSearch || c.Pinned || m.hiddenChat(c) {
+	if m.lowColor || !m.showSidebar() || m.focus == focusSearch || c.pinned() || m.hiddenChat(c) {
 		return nil
 	}
 	m.glow = &chatGlow{id: c.ID, start: time.Now(), strength: glowPeak}
@@ -274,7 +274,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		if msg.String() == "enter" && m.focus == focusComposer && !m.dialogOpen() && m.completion == nil {
-			if handled, cmd = m.handleSlashCommand(); handled {
+			if handled, cmd = m.handleSlashCommand(before); handled {
 				break
 			}
 		}
@@ -489,7 +489,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	case "/":
 		m.openSearch()
 	case "p":
-		m.queue(session.Command{Kind: session.Pin, ID: m.chat().ID, Enabled: !m.chat().Pinned})
+		m.queue(session.Command{Kind: session.Pin, ID: m.chat().ID, Enabled: !m.chat().pinned()})
 	case "d", "delete":
 		if m.focus == focusSidebar {
 			m.showDelete = true
@@ -586,7 +586,7 @@ func (m *model) dismissReply() {
 	m.dismissedReplies[m.chat().ID] = m.chat().RunID
 }
 
-func (m *model) handleSlashCommand() (bool, tea.Cmd) {
+func (m *model) handleSlashCommand(before preferences) (bool, tea.Cmd) {
 	c := m.chat()
 	command := c.slashCommand()
 	if command == "" || command == "/loop" {
@@ -594,6 +594,21 @@ func (m *model) handleSlashCommand() (bool, tea.Cmd) {
 	}
 	c.Draft, c.Cursor, c.Attachments = "", 0, nil
 	m.notice = ""
+	if isPinCommand(command) {
+		i := m.pinIndex(command[1:])
+		if i < 0 {
+			m.notice = "No chat pinned to " + command
+			return true, nil
+		}
+		if i != m.selected {
+			// Save the cleared command on its original chat before the
+			// normal preference sync selects and reads the destination.
+			m.syncPreferences(before)
+			m.selected = i
+		}
+		m.openSelectedChat()
+		return true, nil
+	}
 	switch command {
 	case "/copy":
 		return true, m.copyReply()
@@ -814,6 +829,10 @@ func (m *model) closeSearch() {
 }
 
 func (m *model) ensureVisibleSelection() {
+	if i := m.pinIndex(m.searchQuery); i >= 0 {
+		m.selected = i
+		return
+	}
 	visible := m.visibleChats()
 	if len(visible) == 0 {
 		return
@@ -921,31 +940,30 @@ func (c *chat) sidebarRunID() int {
 
 func (m *model) visibleChats() []int {
 	query := strings.ToLower(strings.TrimSpace(m.searchQuery))
+	pin := m.pinIndex(query)
 	indices := make([]int, 0, len(m.chats))
 	for i := range m.chats {
 		chat := &m.chats[i]
-		if m.hiddenChat(chat) || (query != "" && !chat.matches(query)) {
+		if m.hiddenChat(chat) || (query != "" && i != pin && !chat.matches(query)) {
 			continue
 		}
 		indices = append(indices, i)
 	}
 	sort.SliceStable(indices, func(i, j int) bool {
 		a, b := &m.chats[indices[i]], &m.chats[indices[j]]
-		if a.Pinned != b.Pinned {
-			return a.Pinned
+		if a.pinned() != b.pinned() {
+			return a.pinned()
+		}
+		if a.pinned() {
+			return a.PinNumber < b.PinNumber
 		}
 		priority := a.sidebarPriority()
 		if other := b.sidebarPriority(); priority != other {
 			return priority < other
 		}
-		if priority == sidebarIdle {
-			if a.Pinned {
-				return false // Keep the order of idle pins stable.
-			}
-			// An unsent first draft belongs at the time it was started.
-			if !a.LastUsedAt.Equal(b.LastUsedAt) {
-				return a.LastUsedAt.After(b.LastUsedAt)
-			}
+		// An unsent first draft belongs at the time it was started.
+		if priority == sidebarIdle && !a.LastUsedAt.Equal(b.LastUsedAt) {
+			return a.LastUsedAt.After(b.LastUsedAt)
 		}
 		// Run IDs increase across all chats. Streaming deltas and late
 		// completions must never promote an older run over a newer one.
@@ -999,7 +1017,7 @@ func (m model) sidebarRows() []sidebarRow {
 	selectedY := 0
 	for position, index := range visible {
 		header := ""
-		pinned := m.chats[index].Pinned
+		pinned := m.chats[index].pinned()
 		if m.searchQuery == "" && pinned != wasPinned {
 			if pinned {
 				header = "PINNED"

@@ -28,7 +28,7 @@ func testModel() model {
 	m.models[session.Codex] = []string{"gpt-first", "gpt-test"}
 	m.models[session.Pi] = []string{"test/model"}
 	m.chats = []chat{
-		{ID: 1, Agent: session.Codex, Model: "gpt-test", Title: "Trace the auth regression", Status: "working", Pinned: true, RunID: 1, RunStartedAt: m.spinnerTime,
+		{ID: 1, Agent: session.Codex, Model: "gpt-test", Title: "Trace the auth regression", Status: "working", PinNumber: 1, RunID: 1, RunStartedAt: m.spinnerTime,
 			Messages: []session.Message{
 				{Role: "user", Text: "Investigate the login timeout."},
 				{Role: "thinking", Text: "Check the millisecond timestamps and compare expiry with the refresh window."},
@@ -296,14 +296,15 @@ func TestSlashCommandCreatesSession(t *testing.T) {
 	}
 }
 
-func TestSidebarActivityOrderWithinSections(t *testing.T) {
+func TestSidebarActivityOnlyReordersRecent(t *testing.T) {
 	m := testModel()
 	m.selected = 2
-	m.chats[2].Pinned = true
-	m.chats = append(m.chats, chat{ID: 5, Pinned: true, Status: "working", RunID: 3})
+	m.chats[2].PinNumber = 2
+	m.chats = append(m.chats, chat{ID: 5, PinNumber: 3, Status: "working", RunID: 3})
 	headings := map[int]string{0: "PINNED", 3: "RECENT"}
-	check := func(want ...int) {
+	check := func(recent ...int) {
 		t.Helper()
+		want := append([]int{1, 3, 5}, recent...)
 		var ids []int
 		for i, row := range m.sidebarRows() {
 			if row.header != headings[i] {
@@ -315,31 +316,32 @@ func TestSidebarActivityOrderWithinSections(t *testing.T) {
 			t.Fatalf("sidebar order %v, want %v, selected %d", ids, want, m.chat().ID)
 		}
 	}
-	check(5, 1, 3, 2, 4)
+	check(2, 4)
 	m.chats[3].RunID = 2
 	change(&m, 3, "working")
-	check(5, 1, 3, 2, 4)
+	check(2, 4)
 	change(&m, 0, "working", session.Message{Role: "agent", Text: "progress"})
-	check(5, 1, 3, 2, 4)
+	check(2, 4)
 	change(&m, 0, "done")
-	check(1, 5, 3, 2, 4)
+	check(2, 4)
 	m.chats[0].Unread = false
-	check(5, 1, 3, 2, 4)
+	check(2, 4)
 	m.chats[1].RunID = 4
 	change(&m, 1, "working")
-	check(5, 1, 3, 2, 4)
+	check(2, 4)
 	change(&m, 3, "done")
-	check(5, 1, 3, 4, 2)
+	check(4, 2)
 	change(&m, 1, "done")
-	check(5, 1, 3, 2, 4)
+	check(2, 4)
 	change(&m, 4, "done")
+	check(2, 4)
 	m.chats[1].Unread, m.chats[3].Unread, m.chats[4].Unread = false, false, false
-	check(1, 3, 5, 2, 4)
+	check(2, 4)
 }
 
 func TestSidebarKeepsParentInPlaceDuringDelivery(t *testing.T) {
 	m := testModel()
-	m.chats[0].Pinned = false
+	m.chats[0].PinNumber = 0
 	m.chats[1].Unread, m.chats[1].Status, m.chats[1].RunID = false, "working", 2
 	m.chats[2].SessionID, m.chats[2].Draft, m.chats[2].LastUsedAt = "", "unsent", time.Unix(3, 1)
 	m.chats[3].RunID, m.chats[3].LastUsedAt = 3, time.Unix(3, 0)
@@ -391,7 +393,7 @@ func TestChildUpdatesOnlyForApproval(t *testing.T) {
 
 func TestCompactSidebarRows(t *testing.T) {
 	m := testModel()
-	m.chats[0].Pinned = false
+	m.chats[0].PinNumber = 0
 	rows := m.sidebarRows()
 	screen := m.renderCanvas()
 	for i, row := range rows {
@@ -437,7 +439,7 @@ func TestLoopIndicators(t *testing.T) {
 				continue
 			}
 			cells := screen.rows[row.y]
-			x := m.sidebarRight() - 5
+			x := m.sidebarRight() - 9 // cycle, spinner and /1
 			if cells[x].text != "↻" || strings.TrimSpace(cells[x-1].text+cells[x+1].text) != "" ||
 				strings.TrimSpace(cells[x+2].text) != marker {
 				t.Fatalf("expected cycle icon followed by %q, got %+v", marker, cells[x-1:x+3])
@@ -472,8 +474,12 @@ func TestSidebarSpinnerFillsOnCompletion(t *testing.T) {
 			if m.chats[row.chatIndex].ID != id {
 				continue
 			}
+			x := m.sidebarRight() - 3
+			if m.chats[row.chatIndex].pinned() {
+				x -= 4 // /1 and its padding
+			}
 			for col := range 2 {
-				cell := screen.rows[row.y][m.sidebarRight()-3+col]
+				cell := screen.rows[row.y][x+col]
 				imageID := m.theme.styles[cell.style].key.imageID
 				if frame < 0 {
 					if imageID != 0 || cell.text == "●" {
@@ -518,7 +524,7 @@ func TestSidebarSpinnerFillsOnCompletion(t *testing.T) {
 
 func TestRecentChatsWithoutTimestampsUseCreationOrder(t *testing.T) {
 	m := testModel()
-	m.chats[0].Pinned = false
+	m.chats[0].PinNumber = 0
 	m.chats[0].Status, m.chats[0].RunID = "done", 0
 	m.chats[1].Unread = false
 	for _, id := range []int{6, 5} {
@@ -710,14 +716,14 @@ func TestPinnedChatsLeadIdleChats(t *testing.T) {
 	m := testModel()
 	m.chats[0].Status = "done"
 	m.chats[1].Unread = false
-	m.chats[0].Pinned = false
+	m.chats[0].PinNumber = 0
 	press(&m, "p")
 	if !sent(m, session.Pin, 1) || !m.outbox[0].Enabled {
 		t.Fatal("missing pin request")
 	}
-	m.chats[0].Pinned = true
+	m.chats[0].PinNumber = 1
 	visible := m.visibleChats()
-	if !m.chats[visible[0]].Pinned || m.chat() != &m.chats[0] || m.sidebarRows()[0].chatIndex != 0 {
+	if !m.chats[visible[0]].pinned() || m.chat() != &m.chats[0] || m.sidebarRows()[0].chatIndex != 0 {
 		t.Fatalf("pinned chat is not first: %v", visible)
 	}
 	press(&m, "p")
@@ -747,7 +753,7 @@ func TestSidebarSeparatesPinnedAndRecentSections(t *testing.T) {
 func TestSidebarSearchSpacing(t *testing.T) {
 	for _, size := range [][2]int{{44, 24}, {26, 14}, {24, 10}} {
 		m := resized(testModel(), size[0], size[1])
-		m.chats[0].Pinned = false
+		m.chats[0].PinNumber = 0
 		m.selected = 1
 		rows := plainRows(m)
 		y := m.sidebarSearchY()
@@ -1470,6 +1476,7 @@ func TestMouseSelectionAndSidebarDrag(t *testing.T) {
 
 func TestViewShowsActivityFeatures(t *testing.T) {
 	m := testModel()
+	m.resizeSidebar(38)
 	m.chats[0].Status = "done"
 	m.chats[0].Unread = true
 	m.notice = "✓ Trace the auth regression finished"

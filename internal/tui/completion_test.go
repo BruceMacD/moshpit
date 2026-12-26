@@ -21,7 +21,7 @@ func TestSlashCompletion(t *testing.T) {
 	}
 	l := m.completionLayout()
 	rows := plainRows(m)
-	commands := []string{"› /new", "/copy", "/chats", "/model", "/loop", "/stop", "/exit", "/quit-all"}
+	commands := []string{"› /new", "/copy", "/chats", "/model", "/loop", "/stop", "/exit", "/quit-all", "/1"}
 	if l.rows != len(commands) || !strings.Contains(rows[l.y], "Start a new session") {
 		t.Fatalf("unexpected command menu:\n%s", strings.Join(rows, "\n"))
 	}
@@ -56,6 +56,7 @@ func TestSlashCompletion(t *testing.T) {
 
 func TestSlashCompletionDoesNotRunSelection(t *testing.T) {
 	m := testModel()
+	m.chats[0].PinNumber = 0 // /quit-all is last when there are no pin shortcuts.
 	m.openSelectedChat()
 	c := m.chat()
 	press(&m, "/")
@@ -118,7 +119,7 @@ func TestSlashCompletionClickAndDismiss(t *testing.T) {
 }
 
 func TestSlashCompletionLeavesPromptsAlone(t *testing.T) {
-	for _, draft := range []string{"see /new", "see\n/co", "/tmp/example.png", "/new/path", "/copy example", "/unknown", "/loop/path", "/loopback 5m"} {
+	for _, draft := range []string{"see /new", "see\n/co", "/tmp/example.png", "/new/path", "/copy example", "/unknown", "/loop/path", "/loopback 5m", "/1/logs", "/1 note", "/1abc", "use /1"} {
 		m := testModel()
 		m.selected = 1
 		m.openSelectedChat()
@@ -171,8 +172,8 @@ func TestHarnessSlashCompletion(t *testing.T) {
 		{Name: "new"},
 	}})
 	s := m.completion
-	if s == nil || len(s.matches) != len(slashCommands)+1 || s.matches[s.selected].value != "/copy" ||
-		s.matches[len(slashCommands)].value != "/compact" {
+	if s == nil || s.localCount != len(slashCommands)+1 || len(s.matches) != s.localCount+1 ||
+		s.matches[s.selected].value != "/copy" || s.matches[s.localCount-1].value != "/1" || s.matches[s.localCount].value != "/compact" {
 		t.Fatalf("expected local choices followed by /compact, got %+v", s)
 	}
 	press(&m, "c")
@@ -309,7 +310,7 @@ func TestLateSlashCompletion(t *testing.T) {
 	m.openSelectedChat()
 	press(&m, "/")
 	m.apply(session.Event{Kind: session.Failure, Failed: &session.Command{Kind: session.ListCommands, ID: m.chat().ID}, Notice: "unknown command"})
-	if m.completion == nil || len(m.completion.matches) != len(slashCommands) || m.notice != "" {
+	if m.completion == nil || len(m.completion.matches) != len(slashCommands)+1 || m.notice != "" {
 		t.Fatal("a failed lookup should leave only local commands in the new chat")
 	}
 }

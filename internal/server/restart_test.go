@@ -69,3 +69,53 @@ func TestStopForRestart(t *testing.T) {
 		t.Fatalf("workspace changed during restart: %+v", state)
 	}
 }
+
+func TestPinNumbersSharedAndRestored(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	s := start(t, dir, testRunner(nil))
+	a, b := s.attach(t, project), s.attach(t, project)
+	create := func(title string) int {
+		t.Helper()
+		id := a.create(session.Pi).ID
+		a.send(session.Command{Kind: session.Preferences, ID: id, Draft: &session.Draft{Text: title}})
+		if b.expect(session.Created).Chat.ID != id {
+			t.Fatal("missing shared draft")
+		}
+		return id
+	}
+	pin := func(from *terminal, id, want int) {
+		t.Helper()
+		from.send(session.Command{Kind: session.Pin, ID: id, Enabled: want != 0})
+		for _, ui := range []*terminal{a, b} {
+			c := ui.expect(session.Changed).Chat
+			if c.ID != id || c.PinNumber != want {
+				t.Fatalf("wanted pin %d for chat %d, got %+v", want, id, c)
+			}
+		}
+	}
+	first, second, third := create("first"), create("second"), create("third")
+	pin(a, second, 1)
+	pin(b, first, 2)
+	pin(a, third, 3)
+	pin(b, second, 0)
+	pin(a, third, 3) // A repeat request must not take the free number.
+	fourth := create("fourth")
+	pin(a, fourth, 1)
+	a.send(session.Command{Kind: session.Delete, ID: first})
+	a.expect(session.Deleted)
+	b.expect(session.Deleted)
+
+	if err := ipc.Stop(dir); err != nil {
+		t.Fatal(err)
+	}
+	s.wait(t)
+	reopened := start(t, dir, testRunner(nil)).attach(t, project)
+	chats := reopened.state.Chats
+	if len(chats) != 3 || chats[0].PinNumber != 0 || chats[1].PinNumber != 3 || chats[2].PinNumber != 1 {
+		t.Fatalf("restart renumbered pins: %+v", chats)
+	}
+	reopened.send(session.Command{Kind: session.Pin, ID: second, Enabled: true})
+	if c := reopened.expect(session.Changed).Chat; c.ID != second || c.PinNumber != 2 {
+		t.Fatalf("did not reuse deleted pin: %+v", c)
+	}
+}

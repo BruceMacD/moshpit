@@ -140,7 +140,7 @@ func TestRecentHarnessPairs(t *testing.T) {
 	m := testModel()
 	m.installed[session.Pi] = false
 	m.chats = []chat{
-		{ID: 1, Agent: session.Claude, Model: "Haiku", Pinned: true},
+		{ID: 1, Agent: session.Claude, Model: "Haiku", PinNumber: 1},
 		{ID: 3, Agent: session.Claude, Model: "Opus"},
 		{ID: 6, Agent: session.Codex, Model: "gpt-test", Thinking: "high"},
 		{ID: 4, Agent: session.Claude, Model: "Sonnet"},
@@ -622,6 +622,7 @@ func TestWelcomeMouseAndNoAgents(t *testing.T) {
 
 func TestNewSessionSidebar(t *testing.T) {
 	m := resized(testModel(), 80, 24)
+	m.resizeSidebar(38)
 	press(&m, "n")
 	rows := plainRows(m)
 	if !strings.Contains(rows[m.sidebarRows()[0].y], m.chat().Title) || m.welcomeLayout().x <= m.sidebarWidth {

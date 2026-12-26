@@ -117,7 +117,11 @@ Set `"rexNotifications": false` in `~/.moshpit/settings.json` and reopen `pit` t
 
 ## Local history
 
-Pinned chats stay above recent chats. Within each section, unread chats come first, followed by active top-level chats, running child chats and idle chats. Active chats sort by when the task started, so a parent keeps its place while it waits for child results and resumes work.
+Pinned chats stay in number order above Recent, even while generating a reply or waiting to be read.
+
+Press `p` in the chat list to pin or unpin a chat. Its shortcut appears at the right edge of the row. Type `/2` and press `Enter` to open pin 2 from the list or an empty composer. If you have a draft, press `Tab` first to keep it. Pin numbers persist across terminals and restarts. New pins take the lowest free number, including numbers freed by unpinning or deleting a chat.
+
+In Recent, unread chats come first, followed by active top-level chats, running child chats and idle chats. Active chats sort by when the task started, so a parent keeps its place while it waits for child results and resumes work.
 
 Idle chats in Recent sort by the time of their latest prompt. A new chat gets its first timestamp when you enter a nonblank draft. Editing that draft or reopening the app keeps it in place until you send a prompt.
 
@@ -183,6 +187,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | --- | --- |
 | `/` outside the composer | Search chat titles, projects, harnesses, models, and messages |
 | `p` | Pin or unpin the selected chat |
+| `/1`, `/2`, … then `Enter` | Open a pinned chat by number from the chat list or composer |
 | `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
 | `n` in the sidebar | Open the welcome screen for a new session |
 | `n` in the conversation, or `u` | Open agent updates |
@@ -226,11 +231,11 @@ Deleting a chat stops its active run and removes the transcript, draft, and resu
 
 ### Harness commands
 
-Type `/` at the start of the composer. Moshpit lists its own commands first, followed by commands from the current harness with its icon. Type a prefix such as `/comp` in Claude Code and press `Tab` to fill in `/compact`. Add any arguments, then press `Enter` to send it.
+Type `/` at the start of the composer. Moshpit lists its own commands first, then numbered shortcuts with their chat titles, then commands from the current harness with its icon. Type a prefix such as `/comp` in Claude Code and press `Tab` to fill in `/compact`. Add any arguments, then press `Enter` to send it.
 
 Moshpit asks [Claude Code](https://code.claude.com/docs/en/agent-sdk/skills), [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#get_commands) or [Omp](https://omp.sh/docs/rpc) for commands in the chat’s working directory. The list is cached for one minute per chat. Codex’s app-server has no slash command catalog. Use `$` for Codex skills.
 
-Moshpit commands take priority. Other slash commands go to the harness as written, even if they don’t appear in the menu.
+Moshpit commands take priority. A slash followed only by digits stays local even when the number is unused. Other slash commands go to the harness as written, even if they don’t appear in the menu.
 
 ### Recurring checks
 

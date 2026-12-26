@@ -241,7 +241,7 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 			session_id=excluded.session_id, thinking=excluded.thinking, auto_review=excluded.auto_review,
 			updated_at=excluded.updated_at, last_used_ns=excluded.last_used_ns`,
 			c.ID, c.Title, c.Agent, c.Model, c.Worktree, c.Status, c.Draft, c.Cursor, c.Scroll, c.Project, c.ProjectPath,
-			c.Pinned, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, c.AutoReview, now, lastUsed); err != nil {
+			c.PinNumber, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, c.AutoReview, now, lastUsed); err != nil {
 			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
 		saved := s.saved[c.ID]
@@ -398,7 +398,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		var lastUsed sql.NullInt64
 		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
 			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
-			&chat.Project, &chat.ProjectPath, &chat.Pinned, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.AutoReview, &attachments, &mailbox, &lastUsed); err != nil {
+			&chat.Project, &chat.ProjectPath, &chat.PinNumber, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.AutoReview, &attachments, &mailbox, &lastUsed); err != nil {
 			return err
 		}
 		if lastUsed.Valid {
