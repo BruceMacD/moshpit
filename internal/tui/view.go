@@ -285,8 +285,11 @@ var compactLogo = [...]string{
 func (m model) sidebarWordmark() []string {
 	right := m.sidebarRight()
 	switch {
-	case right-3 < 19 || m.height < 12:
-		// Leave room for search and at least one chat.
+	case m.narrow() && m.height < 10:
+		// Keep Search, the selected chat and New chat reachable.
+		return nil
+	case right-3 < 19 || m.height < 12 || m.narrow() && m.height < 16:
+		// Reclaim space for chats when the mobile keyboard is open.
 		return []string{"MOSHPIT"}
 	case right-4 < 29:
 		return compactLogo[:]
@@ -295,8 +298,21 @@ func (m model) sidebarWordmark() []string {
 	}
 }
 
-func (m model) sidebarSearchY() int { return panePadding + len(m.sidebarWordmark()) + 1 }
-func (m model) sidebarListY() int   { return m.sidebarSearchY() + 2 }
+func (m model) sidebarSearchY() int {
+	if lines := len(m.sidebarWordmark()); lines > 0 {
+		return panePadding + lines + 1
+	}
+	return 0
+}
+
+func (m model) sidebarListY() int {
+	y := m.sidebarSearchY()
+	if m.narrow() && m.paneBottom()-(y+2) < mobileRowHeight {
+		// Give the gap below Search to the first chat on very short screens.
+		return y + 1
+	}
+	return y + 2
+}
 
 func (m model) sidebar(c *canvas) {
 	right := m.sidebarRight()
@@ -325,13 +341,14 @@ func (m model) sidebar(c *canvas) {
 		}
 	}
 	rows := m.sidebarRows()
-	if top := m.sidebarListY(); len(rows) == 0 && m.searchQuery != "" && top < m.paneBottom() {
+	if top := searchY + 2; len(rows) == 0 && m.searchQuery != "" && top < m.paneBottom() {
 		c.put(top, 2, "No matching chats", "muted", right-3, 0)
 	}
 	for _, row := range rows {
 		chat := m.chats[row.chatIndex]
+		y := row.titleY()
 		if row.header != "" {
-			c.put(row.y-2, 2, row.header, "muted", right-3, 0)
+			c.put(row.headerY, 2, row.header, "muted", right-3, 0)
 		}
 		item := *c
 		titleRole := "text"
@@ -363,22 +380,26 @@ func (m model) sidebar(c *canvas) {
 		}
 		title := m.displayTitle(&chat)
 		visible := fit(title, titleWidth, m.lowColor)
-		item.put(row.y, 0, "  "+mark+" "+visible, titleRole, right, 0)
-		if !m.lowColor && visible != "" && len(visible) < len(title) {
-			item.fadeTitle(row.y, 3+markWidth, ansi.StringWidth(visible))
+		if row.height > 1 {
+			item.put(y-1, 0, "", titleRole, right, 0)
+			item.put(y+1, 0, "", titleRole, right, 0)
 		}
-		item.put(row.y, 2, mark, "agent", markWidth, chat.Agent)
-		item.agentIcon(row.y, 1)
+		item.put(y, 0, "  "+mark+" "+visible, titleRole, right, 0)
+		if !m.lowColor && visible != "" && len(visible) < len(title) {
+			item.fadeTitle(y, 3+markWidth, ansi.StringWidth(visible))
+		}
+		item.put(y, 2, mark, "agent", markWidth, chat.Agent)
+		item.agentIcon(y, 1)
 		if shortcut != "" {
-			item.put(row.y, edge, shortcut, "muted", len(shortcut), 0)
+			item.put(y, edge, shortcut, "muted", len(shortcut), 0)
 		}
 		if chat.Loop != nil {
-			item.put(row.y, edge-5, "↻", "accent", 1, 0)
+			item.put(y, edge-5, "↻", "accent", 1, 0)
 		}
 		if filled {
-			item.progress(row.y, edge-3, filledFrame)
+			item.progress(y, edge-3, filledFrame)
 		} else if chat.Status == "working" {
-			item.progress(row.y, edge-3, m.spinner)
+			item.progress(y, edge-3, m.spinner)
 		}
 	}
 	if m.form.open {
@@ -485,7 +506,7 @@ func (m model) transcriptLines() []transcriptLine {
 	if chat.Approval != nil {
 		rows := m.composerHeight()
 		// Leave the composer and a little conversation visible on short screens.
-		key.previewRows = max(2, min(8, m.paneBottom()-transcriptTop-rows-4-m.attachmentHeight()))
+		key.previewRows = max(2, min(8, m.transcriptHeight()-rows-5-m.attachmentHeight()))
 	}
 	cache := m.lines
 	if cache == nil {
@@ -567,26 +588,46 @@ func (m model) mobileHeaderHeight() int {
 		const formHeader = 2 + 2*panePadding
 		return max(1, min(formHeader, m.height-7)) // Reserve six form rows and a notice.
 	}
-	return transcriptTop
+	return m.transcriptTop()
 }
 
-// mobileHeader returns the space beside the button for session details.
-func (m model) mobileHeader(c *canvas, title string) rect {
+func (m model) mobileFormHeader(c *canvas, title string) {
 	height := m.mobileHeaderHeight()
 	back := " ← Chats "
-	if m.form.open && (m.form.choosingProject() || m.form.previous != nil || m.focus == focusComposer || m.focus == focusChat) {
+	if m.form.choosingProject() || m.form.previous != nil || m.focus == focusComposer || m.focus == focusChat {
 		back = " ← Back "
 	}
 	y := min(panePadding, max(0, height-2))
 	width := ansi.StringWidth(back)
 	c.put(y, 1, back, "accent", width, 0)
-	side := rect{x: width + 2, y: y, width: max(0, m.width-width-4), height: 1}
 	if height == 1 {
-		c.put(y, side.x, fit(title, side.width, true), "title", side.width, 0)
+		room := max(0, m.width-width-4)
+		c.put(y, width+2, fit(title, room, true), "title", room, 0)
 	} else {
 		c.put(y+1, 2, fit(title, m.width-4, true), "title", max(0, m.width-4), 0)
 	}
-	return side
+}
+
+// Keep the label and model on the same row as the keyboard opens and closes.
+func (m model) allChatsButton(c *canvas) (width, titleY int) {
+	label := "← All chats"
+	if m.width < 28 { // Leave space for the icon and a short model name.
+		label = fittingHint(m.width-6, "← Chats", "←")
+	}
+	width = ansi.StringWidth(label) + 4
+	left, right := "[", "]"
+	titleY = 2
+	if m.transcriptTop() > 3 {
+		left, right = "│", "│"
+		border := strings.Repeat("─", width-2)
+		c.put(0, 1, "╭"+border+"╮", "accent", width, 0)
+		c.put(2, 1, "╰"+border+"╯", "accent", width, 0)
+		titleY = 3
+	}
+	c.put(1, 1, left, "accent", 1, 0)
+	c.put(1, 3, label, "title", width-4, 0)
+	c.put(1, width, right, "accent", 1, 0)
+	return width, titleY
 }
 
 func timeAgo(elapsed time.Duration) string {
@@ -630,20 +671,21 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	title := fit(m.displayTitle(&chat), titleWidth, true)
 	y := 2
 	if m.narrow() {
-		side := m.mobileHeader(c, title)
-		titleY = side.y + 1
-		if markWidth+ansi.StringWidth(modelLabel) > side.width {
+		var buttonWidth int
+		buttonWidth, titleY = m.allChatsButton(c)
+		room := max(0, right-buttonWidth-2)
+		if markWidth+ansi.StringWidth(modelLabel) > room {
 			modelLabel = modelName
 		}
-		width = min(side.width, markWidth+ansi.StringWidth(modelLabel))
-		x, y = side.x+side.width-width, side.y
-	} else {
-		c.put(titleY, x, title, "title", titleWidth, 0)
+		width = min(room, markWidth+ansi.StringWidth(modelLabel))
+		y = 1
 	}
+	c.put(titleY, x, title, "title", titleWidth, 0)
 	if age != "" {
 		c.put(titleY, right-len(age), age, "metadata", len(age), 0)
 	}
 	if width > markWidth {
+		x = right - width
 		c.put(y, x, agent.Mark, "agent", markWidth, chat.Agent)
 		c.agentIcon(y, x)
 		c.put(y, x+markWidth, fit(modelLabel, width-markWidth, true), "metadata", width-markWidth, 0)
@@ -662,7 +704,7 @@ func (m model) transcript(c *canvas) {
 	if m.chat().Approval != nil {
 		fadeUntil -= min(len(m.lines.approval), m.lines.key.previewRows)
 	}
-	end := min(len(lines), scroll+max(0, m.paneBottom()-transcriptTop+1))
+	end := min(len(lines), scroll+m.transcriptHeight())
 	// Trailing padding or a hidden composer alone isn't more transcript.
 	more := !m.lowColor && slices.ContainsFunc(lines[end:], func(l transcriptLine) bool { return l.text != "" || l.image != nil })
 	edge := [...]uint8{100, 65, 30}
@@ -671,8 +713,9 @@ func (m model) transcript(c *canvas) {
 		edge[0] = 65
 	}
 	body := *c
+	top := m.transcriptTop()
 	for i := scroll; i < end; i++ {
-		y := transcriptTop + i - scroll
+		y := top + i - scroll
 		body.fade = 0
 		if !m.lowColor && scroll > 0 && i-scroll < len(edge) && i < fadeUntil {
 			body.fade = edge[i-scroll]
@@ -695,8 +738,19 @@ func (m model) transcript(c *canvas) {
 	}
 }
 
-// transcriptTop is the first screen row of the scrolling conversation body.
-const transcriptTop = 3
+// The mobile button, title and bottom padding take five rows. Drop the
+// padding, then collapse the button, to leave six rows when the keyboard opens.
+func (m model) transcriptTop() int {
+	if !m.narrow() {
+		return 3
+	}
+	const minBodyRows = 6
+	return max(3, min(5, m.paneBottom()+1-minBodyRows))
+}
+
+func (m model) transcriptHeight() int {
+	return max(0, m.paneBottom()+1-m.transcriptTop())
+}
 
 // Both panes have the same inset from the top edge and the footer.
 const panePadding = 1
@@ -765,11 +819,11 @@ func (m model) composer(c *canvas) {
 	margin, inner := m.conversationLayout()
 	draft := m.composerLayout()
 	top := draft.y - 1
-	bottom := m.paneBottom()
+	bodyTop, bottom := m.transcriptTop(), m.paneBottom()
 	if top-1-m.attachmentHeight() > bottom {
 		return
 	}
-	if status := top - 1 - m.attachmentHeight(); status >= transcriptTop {
+	if status := top - 1 - m.attachmentHeight(); status >= bodyTop {
 		m.runStatus(c, status, x+margin, inner)
 	}
 	for _, card := range m.attachmentCards() {
@@ -778,7 +832,7 @@ func (m model) composer(c *canvas) {
 	role, muted := "text", "muted"
 	if m.focus == focusComposer {
 		role, muted = "input", "inputMuted"
-		if top >= transcriptTop && top <= bottom {
+		if top >= bodyTop && top <= bottom {
 			c.put(top, x, "", role, m.width-x, 0)
 		}
 	}
@@ -798,7 +852,7 @@ func (m model) composer(c *canvas) {
 	if y := draft.y + len(draft.rows); m.focus == focusComposer && y <= bottom {
 		c.put(y, x, "", role, m.width-x, 0)
 	}
-	if draft.cursorY < transcriptTop || draft.cursorY > bottom {
+	if draft.cursorY < bodyTop || draft.cursorY > bottom {
 		return
 	}
 	c.inputX, c.inputY, c.hasInput = draft.cursorX, draft.cursorY, true
@@ -861,7 +915,7 @@ type chatScroll struct {
 // once the first line reaches the header or a pending approval.
 func (m model) scrollPosition() chatScroll {
 	c, rows := m.chat(), m.draftRows()
-	viewport := max(1, m.paneBottom()-transcriptTop+1)
+	viewport := max(1, m.transcriptHeight())
 	leading := 2 + m.attachmentHeight() // Activity, cards and top padding.
 	start := len(m.transcriptLines()) + leading
 	preview := 0
@@ -874,7 +928,13 @@ func (m model) scrollPosition() chatScroll {
 		keep = min(viewport-1, preview+leading)
 	}
 	bottom := start + len(rows)
-	if preview+leading+len(rows) < viewport {
+	// On short phones, use the bottom padding for the last reply line
+	// and its trailing spacer before scrolling the reply out of view.
+	reserve := preview
+	if m.narrow() {
+		reserve = max(reserve, 2)
+	}
+	if reserve+leading+len(rows) < viewport {
 		bottom++
 	}
 	maximum := max(0, bottom-viewport)
@@ -884,7 +944,7 @@ func (m model) scrollPosition() chatScroll {
 	if first > 0 && m.focus == focusComposer && c.Scroll == session.Latest {
 		first = min(first, max(0, c.cursorRow(rows)-(viewport-keep)/2))
 	}
-	return chatScroll{offset: offset, first: first, inputY: transcriptTop + start - offset, maximum: maximum}
+	return chatScroll{offset: offset, first: first, inputY: m.transcriptTop() + start - offset, maximum: maximum}
 }
 
 func reviewMode(auto bool) string {

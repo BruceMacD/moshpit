@@ -105,7 +105,7 @@ type imageBlock struct {
 }
 
 func (m model) imageRows() int {
-	return min(24, max(1, (m.paneBottom()-transcriptTop-4)*2/3))
+	return min(24, max(1, (m.transcriptHeight()-5)*2/3))
 }
 
 func imageCells(size, cell image.Point, width, rows int) image.Point {
@@ -179,7 +179,7 @@ func (m *model) finishImage(msg imageLoaded) tea.Cmd {
 func (m model) visibleLines() []transcriptLine {
 	lines := m.transcriptLines()
 	start := min(len(lines), m.scrollOffset())
-	return lines[start:min(len(lines), start+max(0, m.paneBottom()-transcriptTop+1))]
+	return lines[start:min(len(lines), start+m.transcriptHeight())]
 }
 
 func (m *model) loadVisibleImage() tea.Cmd {

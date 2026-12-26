@@ -81,6 +81,18 @@ func TestApprovalNarrowAndRemoteDecision(t *testing.T) {
 	}
 }
 
+func TestNarrowApprovalHeaderReturnsToChats(t *testing.T) {
+	m := resized(approvalModel(), 32, 16)
+	press(&m, "ctrl+o")
+	if m.review == nil || !strings.Contains(plainRows(m)[5], "Run this command?") {
+		t.Fatal("approval text should start below the header")
+	}
+	click(&m, 6, 1)
+	if m.review != nil || m.focus != focusSidebar || m.chat().Draft != "draft" || m.chat().Approval == nil || len(m.outbox) != 0 {
+		t.Fatal("All chats should leave the approval pending and the draft intact")
+	}
+}
+
 func TestApprovalControlCharacters(t *testing.T) {
 	m := approvalModel()
 	m.chat().Approval.Text = "echo first\x1b[2J\necho second\rend"

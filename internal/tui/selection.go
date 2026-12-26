@@ -136,8 +136,9 @@ func (m model) selectionWraps() map[int]softWrap {
 	x := m.conversationX() + margin
 	lines, scroll := m.transcriptLines(), m.scrollOffset()
 	wraps := make(map[int]softWrap)
-	for y := transcriptTop + 1; y <= m.paneBottom(); y++ {
-		i := scroll + y - transcriptTop
+	top := m.transcriptTop()
+	for y := top + 1; y <= m.paneBottom(); y++ {
+		i := scroll + y - top
 		if i >= len(lines) {
 			break
 		}

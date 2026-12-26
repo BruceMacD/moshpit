@@ -267,11 +267,11 @@ func (m model) completionLayout() pickerLayout {
 	margin, width := m.conversationLayout()
 	y := m.composerInputY()
 	top, bottom := y-2, y+m.composerHeight()+1
-	if top <= transcriptTop && bottom > m.paneBottom() {
+	if top <= m.transcriptTop() && bottom > m.paneBottom() {
 		cursor := m.composerLayout().cursorY
 		top, bottom = cursor, cursor+1
 	}
-	above, below := top-transcriptTop, m.paneBottom()-bottom+1
+	above, below := top-m.transcriptTop(), m.paneBottom()-bottom+1
 	rows := min(len(s.matches), max(0, above, below))
 	if s.slash {
 		rows = min(10, rows)

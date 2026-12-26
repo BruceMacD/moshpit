@@ -14,15 +14,15 @@ func TestTranscriptFadesOnlyClippedEdges(t *testing.T) {
 	m.focus = focusChat
 	m.chat().Messages = []session.Message{{Role: "agent", Text: "```go\n" + strings.Repeat("const x = 0\n", 30) + "```"}}
 	x, _ := m.codeBounds()
-	bottom := m.paneBottom()
+	top, bottom := m.transcriptTop(), m.paneBottom()
 	full := color.RGBAModel.Convert(m.theme.colors.Syntax.Keyword).(color.RGBA)
 	frame := func(scroll int, hideTop, hideBottom bool) func(int) color.RGBA {
 		m.chat().Scroll = scroll
 		screen := uv.NewScreenBuffer(m.width, m.height)
 		uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
-		for y := transcriptTop; y <= bottom; y++ {
+		for y := top; y <= bottom; y++ {
 			hidden := screen.CellAt(x, y).Style.Attrs&uv.AttrConceal != 0
-			want := (y == transcriptTop && hideTop) || (y == bottom && hideBottom)
+			want := (y == top && hideTop) || (y == bottom && hideBottom)
 			if hidden != want {
 				t.Fatalf("scroll %d row %d: concealed = %t, want %t", scroll, y, hidden, want)
 			}
@@ -37,27 +37,27 @@ func TestTranscriptFadesOnlyClippedEdges(t *testing.T) {
 		}
 	}
 	atStart := frame(0, false, true)
-	if atStart(transcriptTop+1) != full || atStart(bottom) == full {
+	if atStart(top+1) != full || atStart(bottom) == full {
 		t.Fatal("only the bottom edge should fade at the start")
 	}
 	middle := frame(3, true, true)
 	for i := range 3 {
-		fg := middle(transcriptTop + i)
-		if fg != middle(bottom-i) || fg.R >= middle(transcriptTop+i+1).R {
+		fg := middle(top + i)
+		if fg != middle(bottom-i) || fg.R >= middle(top+i+1).R {
 			t.Fatalf("expected matching gradients toward both clipped edges at depth %d", i)
 		}
 	}
-	if middle(transcriptTop+3) != full || middle(bottom-3) != full {
+	if middle(top+3) != full || middle(bottom-3) != full {
 		t.Fatal("fade extended past three rows")
 	}
 	// The closing fence is on the last visible row; only padding follows.
-	last := frame(len(m.transcriptLines())-(bottom-transcriptTop+1)-1, true, false)
-	if last(bottom-1) != full || last(transcriptTop) == full {
+	last := frame(len(m.transcriptLines())-(bottom-top+1)-1, true, false)
+	if last(bottom-1) != full || last(top) == full {
 		t.Fatal("trailing blank row should not dim the end of the reply")
 	}
 	m.lowColor = true
 	plain := frame(3, false, false)
-	if plain(transcriptTop) != full || plain(bottom) != full {
+	if plain(top) != full || plain(bottom) != full {
 		t.Fatal("low-color terminal should keep full contrast")
 	}
 }

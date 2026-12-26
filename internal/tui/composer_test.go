@@ -11,7 +11,7 @@ import (
 func TestComposerGrowsToFillPane(t *testing.T) {
 	m := resized(testModel(), 24, 18)
 	m.openSelectedChat()
-	height := m.paneBottom() - transcriptTop + 1
+	height := m.transcriptHeight()
 	width := m.composerWidth()
 	pasteDraft(&m, strings.Repeat("a", width-1))
 	for n := 1; n <= height; n++ {
@@ -23,7 +23,7 @@ func TestComposerGrowsToFillPane(t *testing.T) {
 			t.Fatalf("lost part of a %d-row draft: %+v", n, layout)
 		}
 	}
-	if m.composerInputY() != transcriptTop || m.View().Cursor.Y != m.paneBottom() {
+	if m.composerInputY() != m.transcriptTop() || m.View().Cursor.Y != m.paneBottom() {
 		t.Fatal("draft should occupy the whole pane before any text scrolls off")
 	}
 	press(&m, "x")
@@ -39,17 +39,17 @@ func TestComposerGrowsToFillPane(t *testing.T) {
 func TestScrollBackThroughDraft(t *testing.T) {
 	m := resized(testModel(), 32, 16)
 	m.openSelectedChat()
-	height := m.paneBottom() - transcriptTop + 1
+	top, height := m.transcriptTop(), m.transcriptHeight()
 	m.chat().insert("first\n" + strings.Repeat("middle\n", height) + "last")
 	x := m.composerInputX()
 	next, _ := m.Update(tea.MouseWheelMsg{X: x, Y: m.paneBottom(), Button: tea.MouseWheelUp})
 	m = next.(model)
-	if got := strings.TrimSpace(plainRows(m)[transcriptTop]); got != "first" {
+	if got := strings.TrimSpace(plainRows(m)[top]); got != "first" {
 		t.Fatalf("wheel skipped the start of the draft: %q", got)
 	}
-	click(&m, x+2, transcriptTop)
+	click(&m, x+2, top)
 	press(&m, "!")
-	if !strings.HasPrefix(m.chat().Draft, "fi!rst\n") || m.View().Cursor.Y != transcriptTop {
+	if !strings.HasPrefix(m.chat().Draft, "fi!rst\n") || m.View().Cursor.Y != top {
 		t.Fatal("editing the first line jumped to the end of the draft")
 	}
 	press(&m, "ctrl+e")
@@ -70,7 +70,7 @@ func TestLongDraftLeavesRoomForControls(t *testing.T) {
 	press(&m, "$")
 	m.apply(skillResults(m.chat().ID))
 	menu := m.completionLayout()
-	if menu.rows == 0 || menu.y < transcriptTop || menu.y+menu.rows > m.View().Cursor.Y ||
+	if menu.rows == 0 || menu.y < m.transcriptTop() || menu.y+menu.rows > m.View().Cursor.Y ||
 		!strings.Contains(plainRows(m)[menu.y], "$code-review") {
 		t.Fatalf("skill menu missing or covering cursor: %+v", menu)
 	}
@@ -144,7 +144,7 @@ func TestComposerWrapWideGraphemesAndLongTokens(t *testing.T) {
 	pasteDraft(&m, strings.Repeat("a", 16*12)+"end")
 	for i := 12; i >= 0; i-- {
 		if cursor := m.View().Cursor; cursor == nil || cursor.X != m.composerInputX()+3 ||
-			cursor.Y < transcriptTop || cursor.Y > m.paneBottom() || m.chat().Cursor != 16*i+3 {
+			cursor.Y < m.transcriptTop() || cursor.Y > m.paneBottom() || m.chat().Cursor != 16*i+3 {
 			t.Fatalf("cursor lost on wrapped row %d: %+v, byte %d", i, cursor, m.chat().Cursor)
 		}
 		press(&m, "up")

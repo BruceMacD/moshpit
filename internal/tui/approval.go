@@ -42,9 +42,9 @@ func (m *model) handleApprovalKey(key string) bool {
 		case "down", "j":
 			m.scrollReview(1)
 		case "pgup":
-			m.scrollReview(-max(1, m.paneBottom()-transcriptTop-1))
+			m.scrollReview(-max(1, m.transcriptHeight()-2))
 		case "pgdown":
-			m.scrollReview(max(1, m.paneBottom()-transcriptTop-1))
+			m.scrollReview(max(1, m.transcriptHeight()-2))
 		case "home":
 			m.review.scroll = 0
 		case "end":
@@ -117,7 +117,7 @@ func (m model) reviewPage() ([]transcriptLine, int) {
 	// The inline preview and full view share the same cached, wrapped rows.
 	m.transcriptLines()
 	lines := m.lines.approval
-	page := max(1, m.paneBottom()-transcriptTop)
+	page := max(1, m.transcriptHeight()-1) // Reserve the bottom line for the scroll hint.
 	return lines, max(0, len(lines)-page)
 }
 
@@ -132,9 +132,10 @@ func (m model) approvalView(c *canvas) {
 	m.transcriptHeader(c, x, width)
 	lines, last := m.reviewPage()
 	start := min(last, m.review.scroll)
-	end := min(len(lines), start+max(0, m.paneBottom()-transcriptTop))
+	top := m.transcriptTop()
+	end := min(len(lines), start+max(0, m.transcriptHeight()-1))
 	for i, line := range lines[start:end] {
-		c.put(transcriptTop+i, x, line.text, line.role, width, 0, line.spans...)
+		c.put(top+i, x, line.text, line.role, width, 0, line.spans...)
 	}
 	hint := "Esc Back"
 	if last > 0 {

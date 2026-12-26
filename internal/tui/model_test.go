@@ -733,20 +733,94 @@ func TestPinnedChatsLeadIdleChats(t *testing.T) {
 }
 
 func TestSidebarSeparatesPinnedAndRecentSections(t *testing.T) {
-	m := resized(testModel(), 44, 24)
+	m := resized(testModel(), 44, 28)
 	m.chats[0].Status = "done"
 	m.chats[1].Unread = false
 	rows := plainRows(m)
 	// Check the rendered sidebar, including the space around each heading.
 	want := []string{
-		sidebarLogo[2], "", "/ Search chats", "", "PINNED", "",
-		m.chats[0].Title, "", "RECENT", "", m.chats[3].Title, m.chats[2].Title,
+		sidebarLogo[2], "", "/ Search chats", "", "", "PINNED", "", "",
+		m.chats[0].Title, "", "", "RECENT", "", "", m.chats[3].Title, "", "", m.chats[2].Title,
 	}
 	for i, text := range want {
 		row := rows[panePadding+len(sidebarLogo)-1+i]
 		if !strings.Contains(row, text) || (text == "" && strings.TrimSpace(row) != "") {
 			t.Fatalf("expected %q on sidebar row %d:\n%s", text, i, strings.Join(rows, "\n"))
 		}
+	}
+}
+
+func TestSidebarHeadingSpacing(t *testing.T) {
+	for _, size := range []struct{ width, height, gap int }{
+		{44, 28, 3}, {44, 13, 2}, {narrowWidth, 24, 2},
+	} {
+		m := resized(testModel(), size.width, size.height)
+		for i, heading := range []string{"PINNED", "RECENT"} {
+			m.selected = i // Scroll the second section into view on short screens.
+			screen := plainRows(m)
+			y := -1
+			for _, row := range m.sidebarRows() {
+				if row.chatIndex == i {
+					y = row.titleY() - size.gap
+				}
+			}
+			if y < 0 || !strings.Contains(screen[y], heading) {
+				t.Fatalf("expected %s %d lines above the title at %dx%d:\n%s", heading, size.gap, size.width, size.height, strings.Join(screen, "\n"))
+			}
+			if size.gap == 3 {
+				for _, line := range []int{y - 1, y, y + 1} {
+					click(&m, 5, line)
+					if m.focus != focusSidebar || m.selected != i {
+						t.Fatalf("tap on %s at row %d opened a chat", heading, line)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestMobileSidebarTapTargets(t *testing.T) {
+	m := resized(testModel(), narrowWidth-1, 28)
+	m.chats[1].PinNumber = 2
+	for _, query := range []string{"", "test/model"} {
+		if query != "" {
+			m.openSearch()
+		}
+		m.searchQuery = query
+		m.ensureVisibleSelection()
+		rows := m.sidebarRows()
+		screen := plainRows(m)
+		if len(rows) != len(m.visibleChats()) {
+			t.Fatalf("missing rows for %q: %+v", query, rows)
+		}
+		for i, row := range rows {
+			if row.height != 3 || i > 0 && row.header == "" && row.y-rows[i-1].y != 3 {
+				t.Fatalf("expected three lines per mobile chat: %+v", rows)
+			}
+			if !strings.Contains(screen[row.y+1], m.chats[row.chatIndex].Title) || strings.TrimSpace(screen[row.y]+screen[row.y+2]) != "" {
+				t.Fatalf("expected the title centered in row %d:\n%s", row.y, strings.Join(screen, "\n"))
+			}
+			for _, x := range []int{0, m.width / 2, m.width - 1} {
+				for _, y := range []int{row.y, row.y + 1, row.y + 2} {
+					tapped := m
+					tapped.chats = slices.Clone(m.chats)
+					click(&tapped, x, y)
+					if tapped.focus != focusComposer || tapped.selected != row.chatIndex || tapped.searchQuery != "" {
+						t.Fatalf("tap (%d, %d) selected %d, want %d in composer", x, y, tapped.selected, row.chatIndex)
+					}
+				}
+			}
+		}
+	}
+	m.searchQuery = ""
+	click(&m, m.width-1, m.sidebarSearchY()+1)
+	if m.focus != focusSearch {
+		t.Fatal("search padding did not open search")
+	}
+	press(&m, "esc")
+	click(&m, 0, m.paneBottom()+1)
+	if !m.form.open {
+		t.Fatal("new chat padding did not open session setup")
 	}
 }
 
@@ -758,7 +832,7 @@ func TestSidebarSearchSpacing(t *testing.T) {
 		rows := plainRows(m)
 		y := m.sidebarSearchY()
 		if !strings.Contains(rows[y], "Search chats") || strings.TrimSpace(rows[y-2]) == "" ||
-			strings.TrimSpace(rows[y-1]+rows[y+1]) != "" || !strings.Contains(rows[y+2], "Fix the") {
+			strings.TrimSpace(rows[y-1]+rows[y+1]) != "" || !strings.Contains(rows[m.sidebarListY()+1], "Fix the") {
 			t.Fatalf("uneven search spacing at %v:\n%s", size, strings.Join(rows, "\n"))
 		}
 		click(&m, 5, y)
@@ -993,11 +1067,11 @@ func TestPaneBackgrounds(t *testing.T) {
 	inputY := m.composerInputY()
 	for x := divider + 2; x < m.width-1; x++ {
 		for dy := -1; dy <= 1; dy++ {
-			check(x, transcriptTop+1+dy, color.RGBA{22, 26, 32, 255})
+			check(x, m.transcriptTop()+1+dy, color.RGBA{22, 26, 32, 255})
 			check(x, inputY+dy, m.theme.colors.Input)
 		}
 		check(x, inputY-2, nil)
-		check(x, transcriptTop+3, nil)
+		check(x, m.transcriptTop()+3, nil)
 	}
 	for x := range m.width {
 		if bg := screen.CellAt(x, m.statusY()).Style.Bg; bg != nil {
@@ -1023,7 +1097,7 @@ func TestTerminalBackgroundRetintsCachedUserMessage(t *testing.T) {
 			continue
 		}
 		for x := m.conversationX() + 1; x < m.width-1; x++ {
-			got := screen.CellAt(x, transcriptTop+i).Style.Bg
+			got := screen.CellAt(x, m.transcriptTop()+i).Style.Bg
 			if line.text != "Response" {
 				if got == nil || color.RGBAModel.Convert(got) != (color.RGBA{39, 48, 58, 255}) {
 					t.Fatalf("message %q at column %d has background %v", line.text, x, got)
@@ -1106,7 +1180,7 @@ func TestComposerStatusAndClearInput(t *testing.T) {
 	if !strings.Contains(rows[2], "Claude  /  Sonnet 4.6") {
 		t.Fatalf("missing model in chat header: %q", rows[2])
 	}
-	for y := transcriptTop; y <= m.paneBottom(); y++ {
+	for y := m.transcriptTop(); y <= m.paneBottom(); y++ {
 		got := strings.TrimSpace(ansi.Cut(rows[y], m.conversationX()+1, m.width-1))
 		want := ""
 		if y == m.composerInputY() {
@@ -1237,7 +1311,7 @@ func TestChatLastUse(t *testing.T) {
 		m = resized(m, w, 30)
 		row := panePadding
 		if m.narrow() {
-			row++
+			row = 3
 		}
 		line := plainRows(m)[row]
 		margin, _ := m.conversationLayout()
@@ -1355,7 +1429,7 @@ func TestComposerMultilineViewport(t *testing.T) {
 	check := func(column int) {
 		t.Helper()
 		cursor := m.View().Cursor
-		if cursor == nil || cursor.X != x+column || cursor.Y < transcriptTop || cursor.Y > m.paneBottom() {
+		if cursor == nil || cursor.X != x+column || cursor.Y < m.transcriptTop() || cursor.Y > m.paneBottom() {
 			t.Fatalf("expected visible cursor at column %d, got %+v", column, cursor)
 		}
 	}
@@ -1540,7 +1614,7 @@ func plainRows(m model) []string {
 }
 
 func TestNarrowLayoutShowsOnePane(t *testing.T) {
-	m := resized(testModel(), 44, 24)
+	m := resized(testModel(), 44, 28)
 	m.chat().Status = "ready"
 	m.sidebarWidth = 34
 	rows := strings.Join(plainRows(m), "\n")
@@ -1553,7 +1627,9 @@ func TestNarrowLayoutShowsOnePane(t *testing.T) {
 	if strings.Contains(rows, "Search chats") || !strings.Contains(rows, "Message…") {
 		t.Fatalf("narrow conversation is not shown alone:\n%s", rows)
 	}
-	if !strings.Contains(conversation[1], "← Chats") || !strings.Contains(conversation[1], "Codex") || !strings.Contains(conversation[2], m.chat().Title) {
+	if !strings.Contains(conversation[0], "╭─────────────╮") || !strings.Contains(conversation[2], "╰─────────────╯") ||
+		!strings.Contains(conversation[1], "│ ← All chats │") || !strings.Contains(conversation[1], "Codex  /  gpt-test") ||
+		!strings.Contains(conversation[3], m.chat().Title) || strings.TrimSpace(conversation[4]) != "" {
 		t.Fatalf("missing navigation or session details:\n%s", rows)
 	}
 	cursor := m.View().Cursor
@@ -1590,25 +1666,59 @@ func TestSidebarRightArrowOnlyOpensChatInWideLayout(t *testing.T) {
 	}
 }
 
-func TestNarrowSessionHeaderReturnsToChats(t *testing.T) {
-	m := resized(testModel(), 32, 14)
+func TestNarrowChatHeaderOnResize(t *testing.T) {
+	m := testModel()
+	m.openSelectedChat()
+	m.chat().Title, m.chat().Model = "Auth", "gpt-5.5"
+	m.chat().Messages = []session.Message{{Role: "agent", Text: "First reply"}}
 	m.chat().insert("unfinished")
-	m.chat().Scroll = 1
-	for _, from := range []focus{focusChat, focusComposer} {
-		for y := range transcriptTop {
-			for _, x := range []int{0, m.width / 2, m.width - 1} {
-				m.focus = from
-				click(&m, x, y)
-				if m.focus != focusSidebar || m.chat().Draft != "unfinished" || m.chat().Scroll != 1 {
-					t.Fatalf("tap at (%d, %d) from %v did not return to chats with draft and scroll intact", x, y, from)
+	for _, size := range []struct {
+		width, height, header, title int
+		button                       string
+	}{
+		{32, 28, 5, 3, "│ ← All chats │"},
+		{32, 13, 5, 3, "│ ← All chats │"},
+		{32, 12, 4, 3, "│ ← All chats │"},
+		{32, 11, 3, 2, "[ ← All chats ]"},
+		{24, 10, 3, 2, "[ ← Chats ]"},
+		{24, 18, 5, 3, "│ ← Chats │"},
+		{32, 28, 5, 3, "│ ← All chats │"},
+	} {
+		m = resized(m, size.width, size.height)
+		rows := plainRows(m)
+		if m.mobileHeaderHeight() != size.header || !strings.Contains(rows[1], size.button) || !strings.Contains(rows[1], "gpt-5.5") ||
+			strings.TrimSpace(rows[size.title]) != "Auth" || strings.TrimSpace(rows[size.header]) != "First reply" {
+			t.Fatalf("misplaced header or reply at %dx%d:\n%s", m.width, m.height, strings.Join(rows, "\n"))
+		}
+		cursor := m.View().Cursor
+		if cursor == nil || cursor.Y <= size.header || cursor.Y > m.paneBottom() || strings.TrimSpace(rows[cursor.Y]) != "unfinished" {
+			t.Fatalf("draft hidden at height %d:\n%s", m.height, strings.Join(rows, "\n"))
+		}
+	}
+}
+
+func TestNarrowSessionHeaderReturnsToChats(t *testing.T) {
+	m := testModel()
+	m.chat().insert("unfinished")
+	for _, size := range []struct{ height, header int }{{28, 5}, {12, 4}, {10, 3}} {
+		m = resized(m, 32, size.height)
+		m.chat().Scroll = 1
+		for _, from := range []focus{focusChat, focusComposer} {
+			for y := range size.header {
+				for _, x := range []int{0, 7, m.width / 2, m.width - 1} {
+					m.focus = from
+					click(&m, x, y)
+					if m.focus != focusSidebar || m.chat().Draft != "unfinished" || m.chat().Scroll != 1 {
+						t.Fatalf("tap at (%d, %d) from %v at height %d did not return to chats with draft and scroll intact", x, y, from, m.height)
+					}
 				}
 			}
 		}
-	}
-	m.focus = focusChat
-	click(&m, 2, transcriptTop)
-	if m.focus != focusComposer {
-		t.Fatal("the back target covered the first message row")
+		m.focus = focusChat
+		click(&m, 2, size.header)
+		if m.focus != focusComposer {
+			t.Fatal("the back target covered the first message row")
+		}
 	}
 }
 
@@ -1703,22 +1813,30 @@ func TestComposerStaysVisibleOnShortTerminal(t *testing.T) {
 }
 
 func TestSidebarKeepsSelectionVisible(t *testing.T) {
-	for height := 10; height <= 24; height++ {
+	for height := 7; height <= 24; height++ {
 		m := resized(testModel(), 40, height)
 		m.selected = m.visibleChats()[0]
 		for range m.chats {
 			rows := m.sidebarRows()
-			found := false
+			selected := -1
 			for _, row := range rows {
-				found = found || row.chatIndex == m.selected
+				if row.chatIndex == m.selected {
+					selected = row.y
+				}
 			}
-			if !found {
-				t.Fatalf("height %d hid selected chat %d", height, m.selected)
+			if selected < m.sidebarListY() || selected+2 >= m.paneBottom() {
+				t.Fatalf("height %d clipped selected chat %d at %d", height, m.selected, selected)
+			}
+			canvas := m.renderCanvas()
+			for y, line := range canvas.rows {
+				highlight := y >= selected && y <= selected+2
+				if (m.theme.styles[line[m.width-1].style].key.bg == selectionBG) != highlight {
+					t.Fatalf("height %d incorrect highlight at %d for chat at %d", height, y, selected)
+				}
 			}
 			screen := plainRows(m)
-			y := m.sidebarSearchY()
-			if strings.TrimSpace(screen[y+1]) != "" || strings.TrimSpace(screen[y+2]) == "" {
-				t.Fatalf("uneven gap after scrolling at height %d:\n%s", height, strings.Join(screen, "\n"))
+			if !strings.Contains(screen[selected+1], m.chat().Title) || strings.TrimSpace(screen[selected]+screen[selected+2]) != "" {
+				t.Fatalf("off-center selection at height %d:\n%s", height, strings.Join(screen, "\n"))
 			}
 			press(&m, "j")
 		}

@@ -109,11 +109,16 @@ type model struct {
 	trueColor       bool
 }
 
+const mobileRowHeight = 3 // Center chat titles and section headings between blank lines.
+
 type sidebarRow struct {
+	rect
 	chatIndex int
-	y         int
 	header    string
+	headerY   int
 }
+
+func (r sidebarRow) titleY() int { return r.y + r.height/2 }
 
 const (
 	glowDuration = 440 * time.Millisecond
@@ -1008,10 +1013,28 @@ func (m model) runningCount() int {
 	return count
 }
 
+// Search and New chat use the space next to the list for their tap targets.
+func (m model) sidebarAction(y int) rect {
+	height := 1
+	if m.narrow() {
+		height = 2
+	}
+	return rect{0, y, m.sidebarRight(), height}
+}
+
 func (m model) sidebarRows() []sidebarRow {
 	visible := m.visibleChats()
 	all := make([]sidebarRow, 0, len(visible))
 	top := m.sidebarListY()
+	available := m.paneBottom() - top
+	height, headerRows := 1, 2
+	if m.narrow() && available >= mobileRowHeight {
+		height, headerRows = mobileRowHeight, mobileRowHeight
+		if available < height+headerRows {
+			// Keep the heading when only its label and one chat fit.
+			headerRows = 1
+		}
+	}
 	y := top
 	wasPinned := false
 	selectedY := 0
@@ -1024,20 +1047,21 @@ func (m model) sidebarRows() []sidebarRow {
 			} else {
 				header = "RECENT"
 			}
-			if position > 0 {
+			if position > 0 && height == 1 {
 				y++
 			}
-			y += 2 // Heading and a blank row before the first title.
+			y += headerRows
 		}
-		all = append(all, sidebarRow{chatIndex: index, y: y, header: header})
+		item := rect{0, y, m.sidebarRight(), height}
+		all = append(all, sidebarRow{rect: item, chatIndex: index, header: header})
 		if index == m.selected {
 			selectedY = y
 		}
 		wasPinned = pinned
-		y++
+		y += item.height
 	}
-	// Leave space above New chat, scrolling to keep the selection visible.
-	last := m.paneBottom() - 2
+	// Scroll whole rows, including both sides of the highlight.
+	last := m.paneBottom() - max(2, height)
 	if last < top { // Give the last blank row to the chat if needed.
 		last++
 	}
@@ -1047,7 +1071,7 @@ func (m model) sidebarRows() []sidebarRow {
 		if row.y-offset < top {
 			continue
 		}
-		if row.y-2-offset < top {
+		if row.y-headerRows-offset < top {
 			row.header = ""
 		}
 		// Scroll by whole rows so a clipped chat or heading never leaves
@@ -1055,12 +1079,15 @@ func (m model) sidebarRows() []sidebarRow {
 		if len(rows) == 0 {
 			offset = row.y - top
 			if row.header != "" {
-				offset -= 2
+				offset -= headerRows
 			}
 		}
 		row.y -= offset
 		if row.y > last {
 			break
+		}
+		if row.header != "" {
+			row.headerY = row.y - 1 - headerRows/2
 		}
 		rows = append(rows, row)
 	}
@@ -1084,6 +1111,11 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 		return
 	}
 	if m.handleDialogClick(mouse) {
+		return
+	}
+	if m.showConversation() && mouse.Y < m.mobileHeaderHeight() {
+		m.review, m.completion = nil, nil
+		m.focus = focusSidebar
 		return
 	}
 	if m.review != nil {
@@ -1119,14 +1151,14 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 }
 
 func (m *model) handleSidebarClick(mouse tea.Mouse) {
-	if mouse.Y == m.sidebarSearchY() {
+	if mouse.Y < m.sidebarListY() && m.sidebarAction(m.sidebarSearchY()).contains(mouse.X, mouse.Y) {
 		m.form, m.notice = sessionForm{}, ""
 		m.focus = focusSidebar
 		m.openSearch()
 		return
 	}
 	for _, row := range m.sidebarRows() {
-		if mouse.Y == row.y {
+		if row.contains(mouse.X, mouse.Y) {
 			m.form, m.notice = sessionForm{}, ""
 			m.selected = row.chatIndex
 			m.searchQuery = ""
@@ -1141,7 +1173,7 @@ func (m *model) handleSidebarClick(mouse tea.Mouse) {
 		return
 	}
 	m.focus = focusSidebar
-	if mouse.Y == m.paneBottom() {
+	if m.sidebarAction(m.paneBottom()).contains(mouse.X, mouse.Y) {
 		m.openForm()
 	}
 }
@@ -1149,10 +1181,6 @@ func (m *model) handleSidebarClick(mouse tea.Mouse) {
 func (m *model) handleConversationClick(mouse tea.Mouse) {
 	if m.focus == focusSearch {
 		m.closeSearch()
-	}
-	if mouse.Y < m.mobileHeaderHeight() {
-		m.focus = focusSidebar
-		return
 	}
 	// Any click in the conversation focuses the input. Keep the reading
 	// position unless the input is scrolled out of view.
@@ -1174,7 +1202,7 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 	if offset := layout.offset(mouse.X, mouse.Y); offset >= 0 {
 		row := layout.rows[mouse.Y-layout.y]
 		m.chat().Cursor = m.chat().snap(min(row.last, offset), true)
-	} else if layout.cursorY < transcriptTop || layout.cursorY > m.paneBottom() {
+	} else if layout.cursorY < m.transcriptTop() || layout.cursorY > m.paneBottom() {
 		m.chat().Scroll = session.Latest
 	}
 }
