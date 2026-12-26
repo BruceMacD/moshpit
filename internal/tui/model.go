@@ -66,6 +66,7 @@ type model struct {
 	width             int
 	height            int
 	sidebarWidth      int
+	sidebarScroll     sidebarScroll
 	submitting        int
 	hideLastUsed      int // Suppress the timestamp for the rest of this visit.
 	glow              *chatGlow
@@ -111,14 +112,30 @@ type model struct {
 
 const mobileRowHeight = 3 // Center chat titles and section headings between blank lines.
 
+// Swiping moves the list independently of the selected chat. Keep its
+// position when returning from a chat, and follow the selection on keypress.
+type sidebarScroll struct {
+	offset    int
+	manual    bool
+	layout    *sidebarLayout
+	lastWheel time.Time
+	direction int
+	quick     bool
+}
+
 type sidebarRow struct {
 	rect
 	chatIndex int
+	titleY    int
 	header    string
 	headerY   int
 }
 
-func (r sidebarRow) titleY() int { return r.y + r.height/2 }
+type sidebarLayout struct {
+	rows            []sidebarRow
+	top, bottom     int // The list excludes Search and New chat.
+	offset, maximum int
+}
 
 const (
 	glowDuration = 440 * time.Millisecond
@@ -201,6 +218,11 @@ func (m model) Init() tea.Cmd {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// Consecutive wheel events can share the sorted list. Discard it before
+	// anything can move, filter, resize or remove a row.
+	if _, wheel := msg.(tea.MouseWheelMsg); !wheel {
+		m.sidebarScroll.layout = nil
+	}
 	if now, ok := msg.(titleTick); ok {
 		for id, r := range m.typingTitles {
 			r.advance(time.Time(now))
@@ -250,6 +272,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.selection = textSelection{}
 		m.draggingSidebar = false
 		m.width, m.height = msg.Width, msg.Height
+		if !m.narrow() {
+			m.sidebarScroll = sidebarScroll{}
+		}
 		m.resizeSidebar(m.sidebarWidth)
 	case tea.PasteMsg:
 		if d := m.form.dir; d != nil {
@@ -829,11 +854,13 @@ func (m *model) openSearch() {
 }
 
 func (m *model) closeSearch() {
+	m.sidebarScroll = sidebarScroll{}
 	m.searchQuery = ""
 	m.focus = m.searchReturn
 }
 
 func (m *model) ensureVisibleSelection() {
+	m.sidebarScroll = sidebarScroll{}
 	if i := m.pinIndex(m.searchQuery); i >= 0 {
 		m.selected = i
 		return
@@ -851,6 +878,7 @@ func (m *model) ensureVisibleSelection() {
 }
 
 func (m *model) moveSelection(direction int) {
+	m.sidebarScroll = sidebarScroll{}
 	visible := m.visibleChats()
 	if len(visible) == 0 {
 		return
@@ -866,6 +894,7 @@ func (m *model) moveSelection(direction int) {
 }
 
 func (m *model) openSelectedChat() {
+	m.sidebarScroll.manual = false
 	m.focus = focusComposer
 	m.chat().Unread = false
 	m.chat().Scroll = session.Latest
@@ -1022,17 +1051,25 @@ func (m model) sidebarAction(y int) rect {
 	return rect{0, y, m.sidebarRight(), height}
 }
 
-func (m model) sidebarRows() []sidebarRow {
+func (m model) sidebarLayout() sidebarLayout {
 	visible := m.visibleChats()
 	all := make([]sidebarRow, 0, len(visible))
-	top := m.sidebarListY()
-	available := m.paneBottom() - top
+	top, bottom := m.sidebarListY(), m.paneBottom()
+	available := bottom - top
 	height, headerRows := 1, 2
-	if m.narrow() && available >= mobileRowHeight {
-		height, headerRows = mobileRowHeight, mobileRowHeight
-		if available < height+headerRows {
-			// Keep the heading when only its label and one chat fit.
+	if m.narrow() {
+		if available >= mobileRowHeight {
+			height = mobileRowHeight
+		}
+		// Shrink the headings before the chat rows. When only one row
+		// fits, a heading on its own would leave no chat to tap.
+		switch {
+		case available <= mobileRowHeight:
+			headerRows = 0
+		case available < 2*mobileRowHeight:
 			headerRows = 1
+		default:
+			headerRows = mobileRowHeight
 		}
 	}
 	y := top
@@ -1041,7 +1078,7 @@ func (m model) sidebarRows() []sidebarRow {
 	for position, index := range visible {
 		header := ""
 		pinned := m.chats[index].pinned()
-		if m.searchQuery == "" && pinned != wasPinned {
+		if headerRows > 0 && m.searchQuery == "" && pinned != wasPinned {
 			if pinned {
 				header = "PINNED"
 			} else {
@@ -1052,46 +1089,109 @@ func (m model) sidebarRows() []sidebarRow {
 			}
 			y += headerRows
 		}
-		item := rect{0, y, m.sidebarRight(), height}
-		all = append(all, sidebarRow{rect: item, chatIndex: index, header: header})
+		all = append(all, sidebarRow{
+			rect:      rect{0, y, m.sidebarRight(), height},
+			chatIndex: index, titleY: y + height/2,
+			header: header, headerY: y - 1 - headerRows/2,
+		})
 		if index == m.selected {
 			selectedY = y
 		}
 		wasPinned = pinned
-		y += item.height
+		y += height
 	}
-	// Scroll whole rows, including both sides of the highlight.
-	last := m.paneBottom() - max(2, height)
-	if last < top { // Give the last blank row to the chat if needed.
-		last++
+	list := sidebarLayout{rows: all, top: top, bottom: bottom, maximum: max(0, y-bottom)}
+	if m.narrow() {
+		list.offset = min(m.sidebarScroll.offset, list.maximum)
+		if !m.sidebarScroll.manual {
+			// Only move as far as necessary to reveal the full highlight.
+			list.offset = max(0, selectedY+height-bottom, min(list.offset, selectedY-top))
+		}
+		return list
 	}
-	offset := max(0, selectedY-last)
-	rows := all[:0]
+	// On desktop leave a gap above New chat and align the first chat or
+	// heading with the top of the list.
+	if available > 1 {
+		list.bottom--
+	}
+	list.offset = max(0, selectedY+1-list.bottom)
 	for _, row := range all {
-		if row.y-offset < top {
+		if row.y-list.offset < top {
 			continue
 		}
-		if row.y-headerRows-offset < top {
-			row.header = ""
+		first := row.y
+		if row.header != "" && row.headerY-list.offset >= top {
+			first = row.headerY
 		}
-		// Scroll by whole rows so a clipped chat or heading never leaves
-		// extra space below the search field.
-		if len(rows) == 0 {
-			offset = row.y - top
-			if row.header != "" {
-				offset -= headerRows
-			}
-		}
-		row.y -= offset
-		if row.y > last {
+		list.offset = first - top
+		break
+	}
+	return list
+}
+
+func (m model) sidebarRows() []sidebarRow {
+	var list sidebarLayout
+	var rows []sidebarRow
+	if cached := m.sidebarScroll.layout; cached != nil {
+		list = *cached
+		list.offset = m.sidebarScroll.offset
+		// Clipping must leave the cached row positions intact for the next swipe.
+		rows = make([]sidebarRow, 0, max(0, min(len(list.rows), list.bottom-list.top)))
+	} else {
+		list = m.sidebarLayout()
+		rows = list.rows[:0]
+	}
+	first := sort.Search(len(list.rows), func(i int) bool {
+		return list.rows[i].titleY >= list.top+list.offset
+	})
+	for _, row := range list.rows[first:] {
+		row.y -= list.offset
+		row.titleY -= list.offset
+		row.headerY -= list.offset
+		if row.headerY >= list.bottom || !m.narrow() && row.y >= list.bottom {
 			break
 		}
-		if row.header != "" {
-			row.headerY = row.y - 1 - headerRows/2
+		if row.headerY < list.top {
+			row.header = ""
+		}
+		// Only visible titles can be tapped. Clip their padding to the
+		// viewport so it never paints over or intercepts either action.
+		if row.titleY >= list.bottom {
+			if row.header == "" {
+				continue
+			}
+			row.height = 0 // The heading is visible before its first chat.
+		} else {
+			end := min(row.y+row.height, list.bottom)
+			row.y = max(row.y, list.top)
+			row.height = end - row.y
 		}
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// Start at one line per event. Speed up after two short gaps in the
+// same direction. Leave momentum to the terminal so taps stop immediately.
+func (m *model) scrollSidebar(direction int, now time.Time) {
+	const flickGap = 40 * time.Millisecond
+	s := &m.sidebarScroll
+	quick := direction == s.direction && now.Sub(s.lastWheel) <= flickGap
+	lines := direction
+	if quick && s.quick {
+		lines *= 2
+	}
+	s.direction, s.quick, s.lastWheel = direction, quick, now
+
+	if s.layout == nil {
+		list := m.sidebarLayout()
+		s.layout = &list
+		s.offset = list.offset
+	}
+	offset := max(0, min(s.layout.maximum, s.offset+lines))
+	if offset != s.offset {
+		s.offset, s.manual = offset, true
+	}
 }
 
 func (m *model) chat() *chat { return &m.chats[m.selected] }
@@ -1286,6 +1386,10 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 		if m.focus == focusComposer {
 			m.focus = focusChat
 		}
+		return
+	}
+	if m.narrow() {
+		m.scrollSidebar(direction, time.Now())
 		return
 	}
 	m.moveSelection(direction)
