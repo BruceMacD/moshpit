@@ -72,10 +72,11 @@ func (s instance) wait(t *testing.T) {
 
 type terminal struct {
 	net.Conn
-	in    *json.Decoder
-	out   *json.Encoder
-	state *session.State
-	t     *testing.T
+	in        *json.Decoder
+	out       *json.Encoder
+	state     *session.State
+	installed [session.AgentCount]bool
+	t         *testing.T
 }
 
 func (s instance) attach(t *testing.T, path string) *terminal {
@@ -86,10 +87,34 @@ func (s instance) attach(t *testing.T, path string) *terminal {
 	}
 	t.Cleanup(func() { conn.Close() })
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	c := &terminal{conn, json.NewDecoder(conn), json.NewEncoder(conn), nil, t}
+	c := &terminal{Conn: conn, in: json.NewDecoder(conn), out: json.NewEncoder(conn), t: t}
 	c.send(session.Command{Kind: session.Attach, Path: path})
-	c.state = c.expect(session.Snapshot).State
+	snapshot := c.expect(session.Snapshot)
+	c.state, c.installed = snapshot.State, snapshot.Installed
 	return c
+}
+
+func TestAttachRefreshesHarnesses(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir)
+	s := start(t, dir, testRunner(nil))
+	if s.attach(t, dir).installed[session.OpenCode] {
+		t.Fatal("unexpected OpenCode installation")
+	}
+	path := filepath.Join(dir, "opencode")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if !s.attach(t, dir).installed[session.OpenCode] {
+		t.Fatal("new client missed the OpenCode installation")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if s.attach(t, dir).installed[session.OpenCode] {
+		t.Fatal("new client still saw OpenCode after removal")
+	}
 }
 
 func (c *terminal) send(cmd session.Command) {

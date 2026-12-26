@@ -266,6 +266,8 @@ Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. 
 
 Select **More** at the end of the row or press `+` to open **Moshpit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
 
+Installed harnesses come first. Supported harnesses without an installed CLI appear in gray at the end. Selecting one shows which CLI is missing and disables **Apply**. Reopen `pit` after installing or removing a CLI to refresh the list.
+
 The **Model** row shows only names that fit. Select **[see all]** to search the full list, or start typing a model or provider name. `/` also opens search. Use `↑` and `↓` to move through matches and `Enter` to select one. `Ctrl+U` clears the search. `Esc` keeps the current model.
 
 **Auto** leaves the CLI's thinking settings alone. Switching harnesses resets the level to **Auto**. Available levels depend on the CLI, and not every model supports every level.

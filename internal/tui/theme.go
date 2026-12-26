@@ -151,6 +151,10 @@ func (p *palette) style(k styleKey) lipgloss.Style {
 		return base.Foreground(p.Title).Bold(true)
 	case "selected", "focus":
 		return base.Foreground(p.Title).Reverse(true)
+	case "disabled":
+		return base.Foreground(p.Subtle)
+	case "disabledSelected":
+		return base.Foreground(p.Subtle).Background(p.Selection).Bold(true)
 	case "textSelection":
 		return base.Foreground(p.Accent).Background(p.Input).Reverse(true)
 	case "subtle":
