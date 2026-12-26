@@ -599,7 +599,7 @@ func (m model) transcriptLines() []transcriptLine {
 
 // The entire header is a back target, including the padding.
 func (m model) mobileHeaderHeight() int {
-	if !m.narrow() || len(m.chats) == 0 || m.showSidebar() {
+	if !m.narrow() || (len(m.chats) == 0 && !m.form.picking) || m.showSidebar() {
 		return 0
 	}
 	if m.form.open {

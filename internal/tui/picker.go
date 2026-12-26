@@ -224,23 +224,60 @@ func (m *model) handlePickerKey(key tea.KeyPressMsg) bool {
 
 type pickerLayout struct {
 	rect
-	first, rows int
+	first, rows      int
+	listY, rowHeight int
+	mobile           bool
 }
 
 // A picker's first control is one row below its top. Line it up with
-// the Harness field and keep the same footer on both project screens.
+// the Project field and keep the same footer on both project screens.
 func (m model) projectLayout(count, choice int) pickerLayout {
 	l := m.welcomeLayout()
 	top := l.project - 1
-	return layoutPicker(rect{l.x, top, l.width, l.footer - top + 1}, count, choice)
+	return m.layoutPicker(rect{l.x, top, l.width, l.footer - top + 1}, count, choice)
 }
 
 // The catalog may grow while open. Keep the highlighted index in view
 // without keeping a second copy of the projects or model names.
-func layoutPicker(r rect, count, choice int) pickerLayout {
-	rows := min(count, max(1, r.height-5))
+func (m model) layoutPicker(r rect, count, choice int) pickerLayout {
+	room, rowHeight := max(1, r.height-5), 1
+	listY := r.y + 2
+	mobile := m.form.open && m.narrow()
+	if m.form.dir != nil {
+		// The folder status goes above the list in place of a preview below.
+		listY++
+	} else if mobile && room >= 9 && (m.form.field == projectField || m.form.field == modelField) {
+		// Let taps just below Add project or Search reach that control.
+		listY++
+		room--
+	}
+	if mobile {
+		// Keep the same touch targets as the catalog or search results change.
+		if room >= 21 {
+			rowHeight = 3
+		} else if room >= 8 {
+			rowHeight = 2
+		}
+	}
+	rows := min(count, room/rowHeight)
 	first := max(0, min(count-rows, choice-rows/2))
-	return pickerLayout{r, first, rows}
+	return pickerLayout{rect: r, first: first, rows: rows, listY: listY, rowHeight: rowHeight, mobile: mobile}
+}
+
+func (l pickerLayout) rowAt(y int) (int, bool) {
+	offset := y - l.listY
+	return l.first + offset/l.rowHeight, offset >= 0 && offset < l.rows*l.rowHeight
+}
+
+func (l pickerLayout) itemY(row int) int {
+	return l.listY + row*l.rowHeight + (l.rowHeight-1)/2
+}
+
+func (l pickerLayout) marker() string {
+	if l.mobile {
+		return "● "
+	}
+	return "› "
 }
 
 func (m model) pickerLayout() pickerLayout {
@@ -248,44 +285,66 @@ func (m model) pickerLayout() pickerLayout {
 	if m.form.field == projectField {
 		return m.projectLayout(count, m.form.choice)
 	}
-	height := count + 5
+	if m.form.open && m.narrow() {
+		top := m.mobileHeaderHeight() - 1
+		return m.layoutPicker(rect{0, top, m.width, m.height - top}, count, m.form.choice)
+	}
+	total := count
 	if m.form.field == modelField {
 		// Filtering shouldn't move the search box or the mouse targets.
-		height = len(m.models[m.form.agent]) + 5
+		total = len(m.models[m.form.agent])
 	}
-	return layoutPicker(m.dialogRect(min(19, max(8, height))), count, m.form.choice)
+	height := min(19, max(8, total+5))
+	return m.layoutPicker(m.dialogRect(height), count, m.form.choice)
 }
 
 func (m *model) clickPicker(x, y int) {
 	l := m.pickerLayout()
-	if !l.contains(x, y) {
+	if !l.contains(x, y) || l.mobile && y == l.y {
 		if !m.form.choosingProject() {
 			m.form.closePicker()
 		}
 		return
 	}
-	if y == l.y+1 {
+	if y > l.y && y < l.listY {
 		switch m.form.field {
 		case projectField:
 			m.choose(-1)
 		case modelField:
 			m.form.browsing = false
 		}
-	} else if row := y - l.y - 2; row >= 0 && row < l.rows {
-		m.choose(l.first + row)
-	} else if y == l.y+l.height-2 && m.choiceCount() > l.rows && m.form.choice >= 0 {
-		if x < l.x+l.width/2 {
-			m.moveChoice(-l.rows)
-		} else {
-			m.moveChoice(l.rows)
+	} else if i, ok := l.rowAt(y); ok {
+		m.choose(i)
+	} else if y == l.y+l.height-2 || l.mobile && !m.form.choosingProject() && y == l.y+l.height-1 {
+		if l.mobile {
+			m.form.choice = l.pageChoice(x, m.choiceCount(), m.form.choice)
+		} else if m.choiceCount() > l.rows && m.form.choice >= 0 {
+			if x < l.x+l.width/2 {
+				m.moveChoice(-l.rows)
+			} else {
+				m.moveChoice(l.rows)
+			}
 		}
 	}
+}
+
+// The left and right halves of the paging row move by a full screen
+// of choices. Keep the highlighted item unchanged at either boundary.
+func (l pickerLayout) pageChoice(x, count, current int) int {
+	if x < l.x+l.width/2 {
+		if l.first > 0 {
+			return max(0, l.first-l.rows+l.rows/2)
+		}
+	} else if l.first+l.rows < count {
+		return min(count-1, l.first+l.rows+l.rows/2)
+	}
+	return current
 }
 
 func (l pickerLayout) choiceRow(c *canvas, y int, label, role string, focused bool) {
 	prefix := "  "
 	if focused {
-		prefix, role = "› ", "focus"
+		prefix, role = l.marker(), "focus"
 	}
 	c.put(y, l.x, fit(prefix+label, l.width, true), role, l.width, 0)
 }
@@ -300,20 +359,41 @@ func (m model) projectView(c *canvas) {
 	l.choiceRow(c, l.y+1, label, "accent", choice == -1)
 	for row := range l.rows {
 		i := l.first + row
-		l.choiceRow(c, l.y+2+row, m.projects[i].Name, "text", i == choice)
+		l.choiceRow(c, l.itemY(row), m.projects[i].Name, "text", i == choice)
 	}
 	if choice >= 0 {
 		path := m.projects[choice].Path
-		y := min(l.y+3+l.rows, l.y+l.height-3)
+		y := min(l.listY+1+l.rows*l.rowHeight, l.y+l.height-3)
 		c.put(y, l.x+2, fitEnd(path, l.width-2), "muted", l.width-2, 0)
 	}
 	m.pickerStatus(c, l)
 }
 
 func (m model) pickerStatus(c *canvas, l pickerLayout) {
-	if count := m.choiceCount(); count > l.rows && m.form.choice >= 0 {
+	count := m.choiceCount()
+	if count <= l.rows {
+		return
+	}
+	if l.mobile {
+		l.pageButtons(c, count)
+	} else if m.form.choice >= 0 {
 		status := fmt.Sprintf("‹  %d / %d  ›", m.form.choice+1, count)
 		c.put(l.y+l.height-2, l.x+max(2, (l.width-ansi.StringWidth(status))/2), status, "accent", l.width-4, 0)
+	}
+}
+
+func (l pickerLayout) pageButtons(c *canvas, count int) {
+	y := l.y + l.height - 2
+	pad := min(2, max(0, (l.width-18)/2))
+	if l.first > 0 {
+		c.mobileButton(l.x+pad, y, 8, "Prev", false)
+	}
+	if l.first+l.rows < count {
+		c.mobileButton(l.x+l.width-8-pad, y, 8, "Next", false)
+	}
+	label := fmt.Sprintf("%d–%d / %d", l.first+1, l.first+l.rows, count)
+	if w := ansi.StringWidth(label); w+18+2*pad <= l.width {
+		c.put(y, l.x+(l.width-w)/2, label, "muted", w, 0)
 	}
 }
 
@@ -343,14 +423,14 @@ func (m model) pickerView(c *canvas) {
 		} else {
 			c.put(y, x+inset, visible, "text", room, 0)
 		}
-		if m.catalog[f.agent] == catalogLoading && l.rows < l.height-5 {
-			c.put(y+1+l.rows, x, fit("Loading models…", width, true), "muted", width, 0)
+		if bottom := l.listY + l.rows*l.rowHeight; m.catalog[f.agent] == catalogLoading && bottom < l.y+l.height-3 {
+			c.put(bottom, x, fit("Loading models…", width, true), "muted", width, 0)
 		} else if l.rows == 0 {
 			status := "No matching models"
 			if len(m.models[f.agent]) == 0 {
 				status = m.modelStatus(f.agent)
 			}
-			c.put(y+1, x, fit(status, width, true), "muted", width, 0)
+			c.put(l.listY, x, fit(status, width, true), "muted", width, 0)
 		}
 	} else if f.field == agentField {
 		title = " Choose harness "
@@ -377,14 +457,19 @@ func (m model) pickerView(c *canvas) {
 		}
 		prefix, role := "  ", "text"
 		if i == f.choice {
-			prefix, role = "› ", "focus"
+			prefix, role = l.marker(), "focus"
 		}
 		if f.field == agentField {
 			role = m.harnessRole(agents[i], i == f.choice)
 		}
-		c.band(l.y+2+row, l.x, l.x+2, fit(prefix+label, width, true), role)
+		y := l.itemY(row)
+		if i == f.choice && l.rowHeight == 3 {
+			c.band(y-1, l.x, l.x, "", role)
+			c.band(y+1, l.x, l.x, "", role)
+		}
+		c.band(y, l.x, l.x+2, fit(prefix+label, width, true), role)
 		if f.field == agentField {
-			c.agentIcon(l.y+2+row, l.x+4)
+			c.agentIcon(y, l.x+4)
 		}
 	}
 	// Keep the distinguishing end of long provider/model IDs.
@@ -394,6 +479,10 @@ func (m model) pickerView(c *canvas) {
 		}
 	}
 	m.pickerStatus(c, l)
+	if l.mobile {
+		m.mobileSessionHeader(c, strings.TrimSpace(title))
+		return
+	}
 	m.dialogFrame(c, l.rect, title)
 	if m.narrow() && f.browsing {
 		m.dialogFooter(c, l.rect, " Tap outside to cancel ", " Tap outside ")

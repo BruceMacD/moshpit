@@ -283,7 +283,7 @@ func (m model) completionLayout() pickerLayout {
 		r.y = top - rows
 	}
 	first := max(0, min(len(s.matches)-rows, s.selected-rows/2))
-	return pickerLayout{r, first, rows}
+	return pickerLayout{rect: r, first: first, rows: rows, rowHeight: 1}
 }
 
 func (m model) completionView(c *canvas) {

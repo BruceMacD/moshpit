@@ -199,9 +199,14 @@ func (m *model) clickPath(x, y int) {
 	}
 	if y == l.y+1 {
 		m.form.browsing = false
-	} else if y >= l.y+3 && y < l.y+3+l.rows {
-		d.selected = l.first + y - l.y - 3
+		if l.mobile {
+			d.selected = -1
+		}
+	} else if i, ok := l.rowAt(y); ok {
+		d.selected = i
 		m.completeDir()
+	} else if l.mobile && y == l.y+l.height-2 {
+		d.selected = l.pageChoice(x, len(d.matches), d.selected)
 	}
 }
 
@@ -238,14 +243,16 @@ func (m model) pathView(c *canvas) {
 	c.put(l.y+2, x, fitEnd(status, w), role, w, 0)
 	for row := range l.rows {
 		i := l.first + row
-		l.choiceRow(c, l.y+3+row, d.matches[i], "text", i == d.selected)
+		l.choiceRow(c, l.itemY(row), d.matches[i], "text", i == d.selected)
+	}
+	if l.mobile && len(d.matches) > l.rows {
+		l.pageButtons(c, len(d.matches))
+		return
 	}
 	hint := fittingHint(w, "↑↓ Select   Tab Complete   ~ Home", "Tab Complete")
 	if m.narrow() && m.form.browsing {
 		hint = ""
-		if len(d.matches) > 0 {
-			hint = "Tap a folder to open"
-		} else if d.path != "" {
+		if len(d.matches) == 0 && d.path != "" {
 			hint = "Tap the path to edit"
 		}
 	}

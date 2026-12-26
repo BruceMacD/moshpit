@@ -205,30 +205,36 @@ func TestRecentHarnessPairs(t *testing.T) {
 }
 
 func TestCompactRecentHarnessSelection(t *testing.T) {
-	m := resized(testModel(), 26, 10)
-	m.openForm()
-	l := m.welcomeLayout()
-	if row := plainRows(m)[l.combo+1]; !strings.HasSuffix(strings.TrimSpace(row), "More") {
-		t.Fatalf("missing More button at the end of the harness list: %q", row)
-	}
-	for _, want := range []string{"Sonnet", "gpt-test"} {
-		line := plainRows(m)[l.combo]
-		before, _, found := strings.Cut(line, "›")
-		if !found {
-			t.Fatalf("missing overflow arrow: %q", line)
+	for _, size := range [][2]int{{49, 45}, {49, 23}, {32, 14}, {26, 10}, {24, 8}} {
+		m := resized(testModel(), size[0], size[1])
+		m.openForm()
+		l := m.welcomeLayout()
+		screen := strings.Join(plainRows(m), "\n")
+		if strings.ContainsAny(screen, "‹›") || !strings.Contains(screen, "[ More ]") {
+			t.Fatalf("expected direct recent choices and More at %v:\n%s", size, screen)
 		}
-		click(&m, ansi.StringWidth(before), l.combo)
-		if m.selectedModel() != want {
-			t.Fatalf("expected %s, got %s", want, m.selectedModel())
+		for i, want := range []string{"test/model", "Sonnet", "gpt-test"} {
+			r := l.recent[i]
+			if size[1] >= 23 && (r.height < 2 || r.width != l.width) {
+				t.Fatalf("small tap target for %s at %v: %+v", want, size, r)
+			}
+			for y := r.y; y < r.y+r.height; y++ {
+				for _, x := range []int{r.x, r.x + r.width/2, r.x + r.width - 1} {
+					click(&m, x, y)
+					if m.selectedModel() != want || m.form.previous != nil || m.form.worktree || m.form.picking || m.View().Cursor != nil {
+						t.Fatalf("tap %d,%d at %v, want only %s selected:\n%s", x, y, size, want, strings.Join(plainRows(m), "\n"))
+					}
+				}
+			}
 		}
+		click(&m, l.x+l.width-2, l.combo)
+		if m.form.previous == nil {
+			t.Fatal("More should open the harness editor")
+		}
+		press(&m, "esc")
+		pressStart(&m)
+		acceptCreation(t, &m, session.Codex, "gpt-test", "/repo")
 	}
-	click(&m, l.x+l.width-2, l.combo+1)
-	if m.form.previous == nil {
-		t.Fatal("detail button was not clickable beside the last pair")
-	}
-	press(&m, "esc")
-	pressStart(&m)
-	acceptCreation(t, &m, session.Codex, "gpt-test", "/repo")
 }
 
 func TestHarnessStrip(t *testing.T) {
@@ -253,7 +259,7 @@ func TestHarnessStrip(t *testing.T) {
 			if prefix, _, ok := strings.Cut(line, a.Name); ok {
 				l := m.welcomeLayout()
 				cell := screen.CellAt(l.x+ansi.StringWidth(prefix), l.harness)
-				if highlighted := cell.Style.Attrs&uv.AttrReverse != 0; highlighted != (a.Name == want) {
+				if highlighted := cell.Style.Attrs&uv.AttrReverse != 0; highlighted != (a.Name == want && (!m.narrow() || m.form.field == agentField)) {
 					t.Fatalf("wrong highlight for %s, expected %s: %q", a.Name, want, line)
 				}
 			}
@@ -266,15 +272,15 @@ func TestHarnessStrip(t *testing.T) {
 	press(&m, "tab")
 	check("Codex", false, true)
 	m = resized(m, 24, 10)
-	check("Codex", true, true)
+	check("Codex", false, false)
 	press(&m, "up")
 	press(&m, "left")
-	check("Claude", false, true)
+	check("Claude", false, false)
 	press(&m, "right")
 	press(&m, "right")
-	check("Pi", true, true)
+	check("Pi", false, false)
 	press(&m, "right")
-	check("Omp", true, true)
+	check("Omp", false, false)
 	for range 3 {
 		press(&m, "right")
 	}
@@ -282,7 +288,7 @@ func TestHarnessStrip(t *testing.T) {
 		t.Fatal("missing harnesses must follow installed harnesses")
 	}
 	press(&m, "right")
-	check("Claude", false, true)
+	check("Claude", false, false)
 	m = resized(m, 110, 24)
 	check("Claude", false, true)
 }
@@ -321,7 +327,7 @@ func TestModelStrip(t *testing.T) {
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Codex, Models: []string{
 		"provider/family/very-long-model-2026", "mini",
 	}})
-	m = resized(m, 26, 10)
+	m = resized(m, 71, 10) // Compact desktop pane with room for one long choice.
 	check("gpt-first")
 	fixed := row()
 	press(&m, "right")
@@ -723,14 +729,14 @@ func TestMobileNewSessionBrowseWithoutKeyboard(t *testing.T) {
 	tap(l.x+l.width-2, l.combo)
 	tap(l.x+l.width-2, l.model)
 	if !m.form.picking || m.form.field != modelField {
-		t.Fatal("See all did not open the model list")
+		t.Fatal("Model did not open the model list")
 	}
 	p := m.pickerLayout()
 	click(&m, p.x+4, p.y+1)
 	if cursor := m.View().Cursor; cursor == nil || cursor.Y != p.y+1 {
 		t.Fatal("tapping model search should focus it")
 	}
-	tap(p.x+4, p.y+2)
+	tap(p.x+4, p.itemY(0))
 	tap(l.x+l.width-2, l.model)
 	press(&m, "t")
 	if m.form.query != "t" || m.View().Cursor == nil {
@@ -795,23 +801,30 @@ func TestDesktopNewSessionStillFocusesTextFields(t *testing.T) {
 }
 
 func TestNewSessionMouseOptions(t *testing.T) {
-	for _, size := range [][2]int{{80, 24}, {32, 14}, {26, 10}} {
+	for _, size := range [][2]int{{80, 24}, {49, 45}, {49, 23}, {32, 14}, {26, 10}} {
 		m := resized(testModel(), size[0], size[1])
 		click(&m, 4, m.paneBottom())
 		l := m.welcomeLayout()
 		right := l.x + l.width - 1
 		click(&m, right, l.project)
+		if m.narrow() {
+			if !m.form.choosingProject() || m.form.project != 0 {
+				t.Fatal("the right edge should open the list without changing the project")
+			}
+			p := m.pickerLayout()
+			click(&m, right, p.itemY(1))
+		}
 		click(&m, right-1, l.combo)
 		selectChoice := func(y int, name, arrow string) {
 			t.Helper()
 			row := ansi.Cut(plainRows(m)[y], l.x, l.x+l.width)
 			prefix, _, ok := strings.Cut(row, name)
-			if !ok && y == l.model {
+			if m.narrow() || !ok && y == l.model {
 				click(&m, right, y)
 				p := m.pickerLayout()
 				for i := range p.rows {
-					if strings.Contains(plainRows(m)[p.y+2+i], name) {
-						click(&m, p.x+3, p.y+2+i)
+					if strings.Contains(plainRows(m)[p.itemY(i)], name) {
+						click(&m, p.x+3, p.itemY(i))
 						break
 					}
 				}
@@ -974,13 +987,13 @@ func TestProjectStepsUseWelcomeColumn(t *testing.T) {
 				}
 			}
 		}
-		check("Choose project", l.project+1)
+		check("Choose project", m.pickerLayout().itemY(0))
 		click(&m, l.x+2, l.project)
 		m.apply(session.Event{Kind: session.Directories, Dirs: []string{"work/"}})
 		press(&m, "down")
-		check("Add project", l.project+2)
+		check("Add project", m.pathLayout().itemY(0))
 		click(&m, l.x+1, l.footer)
-		check("Choose project", l.project+1)
+		check("Choose project", m.pickerLayout().itemY(0))
 		click(&m, l.x+1, l.footer)
 		if !m.form.open || m.form.picking || m.form.project != 0 || !strings.Contains(plainRows(m)[l.title], "New session") {
 			t.Fatal("Back should return to New session without changing the project")
@@ -997,7 +1010,7 @@ func TestProjectPageScrollAndBack(t *testing.T) {
 	press(&m, "down")
 	l := m.welcomeLayout()
 	rows := plainRows(m)
-	if !strings.Contains(rows[l.project+2], "› notes") || !strings.Contains(rows[l.footer-2], "/notes") {
+	if !strings.Contains(rows[l.project+2], "● notes") || !strings.Contains(rows[l.footer-2], "/notes") {
 		t.Fatalf("selected project or path scrolled out of view:\n%s", strings.Join(rows, "\n"))
 	}
 	click(&m, l.x+l.width-1, l.footer)
@@ -1072,7 +1085,7 @@ func TestCompactPickerMouseAndScroll(t *testing.T) {
 		t.Fatal("could not click second project")
 	}
 	click(&m, l.x+l.width-2, l.combo)
-	click(&m, l.x+3, l.model-1)
+	click(&m, l.x+3, l.model)
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Claude, Models: []string{"provider/fifth", "provider/last"}})
 	for range 5 {
 		updated, _ := m.Update(tea.MouseWheelMsg{X: p.x + 3, Y: p.y + 2, Button: tea.MouseWheelDown})
@@ -1080,11 +1093,11 @@ func TestCompactPickerMouseAndScroll(t *testing.T) {
 	}
 	p = m.pickerLayout()
 	last := p.y + 1 + p.rows
-	if row := plainRows(m)[last]; !strings.Contains(row, "› provider/last") {
+	if row := plainRows(m)[last]; !strings.Contains(row, "● provider/last") {
 		t.Fatalf("scrolled selection not visible: %s", row)
 	}
 	click(&m, p.x+3, last)
-	click(&m, l.x+3, l.model-1)
+	click(&m, l.x+3, l.model)
 	click(&m, 0, 0)
 	if m.form.picking || !m.form.open || sent(m, session.Create, 0) {
 		t.Fatal("outside click should only dismiss the picker")
@@ -1103,26 +1116,25 @@ func TestModelSearchSelectionAndCancel(t *testing.T) {
 	}})
 	l := m.welcomeLayout()
 	line := plainRows(m)[l.model]
-	before, _, found := strings.Cut(line, "[see all]")
-	if !found || strings.ContainsAny(line, "‹›…") {
-		t.Fatalf("expected [see all] instead of model scrolling: %q", line)
+	if !strings.Contains(line, "test/model") || strings.ContainsAny(line, "‹›…") {
+		t.Fatalf("expected the current model in a single tappable row: %q", line)
 	}
-	click(&m, ansi.StringWidth(before)+1, l.model)
+	click(&m, m.width/2, l.model)
 	if m.View().Cursor != nil || !strings.Contains(plainRows(m)[m.pickerLayout().y+1], "Search models") {
-		t.Fatal("tapping See all should show the list without focusing search")
+		t.Fatal("tapping Model should show the list without focusing search")
 	}
 	for _, key := range []string{"q", "w", "e", "n", "/"} {
 		press(&m, key)
 	}
 	p := m.pickerLayout()
-	if !strings.Contains(plainRows(m)[p.y+2], "› Qwen/one") || m.selectedModel() != "test/model" {
+	if !strings.Contains(plainRows(m)[p.y+2], "● Qwen/one") || m.selectedModel() != "test/model" {
 		t.Fatal("typing a provider should filter without applying the match")
 	}
 	for range 3 {
 		m.handleMouseWheel(tea.Mouse{Button: tea.MouseWheelDown})
 	}
 	p = m.pickerLayout()
-	if !strings.Contains(plainRows(m)[p.y+1+p.rows], "› qwen/four") {
+	if !strings.Contains(plainRows(m)[p.y+1+p.rows], "● qwen/four") {
 		t.Fatal("scrolling did not reveal the last filtered model")
 	}
 	click(&m, p.x+4, p.y+1+p.rows)
@@ -1137,7 +1149,7 @@ func TestModelSearchSelectionAndCancel(t *testing.T) {
 		t.Fatal("Enter on an empty search should leave the picker open")
 	}
 	press(&m, "ctrl+u")
-	if !strings.Contains(strings.Join(plainRows(m), "\n"), "› qwen/four") {
+	if !strings.Contains(strings.Join(plainRows(m), "\n"), "● qwen/four") {
 		t.Fatal("clearing the query should return to the selected model")
 	}
 	press(&m, "a")
@@ -1323,5 +1335,104 @@ func TestAllHarnessesSelectable(t *testing.T) {
 	}
 	if m.form.agent != first {
 		t.Fatal("did not wrap")
+	}
+}
+
+func TestMobileSessionPickers(t *testing.T) {
+	m := resized(testModel(), 49, 45)
+	m.openForm()
+	l := m.welcomeLayout()
+	click(&m, m.width/2, l.combo)
+	original := m.form.combo
+	for _, field := range []struct {
+		y, id int
+		title string
+	}{
+		{l.harness, agentField, "Choose harness"},
+		{l.model, modelField, "Choose model"},
+		{l.thinking, thinkingField, "Thinking level"},
+	} {
+		for _, x := range []int{0, m.width / 2, m.width - 1} {
+			for _, y := range []int{field.y - 1, field.y, field.y + 1} {
+				click(&m, x, y)
+				screen := strings.Join(plainRows(m), "\n")
+				if !m.form.picking || m.form.field != field.id || !strings.Contains(screen, field.title) ||
+					!strings.Contains(screen, "← Back") || strings.ContainsAny(screen, "‹›") || strings.Contains(screen, "Apply") || m.View().Cursor != nil {
+					t.Fatalf("unexpected picker on tap at %d,%d, want %s:\n%s", x, y, field.title, screen)
+				}
+				click(&m, x, 1)
+				if m.form.picking || m.form.previous == nil || m.form.combo != original {
+					t.Fatal("Back should keep the current settings")
+				}
+			}
+		}
+	}
+	click(&m, l.x, l.harness)
+	p := m.pickerLayout()
+	if p.rowHeight != 3 || p.rows != session.AgentCount {
+		t.Fatalf("expected a tall target for every harness: %+v", p)
+	}
+	for row, agent := range m.harnesses() {
+		for _, y := range []int{p.itemY(row) - 1, p.itemY(row), p.itemY(row) + 1} {
+			tap := m
+			click(&tap, m.width-1, y)
+			if tap.form.agent != agent || tap.form.picking || tap.form.previous == nil {
+				t.Fatalf("could not select %s at row %d", session.Agents[agent].Name, y)
+			}
+			if !tap.installed[agent] {
+				if !strings.Contains(strings.Join(plainRows(tap), "\n"), session.Agents[agent].Name+" is not installed") {
+					t.Fatalf("missing installation notice for %s", session.Agents[agent].Name)
+				}
+				click(&tap, l.x+l.width-2, l.footer)
+				if tap.form.previous == nil || tap.form.creating {
+					t.Fatal("applied a missing harness")
+				}
+			}
+		}
+	}
+}
+
+func TestMobileSessionPagingAndResize(t *testing.T) {
+	m := resized(testModel(), 49, 45)
+	m.openForm()
+	l := m.welcomeLayout()
+	click(&m, l.x+1, l.combo)
+	for _, letter := range "abcdefghijklmnopqrstuvwxyz" {
+		m.addModel(m.form.agent, "suite/"+string(letter))
+	}
+	original := m.selectedModel()
+	click(&m, l.x+1, l.model)
+	m = resized(m, 49, 23)
+	p := m.pickerLayout()
+	page := p.y + p.height - 2
+	if p.rowHeight != 2 || !strings.Contains(plainRows(m)[page], "Next") || strings.Contains(plainRows(m)[page], "Prev") {
+		t.Fatalf("first page: %q", plainRows(m)[page])
+	}
+	click(&m, m.width-1, page)
+	next := m.pickerLayout()
+	if next.first != p.rows || !strings.Contains(plainRows(m)[page], "Prev") || m.selectedModel() != original {
+		t.Fatal("Next should reveal the following page without applying a model")
+	}
+	click(&m, 0, page)
+	if m.pickerLayout().first != 0 {
+		t.Fatal("Prev did not return to the first page")
+	}
+	for i := 0; i < m.choiceCount(); i++ {
+		p = m.pickerLayout()
+		if p.first+p.rows == m.choiceCount() {
+			break
+		}
+		click(&m, m.width-2, page)
+	}
+	if strings.Contains(plainRows(m)[page], "Next") || m.View().Cursor != nil {
+		t.Fatal("last page should have neither Next nor a text cursor")
+	}
+	click(&m, m.width/2, p.itemY(p.rows-1)+1)
+	if m.form.picking || m.selectedModel() != "suite/z" {
+		t.Fatalf("last item after resize: %q", m.selectedModel())
+	}
+	press(&m, "right")
+	if m.selectedModel() != original {
+		t.Fatalf("keyboard did not wrap after the final model: %q", m.selectedModel())
 	}
 }
