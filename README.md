@@ -1,6 +1,6 @@
 # Moshpit
 
-A terminal workspace for Claude Code, Codex, Pi, OMP, OpenCode, Hermes, and Antigravity. The Bubble Tea client connects to a local server that owns your chats and runs agents in the background.
+A terminal workspace for Claude Code, Codex, Pi, Omp, OpenCode, Hermes, and Antigravity. The Bubble Tea client connects to a local server that owns your chats and runs agents in the background.
 
 ## Run
 
@@ -20,11 +20,11 @@ Quit the UI to stop watching and leave the server running. To watch only the for
 
 The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. While a response streams, you can switch chats, queue a follow-up or steer the current run.
 
-The first nonblank line of your draft appears as a live title. For Claude Code, Codex and Pi, once the agent starts responding, Moshpit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. OMP and the ACP harnesses use the first seven words of your prompt for a title. If no lightweight model is available or generation fails, Moshpit uses up to seven words from the first line. Follow-ups don't rename the chat.
+The first nonblank line of your draft appears as a live title. For Claude Code, Codex and Pi, once the agent starts responding, Moshpit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. Omp and the ACP harnesses use the first seven words of your prompt for a title. If no lightweight model is available or generation fails, Moshpit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
 The chat header shows the harness, model, and how long ago the last prompt was sent. Sending a message hides the time until you leave the chat and return. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
 
-In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, a pi symbol for Pi, a purple ring for OMP, a square for OpenCode, a winged H for Hermes and an arch for Antigravity. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, `π`, `⊚`, `▣`, `Ħ` and `Λ`.
+In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, a blue π for Pi, a purple π for Omp, a square for OpenCode, a winged H for Hermes and an arch for Antigravity. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, `π`, `Π`, `▣`, `Ħ` and `Λ`.
 
 The welcome screen lists the current project first, followed by previously opened projects.
 
@@ -82,7 +82,7 @@ These commands use the server for your data directory. Clients connect through a
 | [Claude Code](https://code.claude.com/docs/en/headless) | `claude --print` with streaming JSON input and output | Session ID |
 | [Codex](https://developers.openai.com/codex/app-server/) | `codex app-server` with JSON-RPC over stdio | Thread ID |
 | [Pi](https://pi.dev/docs/latest/rpc) | `pi --mode rpc` with newline-delimited JSON | Native session file |
-| [OMP](https://omp.sh/docs/rpc) | `omp --mode rpc` with newline-delimited JSON | Native session file |
+| [Omp](https://omp.sh/docs/rpc) | `omp --mode rpc` with newline-delimited JSON | Native session file |
 | [OpenCode](https://opencode.ai/docs/cli/acp/) | `opencode acp` over stdio | ACP session ID |
 | [Hermes](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/features/acp.md) | `hermes acp` over stdio | ACP session ID |
 | [Antigravity](https://antigravity.google/docs/ide/extensions/acp/) | `agy acp` over stdio, falling back to `agy_acp_server` | ACP session ID |
@@ -98,7 +98,7 @@ New Claude Code and Codex chats start in **Auto**, including sessions created th
 - **Ask** sends approval requests to you. Tools the harness already permits can run without a prompt.
 - **Auto** uses [Claude Code’s auto mode](https://code.claude.com/docs/en/permission-modes) or [Codex’s automatic reviewer](https://developers.openai.com/codex/agent-approvals-security/) for eligible requests. The harness can still deny an action or ask you. Moshpit keeps the configured sandbox.
 
-During a run, `Shift+Tab` sets the mode for the next turn. For example, **Ask → Auto next** means the current turn still uses Ask. Changing modes leaves pending requests unanswered. Pi and OMP use their own permission settings and extension prompts.
+During a run, `Shift+Tab` sets the mode for the next turn. For example, **Ask → Auto next** means the current turn still uses Ask. Changing modes leaves pending requests unanswered. Pi and Omp use their own permission settings and extension prompts.
 
 Moshpit previews the requested action, the agent’s reason and the working directory when available. For a long command, press `Ctrl+O` to inspect the full request. Scroll with the arrow keys, Page Up, Page Down or the mouse wheel. `Esc` returns to your draft without answering.
 
@@ -118,7 +118,7 @@ A blank chat is private to the terminal that opened it. Leave it empty and it di
 
 The server saves messages, tool activity, native resume state, drafts, pins, unread status, and layout in SQLite. It saves prompts before starting an agent, records native session identifiers as they arrive, checkpoints streamed text, and flushes on completion and shutdown.
 
-The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy OMP chats and chats for placeholder projects stay out of the sidebar.
+The default database is `~/Library/Application Support/pit/pit.db` on macOS and `${XDG_CONFIG_HOME:-~/.config}/pit/pit.db` on Linux. Set `PIT_DATA_DIR` to override the directory. The first launch upgrades older databases, removes the bundled examples and canned replies, and keeps user prompts and drafts. Legacy Omp chats and chats for placeholder projects stay out of the sidebar.
 
 Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap anywhere in the **← Chats** header or press `Tab` to return to the list.
 
@@ -150,13 +150,13 @@ Press `Enter` to send. Moshpit expands text in place and sends images through th
 
 While a chat is working, press **Enter** to queue a separate turn. For example, queue “Run the integration tests” while the agent finishes a fix. Each chat processes its queue in order, even when you detach. The activity line shows the count and a preview of the latest queued message. **Ctrl+X** in the composer removes that message. **Esc** cancels the active run and lets the next queued turn start.
 
-Press **Alt+Enter** to correct the current run, for example “Use the existing parser in config.go.” Codex, Pi, OMP and Claude Code handle the input through their native interfaces. Answer any pending approval first. Moshpit adds the correction to the transcript when the harness confirms receipt. If confirmation fails, check the draft and the agent’s response before resending. Moshpit never automatically queues an unconfirmed correction.
+Press **Alt+Enter** to correct the current run, for example “Use the existing parser in config.go.” Codex, Pi, Omp and Claude Code handle the input through their native interfaces. Answer any pending approval first. Moshpit adds the correction to the transcript when the harness confirms receipt. If confirmation fails, check the draft and the agent’s response before resending. Moshpit never automatically queues an unconfirmed correction.
 
 OpenCode, Hermes and Antigravity support queued follow-ups over ACP. Press **Esc** to cancel a running turn.
 
 ## Session tools
 
-Moshpit connects Claude Code, Codex, Pi, OMP, OpenCode, Hermes and Antigravity to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”
+Moshpit connects Claude Code, Codex, Pi, Omp, OpenCode, Hermes and Antigravity to its local MCP server automatically. Ask an agent to consult another chat in the same project, or to delegate a task to a new session using a different harness. For example, try “Ask the session that implemented the API which response fields changed and wait for its answer.”
 
 When an agent creates a child session, it can end its turn and let the child work in the background. Moshpit shows **Waiting for child results** and resumes the parent with the result when it’s free, even with the UI closed. A result already collected by an explicit wait won’t start another turn. These follow-ups use the parent’s current model and permissions and can incur provider charges.
 
@@ -217,7 +217,7 @@ Deleting a chat stops its active run and removes the transcript, draft, and resu
 
 Type `/` at the start of the composer. Moshpit lists its own commands first, followed by commands from the current harness with its icon. Type a prefix such as `/comp` in Claude Code and press `Tab` to fill in `/compact`. Add any arguments, then press `Enter` to send it.
 
-Moshpit asks [Claude Code](https://code.claude.com/docs/en/agent-sdk/skills), [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#get_commands) or [OMP](https://omp.sh/docs/rpc) for commands in the chat’s working directory. The list is cached for one minute per chat. Codex’s app-server has no slash command catalog. Use `$` for Codex skills.
+Moshpit asks [Claude Code](https://code.claude.com/docs/en/agent-sdk/skills), [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#get_commands) or [Omp](https://omp.sh/docs/rpc) for commands in the chat’s working directory. The list is cached for one minute per chat. Codex’s app-server has no slash command catalog. Use `$` for Codex skills.
 
 Moshpit commands take priority. Other slash commands go to the harness as written, even if they don’t appear in the menu.
 
@@ -254,7 +254,7 @@ Type `$` at the start of a word in the composer and filter by name. For example,
 
 Moshpit looks for `SKILL.md` files in the project or worktree and in your user directories on the server. It searches `.claude/skills`, `.codex/skills`, `.pi/skills`, `.omp/skills`, and the shared `.agents/skills` and `.agent/skills` directories up to the repository root. It also checks `.opencode/skills` and `.hermes/skills`. At home, the default locations include `~/.pi/agent/skills`, `~/.omp/agent/skills`, `~/.config/opencode/skills`, `~/.hermes/skills` and `~/.gemini/config/skills`. Each name appears once. The closest project directory wins, then the active harness within that directory.
 
-Moshpit keeps `$name` in chat history. It uses native skill references when available and gives the agent the matching file path for skills from another tool. You can use OMP skills in any chat.
+Moshpit keeps `$name` in chat history. It uses native skill references when available and gives the agent the matching file path for skills from another tool. You can use Omp skills in any chat.
 
 ### New session
 

@@ -22,8 +22,6 @@ var (
 	claudeLogo []byte
 	//go:embed pi.png
 	piLogo []byte
-	//go:embed omp.png
-	ompLogo []byte
 	//go:embed opencode.png
 	opencodeLogo []byte
 	//go:embed hermes.png
@@ -46,7 +44,7 @@ func (p *imagePreviews) uploadLogos(colors palette) string {
 		session.Claude:      {claudeLogo, colors.Agents.Claude, colors.Agents.Claude.blend(ink{}, 45)},
 		session.Codex:       {openAILogo, color.White, color.Black},
 		session.Pi:          {piLogo, colors.Agents.Pi, colors.Agents.Pi.blend(ink{}, 45)},
-		session.OMP:         {ompLogo, colors.Agents.OMP, colors.Agents.OMP.blend(ink{}, 45)},
+		session.OMP:         {piLogo, colors.Agents.OMP, colors.Agents.OMP.blend(ink{}, 45)},
 		session.OpenCode:    {opencodeLogo, colors.Agents.OpenCode, colors.Agents.OpenCode.blend(ink{}, 45)},
 		session.Hermes:      {hermesLogo, colors.Agents.Hermes, colors.Agents.Hermes.blend(ink{}, 45)},
 		session.Antigravity: {antigravityLogo, colors.Agents.Antigravity, colors.Agents.Antigravity.blend(ink{}, 45)},

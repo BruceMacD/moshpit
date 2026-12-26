@@ -27,7 +27,7 @@ var Agents = [AgentCount]struct{ Name, Mark string }{
 	Claude:      {"Claude", "✳"},
 	Codex:       {"Codex", "✺"},
 	Pi:          {"Pi", "π"},
-	OMP:         {"OMP", "⊚"},
+	OMP:         {"Omp", "Π"},
 	OpenCode:    {"OpenCode", "▣"},
 	Hermes:      {"Hermes", "Ħ"},
 	Antigravity: {"Antigravity", "Λ"},
