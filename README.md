@@ -175,7 +175,7 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
 | `n` in the sidebar | Open the welcome screen for a new session |
 | `n` in the conversation, or `u` | Open agent updates |
-| `Tab` | Return to the chat list without cancelling the current turn. From the list, focus the conversation. |
+| `Tab` | Return to the chat list without cancelling the current turn. From the list, focus the selected chat’s message input. |
 | `Shift+Tab` in a chat | Switch between Ask and Auto for Claude Code or Codex. In the command or skill picker, move to the previous result. |
 | `h` or left arrow in the conversation | Return to the chat list |
 | `j`, `k`, or arrows | Select a chat |

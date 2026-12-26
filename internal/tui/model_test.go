@@ -179,6 +179,29 @@ func TestEnterOpensChatComposer(t *testing.T) {
 	}
 }
 
+func TestTabCyclesBetweenChatListAndInput(t *testing.T) {
+	for _, width := range []int{49, 120} {
+		m := resized(testModel(), width, 24)
+		m.selected = 1
+		c := m.chat()
+		c.Draft, c.Cursor, c.Scroll = "heo", 2, 0
+		press(&m, "tab")
+		if m.focus != focusComposer || m.View().Cursor == nil || c.Unread || c.Scroll != session.Latest {
+			t.Fatalf("Tab did not open the selected chat for typing at width %d", width)
+		}
+		press(&m, "l")
+		press(&m, "tab")
+		if m.focus != focusSidebar || m.View().Cursor != nil || c.Draft != "helo" || c.Cursor != 3 {
+			t.Fatalf("Tab should return to the chat list and preserve the draft at width %d", width)
+		}
+		press(&m, "tab")
+		press(&m, "l")
+		if m.focus != focusComposer || c.Draft != "hello" || c.Cursor != 4 || sent(m, session.Prompt, c.ID) {
+			t.Fatalf("Tab did not resume editing at width %d: %q", width, c.Draft)
+		}
+	}
+}
+
 func TestTabReturnsToChatsDuringTurn(t *testing.T) {
 	for _, width := range []int{24, 120} {
 		m := resized(testModel(), width, 24)
@@ -191,7 +214,10 @@ func TestTabReturnsToChatsDuringTurn(t *testing.T) {
 			t.Fatal("Tab should return to the chat list without cancelling the turn")
 		}
 		change(&m, 0, "done")
-		press(&m, "enter")
+		press(&m, "tab")
+		if m.focus != focusComposer || m.View().Cursor == nil {
+			t.Fatalf("Tab should resume typing after the turn finishes at width %d", width)
+		}
 		if footer := plainRows(m)[m.statusY()]; !strings.Contains(footer, "Tab Chats") || strings.Contains(footer, "Esc") {
 			t.Fatalf("unexpected idle footer at width %d: %q", width, footer)
 		}
