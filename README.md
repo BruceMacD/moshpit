@@ -32,11 +32,12 @@ The welcome screen lists the current project first, followed by previously opene
 
 Moshpit creates [`~/.moshpit/settings.json`](internal/tui/settings.json) for general settings and [`~/.moshpit/colors.json`](internal/tui/colors.json) for the palette, based on Rex’s **Merino Dark** theme. Reopen the UI to apply changes to either file. No server restart is needed. Omitted fields use the defaults.
 
-**Colorful Markdown** is on by default in prompts and replies. To turn it off, set `colorfulMarkdown` to `false` in `~/.moshpit/settings.json`.
+**Colorful Markdown** and [Rex alerts](#rex-alerts) are on by default. Set either option to `false` in `~/.moshpit/settings.json` to turn it off. For example, this keeps Markdown colors and disables Rex alerts.
 
 ```json
 {
-  "colorfulMarkdown": false
+  "colorfulMarkdown": true,
+  "rexNotifications": false
 }
 ```
 
@@ -103,6 +104,16 @@ During a run, `Shift+Tab` sets the mode for the next turn. For example, **Ask �
 Moshpit previews the requested action, the agent’s reason and the working directory when available. For a long command, press `Ctrl+O` to inspect the full request. Scroll with the arrow keys, Page Up, Page Down or the mouse wheel. `Esc` returns to your draft without answering.
 
 From either view, press `Ctrl+Y` to allow the action once or `Ctrl+N` to decline. Moshpit never applies a proposed rule for future commands. Other interactive questions are declined or cancelled.
+
+## Rex alerts
+
+Leave `pit` open in a Rex pane while you work elsewhere. Moshpit reports each top-level chat’s title and status to [Rex](https://www.superlogical.com/rex/docs/build/program-status). You get one completion per chat after queued prompts and delegated work finish. Failures report **Error**. Cancellations, child chats, successful `/loop` checks and old replies on reconnect stay quiet.
+
+For macOS banners, open [Rex Settings → Notifications → Program Activity](https://www.superlogical.com/rex/docs/reference/mac-settings#program-activity) and enable **Show system notifications** for **Done** and **Error**. Switch to another app to test it. Clicking a notification opens the Rex tab. Alerts stop when you exit the Moshpit UI, even though the server keeps working.
+
+On iPhone and iPad, check the chat list for unread replies. [Rex lists mobile push notifications as a planned feature](https://www.superlogical.com/rex/docs/build/program-status#in-rex).
+
+Set `"rexNotifications": false` in `~/.moshpit/settings.json` and reopen `pit` to stop sending activity to Rex. Moshpit’s unread markers still work.
 
 ## Local history
 
