@@ -510,7 +510,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		m.resizeSidebar(m.sidebarWidth + 2)
 	case "tab":
 		if m.focus == focusSidebar {
-			m.focus = focusChat
+			m.openSelectedChat()
 		} else {
 			m.focus = focusSidebar
 		}

@@ -1195,7 +1195,7 @@ var helpEntries = []helpEntry{
 	{"Type or /", "Search models in Moshpit / Harness"},
 	{"Esc (new chat)", "Back to chats"},
 	{"d (sidebar)", "Delete selected chat"}, {"p", "Pin or unpin selected chat"},
-	{"Tab", "Switch between chat list and conversation"}, {"j / k / arrows", "Select a chat"},
+	{"Tab", "Switch between chat list and message input"}, {"j / k / arrows", "Select a chat"},
 	{"Enter", "Open the selected chat"}, {"[ / ]", "Resize the sidebar"},
 	{"i / Enter", "Edit the composer"}, {"Enter", "Send now or queue while working"},
 	{"Alt+Enter", "Steer the current run"}, {"Ctrl+X", "Remove the last queued message"},
