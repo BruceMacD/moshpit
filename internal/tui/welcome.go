@@ -678,7 +678,8 @@ func (m model) harnessChoice(agent int) string {
 
 const (
 	stripInset = len("  Thinking ")
-	moreWidth  = len(" Add ")
+	moreLabel  = " More "
+	moreWidth  = len(moreLabel)
 	seeAll     = "[see all]"
 )
 
@@ -747,8 +748,8 @@ func (m *model) welcomeRecents(c *canvas, l welcomeLayout) {
 		button, role = c, "selected"
 	}
 	x := l.x + l.width - moreWidth
-	button.put(l.combo, x, "  +  ", role, moreWidth, 0)
-	button.put(l.combo+1, x, " Add ", role, moreWidth, 0)
+	button.put(l.combo, x, "  +", role, moreWidth, 0)
+	button.put(l.combo+1, x, moreLabel, role, moreWidth, 0)
 }
 
 type stripItem struct {
