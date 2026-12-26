@@ -39,22 +39,21 @@ func (m *model) mouseDown(mouse tea.Mouse) {
 	m.selection = textSelection{down: true, anchor: mouse, bounds: m.selectionBounds(mouse)}
 }
 
-func (m *model) mouseUp(mouse tea.Mouse) {
+func (m *model) mouseUp(mouse tea.Mouse) tea.Cmd {
 	if mouse.Button != tea.MouseLeft && mouse.Button != tea.MouseNone {
-		return
+		return nil
 	}
 	m.draggingSidebar = false
 	s := &m.selection
 	if !s.down {
-		return
+		return nil
 	}
 	m.extendSelection(mouse)
 	s.down = false
 	if !s.active() {
 		anchor := s.anchor
 		m.selection = textSelection{}
-		m.handleMouseClick(anchor)
-		return
+		return m.handleMouseClick(anchor)
 	}
 	draft := s.frame.draft
 	a, b := s.endpoints()
@@ -69,6 +68,7 @@ func (m *model) mouseUp(mouse tea.Mouse) {
 		}
 		m.focus = focusComposer
 	}
+	return nil
 }
 
 // A drag belongs to the pane or overlay it starts in. In particular, copying

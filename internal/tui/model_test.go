@@ -148,6 +148,63 @@ func TestSidebarNewChatShortcut(t *testing.T) {
 	}
 }
 
+func TestMobileExitButton(t *testing.T) {
+	const label = "[ Exit ]"
+	for _, size := range [][2]int{{49, 23}, {36, 19}, {24, 12}, {40, 9}, {20, 7}} {
+		m := resized(testModel(), size[0], size[1])
+		m.chat().Draft = "keep this draft"
+		rows := plainRows(m)
+		x := m.width - len(label)
+		if !strings.HasSuffix(rows[0], label) || !strings.Contains(rows[m.sidebarSearchY()], "Search") {
+			t.Fatalf("missing Exit or Search at %v:\n%s", size, strings.Join(rows, "\n"))
+		}
+		c := m.renderCanvas()
+		for _, cell := range c.rows[0][x:] {
+			if m.theme.styles[cell.style].key.role != "muted" {
+				t.Fatalf("Exit should use the muted color at %v", size)
+			}
+		}
+		for row := range min(3, max(1, m.sidebarSearchY())) {
+			for _, col := range []int{x, x + 4, m.width - 1} {
+				tap := m
+				if cmd := click(&tap, col, row); cmd == nil || cmd() != tea.Quit() {
+					t.Fatalf("tap at (%d, %d) missed Exit at %v", col, row, size)
+				}
+				if tap.showQuit || len(tap.outbox) != 0 || tap.chat().Status != "working" || tap.chat().Draft != "keep this draft" {
+					t.Fatal("Exit should only detach the current UI")
+				}
+			}
+		}
+		click(&m, 3, m.sidebarSearchY())
+		m.searchQuery = strings.Repeat("x", m.width)
+		if cursor := m.View().Cursor; cursor == nil || cursor.Y == 0 && cursor.X >= x || !strings.HasSuffix(plainRows(m)[0], label) {
+			t.Fatalf("search overlaps Exit at %v", size)
+		}
+	}
+}
+
+func TestMobileExitRequiresChatListTap(t *testing.T) {
+	m := resized(testModel(), 49, 23)
+	x, y := m.width-4, 0
+	mouseDown(&m, x, y)
+	_, cmd := m.Update(tea.MouseReleaseMsg{X: x, Y: y + 1, Button: tea.MouseLeft})
+	if cmd != nil {
+		t.Fatal("dragging over Exit triggered a tap")
+	}
+	m.showQuit = true
+	if cmd := click(&m, x, y); cmd != nil || m.showQuit {
+		t.Fatal("a tap outside a dialog should only dismiss it")
+	}
+	m.openSelectedChat()
+	if strings.Contains(plainRows(m)[y], "[ Exit ]") || click(&m, x, y) != nil || m.focus != focusSidebar {
+		t.Fatal("the chat header should still return to the list")
+	}
+	m = resized(m, narrowWidth, 23)
+	if strings.Contains(strings.Join(plainRows(m), "\n"), "[ Exit ]") || click(&m, m.sidebarRight()-6, y) != nil {
+		t.Fatal("desktop should not have an Exit button")
+	}
+}
+
 func TestMobileNewChatButton(t *testing.T) {
 	const label = "+ New chat"
 	for _, size := range [][2]int{{44, 28}, {33, 17}, {32, 16}, {24, 10}, {20, 7}} {
@@ -1636,10 +1693,11 @@ func resized(m model, width, height int) model {
 	return updated.(model)
 }
 
-func click(m *model, x, y int) {
+func click(m *model, x, y int) tea.Cmd {
 	mouseDown(m, x, y)
-	updated, _ := m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+	updated, cmd := m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
 	*m = updated.(model)
+	return cmd
 }
 
 func mouseDown(m *model, x, y int) {
