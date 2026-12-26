@@ -1,6 +1,6 @@
 # Session messaging and delegation over MCP
 
-Moshpit connects Claude Code, Codex, Pi, OMP, OpenCode, Hermes and Antigravity to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
+Moshpit connects Claude Code, Codex, Pi, Omp, OpenCode, Hermes and Antigravity to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
 
 ## Try it
 
@@ -69,7 +69,7 @@ To correct an active turn you started, call `send_message` with its exact receip
 
 The call waits for the harness to accept the input and returns `delivery: "steered"` with the same receipt. With `wait: true`, confirmation and the reply share the timeout. If confirmation times out, the result includes `delivery: "unconfirmed"`. Check the transcript before retrying. Moshpit never queues a failed correction. Check `live_steering` in `list_harnesses` before steering. ACP sessions support queued follow-ups. Steering requires an active turn with no pending approval or other correction awaiting confirmation.
 
-Moshpit uses [OMP steering](https://omp.sh/docs/rpc), [Codex turn steering](https://developers.openai.com/codex/app-server/#steer-an-active-turn), [Pi’s steer command](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#steer) and [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode) with [user message replay](https://code.claude.com/docs/en/cli-reference#cli-flags).
+Moshpit uses [Omp steering](https://omp.sh/docs/rpc), [Codex turn steering](https://developers.openai.com/codex/app-server/#steer-an-active-turn), [Pi’s steer command](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#steer) and [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode) with [user message replay](https://code.claude.com/docs/en/cli-reference#cli-flags).
 
 ### Delegate a new task
 
@@ -108,12 +108,12 @@ The first turn of a new child reports back automatically. The parent can finish 
 ```text
 Claude Code ── stdio ── pit mcp ──┐
 Codex ──────── stdio ── pit mcp ──┼── private Unix socket ── pit server ── SQLite
-Pi and OMP ─── stdio ── pit mcp ──┤                              │
+Pi and Omp ─── stdio ── pit mcp ──┤                              │
 ACP agents ─── stdio ── pit mcp ──┤                              │
 Terminal UI ──────────────────────┘                        harness runners
 ```
 
-The [harness adapters](../internal/harness/mcp.go) supply a temporary Claude MCP config, Codex thread configuration on start and resume, a temporary Pi extension using `registerMcpServer`, or an OMP plugin directory containing a private MCP configuration. ACP harnesses receive the bridge command and its per-run environment over stdio on session creation and resume. Existing external MCP settings stay with the harness. The bridge runs the same executable as the engine. Air retains its last development binary under `.moshpit-air.bin/` so detached servers can launch it after the watcher exits.
+The [harness adapters](../internal/harness/mcp.go) supply a temporary Claude MCP config, Codex thread configuration on start and resume, a temporary Pi extension using `registerMcpServer`, or an Omp plugin directory containing a private MCP configuration. ACP harnesses receive the bridge command and its per-run environment over stdio on session creation and resume. Existing external MCP settings stay with the harness. The bridge runs the same executable as the engine. Air retains its last development binary under `.moshpit-air.bin/` so detached servers can launch it after the watcher exits.
 
 The [server](../internal/server/mcp.go) binds the socket connection to a random grant valid for one live run. The engine derives the sender from this binding. The [read tools](../internal/server/mcp_read.go) use the project path for visibility. This is an application-level scope within one OS account. It does not sandbox other tools the CLI can run.
 

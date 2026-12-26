@@ -233,6 +233,7 @@ func TestCompactRecentHarnessSelection(t *testing.T) {
 
 func TestHarnessStrip(t *testing.T) {
 	m := resized(testModel(), 110, 24)
+	m.installed[session.OMP] = true
 	m.chats = m.chats[:1]
 	m.openForm()
 	press(&m, "c")
@@ -258,7 +259,7 @@ func TestHarnessStrip(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(row(), "✳ Claude  ✺ Codex  π Pi") {
+	if !strings.Contains(row(), "✳ Claude  ✺ Codex  π Pi  Π Omp") {
 		t.Fatalf("missing installed harnesses: %q", row())
 	}
 	check("Codex", false, false)
@@ -271,7 +272,9 @@ func TestHarnessStrip(t *testing.T) {
 	check("Claude", false, true)
 	press(&m, "right")
 	press(&m, "right")
-	check("Pi", true, false)
+	check("Pi", true, true)
+	press(&m, "right")
+	check("Omp", true, false)
 	press(&m, "right")
 	check("Claude", false, true)
 	m = resized(m, 110, 24)

@@ -176,7 +176,7 @@ func (w wire) piTurn(emit func(Event)) error {
 	}
 }
 
-// Pi and OMP stream the same message and tool events, but have different
+// Pi and Omp stream the same message and tool events, but have different
 // startup handshakes and completion signals.
 func (f piFrame) output(pending partials, failure error, emit func(Event)) error {
 	switch f.Type {

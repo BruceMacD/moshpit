@@ -50,7 +50,7 @@ func runOMP(ctx context.Context, req Request, emit func(Event)) error {
 	}
 	if req.SessionID != "" {
 		if _, err := os.Stat(req.SessionID); err != nil {
-			return fmt.Errorf("resume OMP session: %w", err)
+			return fmt.Errorf("resume Omp session: %w", err)
 		}
 		args = append(args, "--session", req.SessionID)
 	}
@@ -73,7 +73,7 @@ func runOMP(ctx context.Context, req Request, emit func(Event)) error {
 		}
 		file := state.Data.SessionFile
 		if file == "" {
-			return errors.New("OMP did not report a session file")
+			return errors.New("Omp did not report a session file")
 		}
 		if err := w.piInput("prompt", req.textPrompt(), req.Images); err != nil {
 			return err
@@ -93,7 +93,7 @@ func (w wire) ompReady() error {
 			return nil
 		case "notice":
 			if len(f.Message) > 0 {
-				return fmt.Errorf("OMP startup: %s", f.Message)
+				return fmt.Errorf("Omp startup: %s", f.Message)
 			}
 		}
 	}
@@ -164,7 +164,7 @@ func (w wire) ompTurn(file string, emit func(Event)) error {
 			case "error":
 				return errors.New(f.errorText())
 			default:
-				return fmt.Errorf("unknown OMP prompt status %q", f.Status)
+				return fmt.Errorf("unknown Omp prompt status %q", f.Status)
 			}
 		case "session_settled":
 			// A completed prompt may still have background jobs that wake the agent.
