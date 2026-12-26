@@ -234,7 +234,8 @@ func (m model) View() tea.View {
 	}
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
-		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, 4+runewidth.StringWidth(m.searchQuery)), m.sidebarSearchY())
+		search := m.sidebarHeader().search
+		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, search.width-2, 4+runewidth.StringWidth(m.searchQuery)), search.y)
 	} else if c.hasInput && (m.formInputFocused() || (m.focus == focusComposer && !dialogOpen)) {
 		view.Cursor = tea.NewCursor(c.inputX, c.inputY)
 	}
@@ -289,27 +290,44 @@ var compactLogo = [...]string{
 	"⠘⠄⢸ ⠈⢞⠁⢳⠋ ⢇⠸ ⢇ ⠇⢈⠇",
 }
 
-func (m model) sidebarWordmark() []string {
-	right := m.sidebarRight()
-	switch {
-	case m.narrow() && m.height < 10:
-		// Keep Search, the selected chat and New chat reachable.
-		return nil
-	case right-3 < 19 || m.height < 12 || m.narrow() && m.height < 16:
-		// Reclaim space for chats when the mobile keyboard is open.
-		return []string{"MOSHPIT"}
-	case right-4 < 29:
-		return compactLogo[:]
-	default:
-		return sidebarLogo[:]
+const mobileExitLabel = "[ Exit ]"
+
+type sidebarHeader struct {
+	wordmark     []string
+	search, exit rect
+}
+
+func (m model) sidebarHeader() sidebarHeader {
+	h := sidebarHeader{search: m.sidebarAction(0)}
+	right := h.search.width
+	if m.narrow() {
+		// Extend the top-right target to the left and below the label.
+		const width = len(mobileExitLabel) + 3
+		if right >= 20 {
+			h.exit = rect{right - width, 0, width, mobileRowHeight}
+			right = h.exit.x + 1
+		}
+		if m.height < 10 {
+			// Share the top row with Search to leave a full chat row visible.
+			h.search.width -= h.exit.width
+			h.exit.height = 1
+			return h
+		}
 	}
+	switch {
+	case right-3 < 19 || m.height < 12 || m.narrow() && m.height < 16:
+		h.wordmark = []string{"MOSHPIT"}
+	case right-4 < 29:
+		h.wordmark = compactLogo[:]
+	default:
+		h.wordmark = sidebarLogo[:]
+	}
+	h.search.y = panePadding + len(h.wordmark) + 1
+	return h
 }
 
 func (m model) sidebarSearchY() int {
-	if lines := len(m.sidebarWordmark()); lines > 0 {
-		return panePadding + lines + 1
-	}
-	return 0
+	return m.sidebarHeader().search.y
 }
 
 func (m model) sidebarListY() int {
@@ -321,19 +339,19 @@ func (m model) sidebarListY() int {
 	return y + 2
 }
 
-func (m model) sidebar(c *canvas) {
-	right := m.sidebarRight()
-	for i, line := range m.sidebarWordmark() {
-		c.put(panePadding+i, 2, line, "title", right-3, 0)
-	}
-	searchY := m.sidebarSearchY()
+func (m model) sidebarSearch(c *canvas, r rect) {
+	searchY, right := r.y, r.width
 	search := m.searchQuery
 	role := "muted"
-	if search == "" {
-		search = "Search chats"
-	}
 	if m.focus == focusSearch {
 		role = "text"
+	}
+	if search == "" {
+		if right < 18 {
+			c.put(searchY, 2, "Search", role, right-2, 0)
+			return
+		}
+		search = "Search chats"
 	}
 	c.put(searchY, 2, "/ "+fit(search, right-6, true), role, right-3, 0)
 	if running := m.runningCount(); running > 0 {
@@ -347,9 +365,21 @@ func (m model) sidebar(c *canvas) {
 			c.put(searchY, right-1-len(label), label, "activity", len(label), 0)
 		}
 	}
+}
+
+func (m model) sidebar(c *canvas) {
+	right := m.sidebarRight()
+	header := m.sidebarHeader()
+	for i, line := range header.wordmark {
+		c.put(panePadding+i, 2, line, "title", right-3, 0)
+	}
+	if r := header.exit; r.width > 0 {
+		c.put(r.y, right-len(mobileExitLabel), mobileExitLabel, "muted", len(mobileExitLabel), 0)
+	}
+	m.sidebarSearch(c, header.search)
 	rows := m.sidebarRows()
 	newChat := m.newChatAction()
-	if top := searchY + 2; len(rows) == 0 && m.searchQuery != "" && top < newChat.y {
+	if top := header.search.y + 2; len(rows) == 0 && m.searchQuery != "" && top < newChat.y {
 		c.put(top, 2, "No matching chats", "muted", right-3, 0)
 	}
 	for _, row := range rows {

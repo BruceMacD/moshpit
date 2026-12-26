@@ -382,7 +382,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.MouseReleaseMsg:
-		m.mouseUp(msg.Mouse())
+		cmd = m.mouseUp(msg.Mouse())
 	case tea.MouseWheelMsg:
 		m.selection = textSelection{}
 		m.handleMouseWheel(msg.Mouse())
@@ -1219,23 +1219,23 @@ func (m *model) resizeSidebar(width int) {
 	}
 }
 
-func (m *model) handleMouseClick(mouse tea.Mouse) {
+func (m *model) handleMouseClick(mouse tea.Mouse) tea.Cmd {
 	if m.form.creating || (m.form.dir != nil && m.form.dir.saving) || mouse.Button != tea.MouseLeft {
-		return
+		return nil
 	}
 	// The text fields opt back in only when tapped directly.
 	m.form.browsing = m.narrow() && m.form.open
 	if m.handleDialogClick(mouse) {
-		return
+		return nil
 	}
 	if m.showConversation() && mouse.Y < m.mobileHeaderHeight() {
 		m.review, m.completion = nil, nil
 		m.focus = focusSidebar
-		return
+		return nil
 	}
 	if m.review != nil {
 		if mouse.X >= m.conversationX() {
-			return
+			return nil
 		}
 		m.review = nil
 	}
@@ -1243,34 +1243,38 @@ func (m *model) handleMouseClick(mouse tea.Mouse) {
 		l := m.completionLayout()
 		if l.contains(mouse.X, mouse.Y) {
 			m.insertCompletion(l.first + mouse.Y - l.y)
-			return
+			return nil
 		}
 		m.completion = nil
 	}
 	if m.form.open && mouse.X >= m.conversationX() {
 		m.clickWelcome(mouse.X, mouse.Y)
-		return
+		return nil
 	}
 	if mouse.Y == m.statusY() {
 		if !m.form.open && len(m.unreadChats()) > 0 && mouse.X < m.width/2 {
 			m.showNotifications = true
 			m.notificationIndex = 0
 		}
-		return
+		return nil
 	}
 	if m.showConversation() && mouse.X >= m.conversationX() {
 		m.handleConversationClick(mouse)
-		return
+		return nil
 	}
-	m.handleSidebarClick(mouse)
+	return m.handleSidebarClick(mouse)
 }
 
-func (m *model) handleSidebarClick(mouse tea.Mouse) {
-	if mouse.Y < m.sidebarListY() && m.sidebarAction(m.sidebarSearchY()).contains(mouse.X, mouse.Y) {
+func (m *model) handleSidebarClick(mouse tea.Mouse) tea.Cmd {
+	header := m.sidebarHeader()
+	if header.exit.contains(mouse.X, mouse.Y) {
+		return tea.Quit
+	}
+	if header.search.contains(mouse.X, mouse.Y) && mouse.Y < m.sidebarListY() {
 		m.form, m.notice = sessionForm{}, ""
 		m.focus = focusSidebar
 		m.openSearch()
-		return
+		return nil
 	}
 	for _, row := range m.sidebarRows() {
 		if row.contains(mouse.X, mouse.Y) {
@@ -1281,16 +1285,17 @@ func (m *model) handleSidebarClick(mouse tea.Mouse) {
 			if !m.narrow() {
 				m.focus = focusSidebar
 			}
-			return
+			return nil
 		}
 	}
 	if m.form.open {
-		return
+		return nil
 	}
 	m.focus = focusSidebar
 	if m.newChatAction().contains(mouse.X, mouse.Y) {
 		m.openForm()
 	}
+	return nil
 }
 
 func (m *model) handleConversationClick(mouse tea.Mouse) {

@@ -137,6 +137,8 @@ The default database is `~/Library/Application Support/pit/pit.db` on macOS and 
 
 Terminals narrower than 70 columns show the chat list or the conversation at full width. Tap a chat title or the padding above or below it to open the chat. Tap anywhere in the **← All chats** header or press `Tab` to return to the list. The button reads **← Chats** below 28 columns.
 
+Tap **Exit** at the top right of the chat list to return to the terminal. The server and active agents keep running. Run `pit` to reconnect.
+
 Prompts and replies render Markdown, including lists, tables and links. Code blocks show their original fences and language labels, with syntax highlighting for recognized languages. `Ctrl+K` copies only the code from the last block at or above your scroll position, preserving tabs and original line breaks.
 
 In Rex, kitty and Ghostty, agent replies can show local Markdown images inline, such as `![Preview](screenshots/home.png)`. Relative paths start in the chat’s project or worktree. Absolute paths and local `file://` URLs also work. When Codex generates an image, Moshpit adds the saved file to the reply even if the agent only writes a caption. Keep that file available to see the preview when you reopen the chat.
