@@ -208,8 +208,13 @@ func (m *model) changeForm(direction int) {
 	case projectField:
 		f.project = wrapIndex(f.project+direction, len(m.projects))
 	case modelField:
-		if len(m.models[f.agent]) == 0 {
+		count := len(m.models[f.agent])
+		if count == 0 {
 			m.requestModels(f.agent)
+			return
+		}
+		if m.narrow() {
+			f.model = wrapIndex(f.model+direction, count)
 			return
 		}
 		current := slices.IndexFunc(f.modelItems, func(item stripItem) bool { return item.index == f.model })
@@ -324,6 +329,7 @@ type welcomeLayout struct {
 	rect
 	title, project, combo, worktree, footer int
 	harness, model, thinking                int
+	recent                                  [recentLimit]rect
 }
 
 func (m model) welcomeLayout() welcomeLayout {
@@ -339,34 +345,25 @@ func (m model) welcomeLayout() welcomeLayout {
 	}
 	width := max(0, min(welcomeWidth, room-2*inset))
 	r := rect{x: left + (room-width)/2, width: width}
-	headerTitle := m.mobileTitleY()
-	header := headerTitle + 1 // The form supplies the padding below the title.
-	available := m.height - header
+	if m.narrow() {
+		return m.mobileWelcomeLayout(r, art)
+	}
+	available := m.height
 	if m.showSidebar() {
 		available-- // The footer spans both panes.
 	}
 	minimum := 7 + art
-	if header > 0 {
-		minimum-- // The title is already in the mobile header.
-	}
 	// Put any odd row inside the form, not in one of its margins.
 	padding := max(panePadding, (available-12-art)/2)
-	r.y, r.height = header+padding, available-2*padding
+	r.y, r.height = padding, available-2*padding
 	if r.height < minimum {
-		r.y, r.height = header, min(available, minimum)
+		r.y, r.height = 0, min(available, minimum)
 	}
 	h := r.height - art
 	l := welcomeLayout{rect: r, title: r.y + art, footer: r.y + r.height - 1}
-	if header > 0 {
-		l.title = headerTitle
-		h++ // The title already has its own row in the header.
-	}
 	l.worktree = l.footer - 1
 	if h >= 9 {
 		l.worktree--
-	}
-	if m.narrow() && h >= 12 && l.footer+1 < m.statusY() {
-		l.worktree-- // Leave a touch row between Worktree and the Start outline.
 	}
 	l.combo = l.worktree - 2 // Harness name, then model.
 	if h >= 10 {
@@ -389,7 +386,10 @@ func (m model) showMosh() bool {
 	// On phones leave room for the touch controls before adding the animation.
 	minHeight := 22
 	if m.narrow() {
-		minHeight = m.mobileTitleY() + 1 + 24
+		if m.form.picking && !m.form.choosingProject() {
+			return false
+		}
+		minHeight = m.mobileHeaderHeight() + 25
 	}
 	return m.width >= 24 && m.height >= minHeight
 }
@@ -500,6 +500,9 @@ func (m *model) clickWelcome(x, y int) {
 	case f.choosingProject():
 		m.clickPicker(x, y)
 		return
+	case m.narrow():
+		m.clickMobileWelcome(l, x, y)
+		return
 	case f.previous != nil:
 		if !m.installed[f.agent] && y != l.harness {
 			return
@@ -552,7 +555,7 @@ func (m *model) clickWelcome(x, y int) {
 			}
 		}
 		return
-	case y == l.worktree || m.narrow() && y > l.combo+1 && y < l.footer-1:
+	case y == l.worktree:
 		f.field, f.more = worktreeField, false
 	default:
 		return
@@ -573,6 +576,9 @@ func (m *model) clickWelcome(x, y int) {
 }
 
 func (m model) welcomeView(c *canvas) {
+	if m.narrow() && m.form.picking && m.form.field != projectField {
+		return // The picker gets the whole screen on phones.
+	}
 	l := m.welcomeLayout()
 	put := func(y int, text, role string) {
 		c.put(y, l.x, fit(text, l.width, true), role, l.width, 0)
@@ -592,13 +598,7 @@ func (m model) welcomeView(c *canvas) {
 		title = "Moshpit / Harness"
 	}
 	if m.mobileHeaderHeight() > 0 {
-		buttonWidth := m.mobileBackButton(c, l.title)
-		x, room := 2, m.width-4
-		if l.title == 0 {
-			x = buttonWidth + 2
-			room = m.width - x
-		}
-		c.put(l.title, x, fit(title, room, true), "title", room, 0)
+		m.mobileSessionHeader(c, title)
 	} else if f.previous != nil || f.choosingProject() {
 		put(l.title, title, "title")
 	} else {
@@ -622,6 +622,8 @@ func (m model) welcomeView(c *canvas) {
 		m.pathView(c)
 	} else if f.choosingProject() {
 		m.projectView(c)
+	} else if m.narrow() {
+		m.mobileSessionFields(c, l)
 	} else if f.previous != nil && !m.installed[f.agent] {
 		m.welcomeStrip(c, l, l.harness, agentField, "Harness")
 		m.unavailableHarness(c, l)
@@ -647,15 +649,17 @@ func (m model) welcomeView(c *canvas) {
 			c.put(l.project+1, l.x+2, fit(project.Path, l.width-2, true), "muted", l.width-2, 0)
 		}
 		m.welcomeRecents(c, l)
+	}
+	if f.previous == nil && !f.choosingProject() {
 		check := "[ ] Create"
 		if f.worktree {
 			check = "[x] Create"
 		}
 		m.welcomeOption(c, l, l.worktree, worktreeField, "Worktree", check)
-	}
-	if f.previous == nil && !m.installed[f.agent] && !f.choosingProject() {
-		put(l.footer, "Add an agent to PATH.", "notice")
-		return
+		if !m.installed[f.agent] {
+			put(l.footer, "Add an agent to PATH.", "notice")
+			return
+		}
 	}
 	if f.creating {
 		label := "Creating session…"
@@ -685,11 +689,15 @@ func (m model) welcomeView(c *canvas) {
 }
 
 const disabledApply = "[ Apply ]"
+const mobileCancel = "[ Cancel ]"
 
 // Leave room for Cancel on the left and Apply on the right.
 func (m *model) unavailableFooter(width int) (back, message string, inline bool) {
 	message = session.Agents[m.form.agent].Name + " is not installed"
 	room := width - len(message) - len(disabledApply) - 4
+	if m.narrow() {
+		return mobileCancel, message, room >= len(mobileCancel)
+	}
 	if room >= len("Esc") {
 		return fittingHint(room, "Esc Cancel", "Esc"), message, true
 	}
@@ -780,6 +788,20 @@ func (m *model) modelStatus(agent int) string {
 	return "No models"
 }
 
+func (m *model) recentDetail(pair combo, room int) string {
+	models := m.models[pair.agent]
+	if len(models) == 0 {
+		return m.modelStatus(pair.agent)
+	}
+	name := m.modelLabel(pair.agent, models[pair.model])
+	if level := pair.thinkingLevel(); level != "" {
+		if text := name + " · " + thinkingLabel(level); ansi.StringWidth(text) <= room {
+			return text
+		}
+	}
+	return name
+}
+
 func (m *model) welcomeRecents(c *canvas, l welcomeLayout) {
 	if m.welcomeFocus(comboField) {
 		c.put(l.combo-1, l.x, "❯ Harness", "title", 9, 0)
@@ -803,15 +825,7 @@ func (m *model) welcomeRecents(c *canvas, l welcomeLayout) {
 			continue
 		}
 		name := fit(m.harnessChoice(pair.agent), room, true)
-		detail := m.modelStatus(pair.agent)
-		if models := m.models[pair.agent]; len(models) > 0 {
-			detail = m.modelLabel(pair.agent, models[pair.model])
-		}
-		if level := pair.thinkingLevel(); level != "" {
-			if text := detail + " · " + thinkingLabel(level); ansi.StringWidth(text) <= room {
-				detail = text
-			}
-		}
+		detail := m.recentDetail(pair, room)
 		tile.put(l.combo, item.x, " "+name, nameRole, width, 0)
 		tile.agentIcon(l.combo, item.x+1)
 		tile.put(l.combo+1, item.x, " "+fitEnd(detail, room), modelRole, width, 0)
@@ -836,6 +850,10 @@ type stripItem struct {
 func (m *model) fitModels() {
 	f := &m.form
 	f.modelItems = f.modelItems[:0]
+	if m.narrow() {
+		f.more = false
+		return
+	}
 	models := m.models[f.agent]
 	if len(models) == 0 {
 		return
@@ -1027,13 +1045,17 @@ func chevrons(width int) string {
 func (m model) welcomeOption(c *canvas, l welcomeLayout, y, field int, label, value string) {
 	labelRole, valueRole := "muted", "text"
 	if m.welcomeFocus(field) {
-		c.put(y, l.x, "❯", "focus", l.width, 0)
+		marker := "❯"
+		if m.narrow() {
+			marker = ""
+		}
+		c.put(y, l.x, marker, "focus", l.width, 0)
 		labelRole, valueRole = "focus", "focus"
 	}
 	c.put(y, l.x+2, label, labelRole, 8, 0)
 	right := l.x + l.width
 	available := max(0, l.width-3-len(label))
-	cycle := field == projectField && len(m.projects) > 1
+	cycle := field == projectField && len(m.projects) > 1 && !m.narrow()
 	if cycle {
 		available = max(0, available-runewidth.StringWidth(chevrons(l.width)))
 	}
@@ -1106,6 +1128,9 @@ func (m model) welcomeActions(l welcomeLayout) []welcomeAction {
 		if m.catalog[f.agent] == catalogLoading {
 			if back == "" {
 				return nil
+			}
+			if m.narrow() {
+				return []welcomeAction{text(0, mobileCancel, "esc")}
 			}
 			return []welcomeAction{text(0, "Esc Cancel", "esc")}
 		}

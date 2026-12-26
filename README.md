@@ -276,7 +276,9 @@ Moshpit keeps `$name` in chat history. It uses native skill references when avai
 
 When you have chats, **New session** opens beside the chat list. On narrow screens, tap the header to return to the list or to the chat where you entered `/new`.
 
-On a phone, tap **More** and **[see all]** to browse models, or **Project** and **+ Add project** to browse folders. Tap the search field or path to type. A hardware keyboard can start typing immediately.
+On a phone, tap a recent harness and model pair to select it. A check mark shows your choice. Tap **More** to change the harness, model, or thinking level. Tap anywhere on a setting’s row to see its options.
+
+Tap **Project** to switch projects or **+ Add project** to browse folders. Swipe through longer lists or use **Prev** and **Next**. Tap a search field or path to type. A hardware keyboard can start typing immediately.
 
 Rex on iOS can open the keyboard on any terminal tap. To keep it closed across all Rex terminals on that device, turn on [Settings → Keyboard → Open Keyboard Manually](https://www.superlogical.com/rex/docs/reference/ios-settings#keyboard). Tap Rex’s keyboard button to type.
 
@@ -284,11 +286,11 @@ Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. 
 
 **Harness** shows your three most recent distinct harness and model pairs, newest first. Each uses the thinking level from its latest chat. Click a pair or use `←` and `→` to select it. Press `Enter` to move to **Worktree**.
 
-Select **More** at the end of the row or press `+` to open **Moshpit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
+Select **More** or press `+` to open **Moshpit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
 
 Installed harnesses come first. Supported harnesses without an installed CLI appear in gray at the end. Selecting one shows which CLI is missing and disables **Apply**. Reopen `pit` after installing or removing a CLI to refresh the list.
 
-The **Model** row shows only names that fit. Select **[see all]** to search the full list, or start typing a model or provider name. `/` also opens search. Use `↑` and `↓` to move through matches and `Enter` to select one. `Ctrl+U` clears the search. `Esc` keeps the current model.
+On wider screens, the **Model** row shows only names that fit. Select **[see all]** to search the full list, or start typing a model or provider name. `/` also opens search. Use `↑` and `↓` to move through matches and `Enter` to select one. `Ctrl+U` clears the search. `Esc` keeps the current model.
 
 **Auto** leaves the CLI's thinking settings alone. Switching harnesses resets the level to **Auto**. Available levels depend on the CLI, and not every model supports every level.
 

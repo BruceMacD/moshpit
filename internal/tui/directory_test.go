@@ -152,3 +152,36 @@ func TestAddProjectPasteAndClick(t *testing.T) {
 		t.Fatal("cancel changed project or draft")
 	}
 }
+
+func TestMobileFolderPages(t *testing.T) {
+	m := resized(testModel(), 49, 23)
+	m.openForm()
+	l := m.welcomeLayout()
+	click(&m, l.x, l.project)
+	click(&m, l.x, l.project)
+	dirs := []string{"a/", "b/", "c/", "d/", "e/", "f/", "g/", "h/", "i/", "j/", "k/", "l/", "m/", "n/"}
+	m.apply(session.Event{Kind: session.Directories, Dirs: dirs})
+	p := m.pathLayout()
+	page := p.y + p.height - 2
+	if p.rowHeight < 2 || !strings.Contains(plainRows(m)[page], "Next") {
+		t.Fatal("long directory listing should offer Next and large tap targets")
+	}
+	click(&m, p.x+p.width-1, page)
+	next := m.pathLayout()
+	if next.first != p.rows || !strings.Contains(plainRows(m)[page], "Prev") || m.form.dir.path != "" || m.View().Cursor != nil {
+		t.Fatal("paging opened a directory or focused the editor")
+	}
+	click(&m, p.x, page)
+	if m.pathLayout().first != 0 {
+		t.Fatal("Prev did not return to the first folders")
+	}
+	click(&m, p.x+p.width-1, page)
+	click(&m, p.x+3, next.itemY(0)+1)
+	if m.form.dir.path != dirs[next.first] || m.View().Cursor != nil || sent(m, session.AddProject, 0) {
+		t.Fatal("tapping the second line of a folder should only open that folder")
+	}
+	m.apply(session.Event{Kind: session.Directories, Path: m.form.dir.path, Dirs: []string{"child/"}})
+	if row := strings.TrimSpace(plainRows(m)[page]); row != "" {
+		t.Fatalf("expected an empty paging row for a short folder list, got %q", row)
+	}
+}
