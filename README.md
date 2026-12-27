@@ -210,7 +210,15 @@ Press `Esc` in a waiting parent to stop automatic delivery and keep the children
 
 Each agent can read prompts and replies from other saved conversations in the project. Unsent drafts stay private. Children share the current checkout unless you request a separate Git worktree. Each harness uses its own permissions and provider account.
 
-See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messaging, waits and cancellation. The `pit mcp` command is a stdio bridge. Moshpit supplies the calling session's identity when it starts the bridge.
+Run `pit tools` to list the [ten session tools](docs/mcp.md), or `pit tools schema send_message` to inspect one. These work from any terminal. During an active turn, the agent can also call the tools from its shell.
+
+```sh
+pit tools call whoami
+pit tools call list_sessions
+pit tools call read_session '{"session_id":12,"limit":3}'
+```
+
+The CLI and the `pit mcp` stdio bridge use the same session permissions. An ordinary terminal cannot act as the selected chat. See [CLI examples](docs/mcp.md#command-line-tools) for JSON output and reading arguments from stdin.
 
 ## Controls
 

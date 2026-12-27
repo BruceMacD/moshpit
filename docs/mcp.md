@@ -14,6 +14,30 @@ For parallel work, ask the agent to start independent child sessions and end its
 
 New child sessions start in [**No approvals**](../README.md#tool-approvals), even if the parent uses Ask. Existing sessions keep their saved mode. Agents cannot change the approval mode or answer a pending request through MCP.
 
+## Command-line tools
+
+Run these commands in any shell to browse the tool catalog. They work without a running server. `pit tools` is short for `pit tools list`. Both `moshpit` and `pit` accept `tools` or `tool`.
+
+```sh
+pit tools
+pit tools list --search session --json
+pit tools schema send_message
+```
+
+**Calls require an active Moshpit agent turn.** The agent can use the following commands from its shell. The server identifies the caller from that turn, regardless of the terminal's selected chat or the current directory.
+
+```sh
+pit tools call whoami
+pit tools call list_sessions
+pit tools call read_session '{"session_id":12,"limit":3}'
+printf '%s\n' '{"session_id":12,"text":"Which tests passed?","wait":true}' |
+  pit tools call send_message --stdin
+```
+
+Use a session ID from `list_sessions` in place of 12. Pass one JSON object inline or through `--stdin`. Omitting the arguments sends `{}`. The default call output is the tool's JSON result. With `--json`, calls print the full MCP response including `structuredContent`, listings print a `tools` array inside an object, and schemas print the compact MCP tool definition. Errors go to stderr with a nonzero exit status.
+
+Moshpit adds both command names to the harness's `PATH` and sets `PIT_RUN_FILE` to a private file for that run. The server rejects the grant when the turn ends. Moshpit removes the file when the harness exits. If a harness sandbox blocks access to the file or socket, use the registered MCP tools.
+
 ## Tool reference
 
 Use numeric Moshpit session IDs from `list_sessions`. A **receipt** is the pair `session_id` and `run_id` returned by `send_message` or `create_session`. It identifies exactly one turn, even when the target has since answered another prompt.

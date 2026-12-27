@@ -135,6 +135,14 @@ func preferModel(models []string, name string) {
 }
 
 func (Local) Run(ctx context.Context, req Request, emit func(Event)) error {
+	if req.MCP != nil {
+		dir, err := req.MCP.cliDir()
+		if err != nil {
+			return fmt.Errorf("prepare session tools: %w", err)
+		}
+		defer os.RemoveAll(dir)
+		ctx = context.WithValue(ctx, runDirKey{}, dir)
+	}
 	if req.Model == session.DefaultModel {
 		req.Model = ""
 	}
@@ -215,9 +223,7 @@ func (w *wire) listen(emit func(Event), send func(Request) error) func() {
 func runCLI(ctx context.Context, dir, name string, args []string, talk func(wire) error, env ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	if len(env) > 0 {
-		cmd.Env = append(cmd.Environ(), env...)
-	}
+	cmd.Env = append(cliEnv(ctx, cmd.Environ()), env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
