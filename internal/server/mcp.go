@@ -4,45 +4,90 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"moshpit/internal/harness"
 	"moshpit/internal/session"
 )
 
-// Bridge runs in the harness's stdio child. Only the first frame is a
-// Moshpit command. The rest of the connection carries MCP JSON-RPC.
-func Bridge(in io.ReadCloser, out io.WriteCloser) error {
-	socket, token := os.Getenv("PIT_MCP_SOCKET"), os.Getenv("PIT_MCP_TOKEN")
-	if socket == "" && token == "" {
-		// Allow a standalone inspector to discover the API without choosing
-		// a user's session implicitly or starting another engine.
-		return (&agentTools{}).server().Run(context.Background(), &mcp.IOTransport{Reader: in, Writer: out})
+// Only the first frame is a Moshpit command. The rest of the connection
+// carries MCP JSON-RPC. No grant means local schema discovery only.
+func dialMCP() (*net.UnixConn, error) {
+	grant := harness.MCP{Socket: os.Getenv("PIT_MCP_SOCKET"), Token: os.Getenv("PIT_MCP_TOKEN")}
+	if grant.Socket == "" && grant.Token == "" {
+		path := os.Getenv("PIT_RUN_FILE")
+		if path == "" {
+			return nil, nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &grant) != nil {
+			return nil, errors.New("Moshpit run file is missing or invalid. Run this command from an active agent turn")
+		}
 	}
-	if socket == "" || token == "" {
-		return errors.New("incomplete Moshpit MCP configuration")
+	if grant.Socket == "" || grant.Token == "" {
+		return nil, errors.New("incomplete Moshpit MCP configuration")
 	}
-	conn, err := net.DialTimeout("unix", socket, 5*time.Second)
+	header, err := json.Marshal(session.Command{Kind: session.MCP, Text: grant.Token})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer conn.Close()
-	header, err := json.Marshal(session.Command{Kind: session.MCP, Text: token})
+	conn, err := net.DialTimeout("unix", grant.Socket, 5*time.Second)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := conn.Write(header); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn.(*net.UnixConn), nil
+}
+
+// Bridge runs in the harness's stdio child.
+func Bridge(in io.ReadCloser, out io.WriteCloser) error {
+	conn, err := dialMCP()
+	if err != nil {
 		return err
 	}
+	if conn == nil {
+		return (&agentTools{}).server().Run(context.Background(), &mcp.IOTransport{Reader: in, Writer: out})
+	}
+	defer conn.Close()
 	go func() {
 		io.Copy(conn, in)
-		conn.(*net.UnixConn).CloseWrite()
+		conn.CloseWrite()
 	}()
 	_, err = io.Copy(out, conn)
 	return err
+}
+
+// ToolClient gives CLI commands the same catalog and caller checks as Bridge.
+// Standalone discovery never selects a chat, opens a database or starts a server.
+func ToolClient(ctx context.Context) (*mcp.ClientSession, error) {
+	conn, err := dialMCP()
+	if err != nil {
+		return nil, err
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "pit", Version: "0.1.0"}, nil)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if conn == nil {
+		local, remote := mcp.NewInMemoryTransports()
+		if _, err := (&agentTools{}).server().Connect(ctx, remote, nil); err != nil {
+			return nil, err
+		}
+		return client.Connect(ctx, local, nil)
+	}
+	session, err := client.Connect(ctx, &mcp.IOTransport{Reader: io.NopCloser(conn), Writer: conn}, nil)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("cannot connect to the active Moshpit run: %w", err)
+	}
+	return session, nil
 }
 
 type agentTools struct {

@@ -26,11 +26,14 @@ func Main() {
 }
 
 func run(name string, args []string) error {
+	if len(args) > 0 && (args[0] == "tools" || args[0] == "tool") {
+		return runTools(context.Background(), name, args[1:], os.Stdin, os.Stdout)
+	}
 	restart := len(args) > 0 && args[0] == "--restart-server"
 	if restart {
 		args = args[1:]
 	}
-	usage := name + " [open | close | serve | update | mcp]"
+	usage := name + " [open | close | serve | update | tools | mcp]"
 	if len(args) > 1 || restart && len(args) == 1 && args[0] != "serve" {
 		return fmt.Errorf("usage: %s", usage)
 	}
@@ -53,6 +56,7 @@ Use pit open to start or reuse the server and print its status.
 Use pit close to stop the server, cancel active agents and close all connected UIs.
 Use pit serve to run it in the foreground.
 Use pit update to get the latest release if you installed Moshpit with the shell script.
+Use pit tools to list session tools. See pit tools --help for schema and call examples.
 Use pit mcp for the stdio session tools. Moshpit connects each agent automatically.
 Use /exit to detach this UI. /quit-all stops all agents and clients.
 `, usage)
