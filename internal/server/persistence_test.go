@@ -170,11 +170,35 @@ func TestParallelRunSteps(t *testing.T) {
 	}
 }
 
+func TestNewSessionsNeedNoApprovals(t *testing.T) {
+	dir := t.TempDir()
+	s := start(t, dir, testRunner(func(ctx context.Context, req harness.Request, emit func(harness.Event)) error {
+		if req.ApprovalMode != session.NoApprovals || !req.Approve(session.Approval{Text: "Edit file"}) {
+			return errors.New("expected a one-time approval")
+		}
+		return nil
+	}))
+	ui := s.attach(t, dir)
+	for i, agent := range session.Agents {
+		c := ui.create(i)
+		if c.ApprovalMode != session.NoApprovals {
+			t.Fatalf("%s new chat mode = %v", agent.Name, c.ApprovalMode)
+		}
+		ui.send(prompt(c, "first"))
+		if run := ui.expect(session.Changed).Chat; run.RunApprovalMode != session.NoApprovals {
+			t.Fatalf("%s first turn mode = %v", agent.Name, run.RunApprovalMode)
+		}
+		if done := ui.expect(session.Changed).Chat; done.Approval != nil || done.Status != "done" {
+			t.Fatalf("%s should finish without a manual decision: %+v", agent.Name, done)
+		}
+	}
+}
+
 func TestAutoReviewFollowsChatAndKeepsPendingApproval(t *testing.T) {
 	dir := t.TempDir()
-	runs := make(chan bool, 2)
+	runs := make(chan session.ApprovalMode, 2)
 	s := start(t, dir, testRunner(func(ctx context.Context, req harness.Request, emit func(harness.Event)) error {
-		runs <- req.AutoReview
+		runs <- req.ApprovalMode
 		if req.Prompt == "first" {
 			req.Approve(session.Approval{Text: "Edit file"})
 		}
@@ -182,46 +206,50 @@ func TestAutoReviewFollowsChatAndKeepsPendingApproval(t *testing.T) {
 	}))
 	a := s.attach(t, dir)
 	c := a.create(session.Codex)
-	if !c.AutoReview || !c.Empty() {
-		t.Fatal("new Codex chats should start in Auto with an empty composer")
+	if c.ApprovalMode != session.NoApprovals || !c.Empty() {
+		t.Fatal("new Codex chats should start in No approvals with an empty composer")
 	}
+	a.send(session.Command{Kind: session.SetApprovalMode, ID: c.ID, ApprovalMode: session.AutoReview})
+	c = a.expect(session.Changed).Chat
 	b := s.attach(t, dir)
 	if len(b.state.Chats) != 0 {
 		t.Fatal("the empty composer was shared with another terminal")
 	}
 	a.send(prompt(c, "first"))
 	working := a.expect(session.Changed).Chat
-	if !working.RunAutoReview || !b.expect(session.Created).Chat.AutoReview {
+	if working.RunApprovalMode != session.AutoReview || b.expect(session.Created).Chat.ApprovalMode != session.AutoReview {
 		t.Fatal("Auto mode was lost when the chat entered history")
 	}
 	pending := a.expect(session.Changed).Chat
 	if pending.Approval == nil || b.expect(session.Changed).Chat.Approval == nil {
 		t.Fatal("a request from the harness still needs a decision in Auto")
 	}
-	b.send(session.Command{Kind: session.SetAutoReview, ID: c.ID, Enabled: false})
+	b.send(session.Command{Kind: session.SetApprovalMode, ID: c.ID, ApprovalMode: session.NoApprovals})
 	for _, client := range []*terminal{a, b} {
 		changed := client.expect(session.Changed).Chat
-		if changed.AutoReview || !changed.RunAutoReview || changed.Approval == nil || changed.Approval.ID != pending.Approval.ID {
+		if changed.ApprovalMode != session.NoApprovals || changed.RunApprovalMode != session.AutoReview || changed.Approval == nil || changed.Approval.ID != pending.Approval.ID {
 			t.Fatalf("changing next turn's mode affected the active turn: %+v", changed)
 		}
 	}
 	a.send(session.Command{Kind: session.Decide, ID: c.ID, RunID: working.RunID, ApprovalID: pending.Approval.ID})
 	a.expect(session.Changed)
 	done := a.expect(session.Changed).Chat
-	if done.Status != "done" || done.RunAutoReview || done.AutoReview {
+	if done.Status != "done" || done.RunApprovalMode != session.Ask || done.ApprovalMode != session.NoApprovals {
 		t.Fatalf("wrong approval mode at completion: %+v", done)
 	}
 	a.send(prompt(done, "second"))
 	a.expect(session.Changed)
 	a.expect(session.Changed)
-	if first, second := <-runs, <-runs; !first || second {
-		t.Fatal("expected Auto on the first turn and Ask on the second")
+	if first, second := <-runs, <-runs; first != session.AutoReview || second != session.NoApprovals {
+		t.Fatal("expected Auto on the first turn and No approvals on the second")
 	}
 	pi := a.create(session.Pi)
-	if pi.AutoReview {
-		t.Fatal("Pi has no native Auto mode")
+	if pi.ApprovalMode != session.NoApprovals {
+		t.Fatal("Pi should start in No approvals")
 	}
-	a.send(session.Command{Kind: session.SetAutoReview, ID: pi.ID, Enabled: true})
+	a.send(session.Command{Kind: session.SetApprovalMode, ID: pi.ID, ApprovalMode: session.AutoReview})
+	a.expect(session.Failure)
+	a.send(session.Command{Kind: session.SetApprovalMode, ID: pi.ID, ApprovalMode: 99})
 	a.expect(session.Failure)
 }
 
@@ -314,11 +342,11 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	a.expect(session.Failure)
 	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "Sonnet", Thinking: "high"})
 	chat := a.expect(session.Created).Chat
-	if !chat.AutoReview {
-		t.Fatal("new Claude chats should start in Auto")
+	if chat.ApprovalMode != session.NoApprovals {
+		t.Fatal("new Claude chats should start in No approvals")
 	}
-	a.send(session.Command{Kind: session.SetAutoReview, ID: chat.ID, Enabled: false})
-	if changed := a.expect(session.Changed).Chat; changed.AutoReview || !changed.Empty() {
+	a.send(session.Command{Kind: session.SetApprovalMode, ID: chat.ID, ApprovalMode: session.Ask})
+	if changed := a.expect(session.Changed).Chat; changed.ApprovalMode != session.Ask || !changed.Empty() {
 		t.Fatal("switching to Ask should keep an empty composer private")
 	}
 	a.send(prompt(chat, "hello"))
@@ -395,7 +423,7 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 		t.Fatal("resume not started")
 	}
 	first, second := <-requests, <-requests
-	if first.AutoReview || second.AutoReview || resumed.AutoReview {
+	if first.ApprovalMode != session.Ask || second.ApprovalMode != session.Ask || resumed.ApprovalMode != session.Ask {
 		t.Fatal("the first turn and resumed chat should honor the user's Ask setting")
 	}
 	if first.Thinking != "high" || second.Thinking != "high" {
@@ -430,6 +458,8 @@ func TestConcurrentStreamsAndApprovals(t *testing.T) {
 	var pending [session.AgentCount]*session.Chat
 	for i := range session.Agents {
 		chat := c.create(i)
+		c.send(session.Command{Kind: session.SetApprovalMode, ID: chat.ID, ApprovalMode: session.Ask})
+		c.expect(session.Changed)
 		c.send(prompt(chat, session.Agents[i].Name))
 		c.expect(session.Changed)
 		pending[i] = c.expect(session.Changed).Chat

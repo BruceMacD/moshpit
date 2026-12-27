@@ -62,6 +62,9 @@ func runOMP(ctx context.Context, req Request, emit func(Event)) error {
 		defer os.RemoveAll(dir)
 		args = append(args, "--plugin-dir", dir)
 	}
+	if req.ApprovalMode == session.NoApprovals {
+		args = append(args, "--auto-approve")
+	}
 	return runCLI(ctx, req.Directory, "omp", args, func(w wire) error {
 		w.approve, w.live = req.Approve, &req
 		if err := w.ompReady(); err != nil {

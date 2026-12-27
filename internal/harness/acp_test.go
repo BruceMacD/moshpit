@@ -60,7 +60,7 @@ echo '{"id":5,"result":{"stopReason":"end_turn"}}'
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	r := Request{Agent: session.OpenCode, Directory: dir, Model: "b", Thinking: "high", SessionID: "saved", Prompt: "hello", MCP: &MCP{Token: "test-grant", Socket: "test-socket"},
-		Images: []session.Image{{MimeType: "image/png", Data: []byte("abc")}}, Approve: func(a session.Approval) bool { return a.Title == "Read file" && strings.Contains(a.Text, "file") }}
+		Images: []session.Image{{MimeType: "image/png", Data: []byte("abc")}}, AskApproval: func(a session.Approval) bool { return a.Title == "Read file" && strings.Contains(a.Text, "file") }}
 	var got []string
 	err := (Local{}).Run(ctx, r, func(e Event) { got = append(got, e.Kind+":"+e.Text+e.SessionID) })
 	if err != nil || !slices.Equal(got, []string{"session:saved", "thinking:thinking", "tool:Read file", "result:ok", "text:answer"}) {
@@ -71,6 +71,44 @@ echo '{"id":5,"result":{"stopReason":"end_turn"}}'
 		if !strings.Contains(data, want) {
 			t.Fatalf("missing %s in %s", want, data)
 		}
+	}
+}
+
+func TestACPNoApprovals(t *testing.T) {
+	for _, tc := range []struct {
+		agent int
+		name  string
+	}{
+		{session.OpenCode, "opencode"},
+		{session.Hermes, "hermes"},
+		{session.Antigravity, "agy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fixtureCLI(t, tc.name, acpInit+`
+echo '{"id":2,"result":{"sessionId":"active"}}'
+read -r prompt
+echo '{"id":4,"method":"session/request_permission","params":{"sessionId":"active","toolCall":{"title":"Edit"},"options":[{"kind":"allow_always","optionId":"all"},{"kind":"allow_once","optionId":"once"}]}}'
+read -r once
+echo '{"id":5,"method":"session/request_permission","params":{"sessionId":"active","options":[{"kind":"allow_always","optionId":"all"}]}}'
+read -r permanent
+echo '{"id":6,"method":"session/request_permission","params":{"sessionId":"other","options":[{"kind":"allow_once","optionId":"once"}]}}'
+read -r other
+printf '%s\n' "$once" "$permanent" "$other" > decisions
+echo '{"id":3,"result":{"stopReason":"end_turn"}}'
+`)
+			r := Request{Agent: tc.agent, Directory: dir, ApprovalMode: session.NoApprovals, Prompt: "change"}
+			if err := (Local{}).Run(t.Context(), r, func(Event) {}); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Fields(readFixture(t, dir, "decisions"))
+			if len(got) != 3 || !strings.Contains(got[0], `"optionId":"once"`) ||
+				!strings.Contains(got[1], `"outcome":"cancelled"`) || !strings.Contains(got[2], `"outcome":"cancelled"`) {
+				t.Fatalf("should allow only this session's one-time request: %v", got)
+			}
+			if args := readFixture(t, dir, "args"); strings.Contains(args, "--dangerously-skip-permissions") != (tc.agent == session.Antigravity) {
+				t.Fatal(args)
+			}
+		})
 	}
 }
 

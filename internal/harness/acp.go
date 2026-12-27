@@ -123,6 +123,8 @@ func withACP(ctx context.Context, r Request, fn func(*acpClient, acpSession) err
 	args := []string{"acp"}
 	if name == "agy_acp_server" {
 		args = nil
+	} else if r.Agent == session.Antigravity && r.ApprovalMode == session.NoApprovals {
+		args = append(args, "--dangerously-skip-permissions")
 	}
 	// Let the agent cancel any work hosted outside the CLI process group.
 	// Bound the grace period even if a pipe or the agent is unresponsive.

@@ -45,7 +45,8 @@ echo '{"type":"session_settled"}'
 	input <- Input{Text: "redirect"}
 	file := filepath.Join(dir, "omp")
 	r := Request{Agent: session.OMP, Directory: dir, Prompt: "initial", Model: "demo/test", Thinking: "high", SessionID: file, Steer: input, MCP: &MCP{Token: "test"},
-		Approve: func(a session.Approval) bool { return a.Title == "Allow tool: bash" && a.Text == "Command: pwd" }}
+		ApprovalMode: session.Ask,
+		AskApproval:  func(a session.Approval) bool { return a.Title == "Allow tool: bash" && a.Text == "Command: pwd" }}
 	var got []string
 	err := (Local{}).Run(ctx, r, func(e Event) { got = append(got, e.Kind+":"+e.Text+e.SessionID) })
 	if err != nil || !slices.Equal(got, []string{"session:" + file, "steered:", "text:fir", "text:st", "text:later"}) {
@@ -58,6 +59,32 @@ echo '{"type":"session_settled"}'
 	}
 	if _, err := os.Stat(strings.TrimSpace(readFixture(t, dir, "plugin"))); !os.IsNotExist(err) {
 		t.Fatal("plugin was not cleaned up", err)
+	}
+	args := readFixture(t, dir, "args")
+	if strings.Contains(args, "--approval-mode") || strings.Contains(args, "--auto-approve") || strings.Contains(args, "--yolo") {
+		t.Fatalf("Ask should preserve Omp's configured policy on resume, got %s", args)
+	}
+}
+
+func TestOMPNoApprovals(t *testing.T) {
+	dir := fixtureCLI(t, "omp", `
+echo '{"type":"ready"}'
+read -r state
+echo '{"type":"response","id":"get_state","success":true,"data":{"sessionFile":"test.jsonl"}}'
+read -r prompt
+echo '{"type":"response","id":"prompt","success":true}'
+echo '{"type":"extension_ui_request","id":"u","method":"select","title":"Edit","approval":true,"options":["Approve for all sessions","Approve","Deny"]}'
+read -r decision
+echo "$decision" > decision
+echo '{"type":"prompt_result","id":"prompt","status":"completed","sessionSettled":true}'
+echo '{"type":"session_settled"}'
+`)
+	r := Request{Agent: session.OMP, Directory: dir, Prompt: "edit", ApprovalMode: session.NoApprovals}
+	if err := (Local{}).Run(t.Context(), r, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readFixture(t, dir, "args"), "--auto-approve") || !strings.Contains(readFixture(t, dir, "decision"), `"value":"Approve"`) {
+		t.Fatal("expected Omp to allow a single action without prompting")
 	}
 }
 

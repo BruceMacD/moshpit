@@ -62,7 +62,7 @@ func TestSlashCompletionDoesNotRunSelection(t *testing.T) {
 	press(&m, "/")
 	press(&m, "shift+tab")
 	press(&m, "enter")
-	if c.Draft != "/quit-all" || m.completion != nil || sent(m, session.QuitAll, 0) || sent(m, session.SetAutoReview, c.ID) {
+	if c.Draft != "/quit-all" || m.completion != nil || sent(m, session.QuitAll, 0) || sent(m, session.SetApprovalMode, c.ID) {
 		t.Fatal("choosing /quit-all should only insert it")
 	}
 	press(&m, "enter")

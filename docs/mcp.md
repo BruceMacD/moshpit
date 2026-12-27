@@ -10,7 +10,9 @@ Start a fresh turn in an updated Moshpit server. No global MCP configuration is 
 
 For parallel work, ask the agent to start independent child sessions and end its turn. Moshpit resumes it automatically with the results. Request separate worktrees if the children will edit the same files.
 
-**Scope.** Agents can see saved conversations in the same project, including its worktrees. Draft-only chats, unsent drafts, reasoning, tool output, credentials and provider resume IDs are excluded from the session tools. Each harness still runs with its own local settings and permissions. A delegated turn can use tools and incur provider charges like any other turn. Only a user can answer approvals in the terminal.
+**Scope.** Agents can see saved conversations in the same project, including its worktrees. Draft-only chats, unsent drafts, reasoning, tool output, credentials and provider resume IDs are excluded from the session tools. A delegated turn can use tools and incur provider charges like any other turn.
+
+New child sessions start in [**No approvals**](../README.md#tool-approvals), even if the parent uses Ask. Existing sessions keep their saved mode. Agents cannot change the approval mode or answer a pending request through MCP.
 
 ## Tool reference
 

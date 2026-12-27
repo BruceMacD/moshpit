@@ -56,7 +56,7 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	state.Chats[0].SessionID = "claude-session-123"
 	state.Chats[0].Model = "claude-opus-5-5[1m]"
 	state.Chats[0].Thinking = "high"
-	state.Chats[0].AutoReview = true
+	state.Chats[0].ApprovalMode = session.NoApprovals
 	state.Chats[0].Draft = "unfinished résumé"
 	state.Chats[0].Cursor = len(state.Chats[0].Draft)
 	state.Chats[0].Messages = []session.Message{{Role: "user", Text: "Save me"}}
@@ -78,8 +78,8 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 		t.Fatalf("wrong restored state: %+v", got)
 	}
 	chat := got.Chats[0]
-	if !chat.AutoReview {
-		t.Error("lost Auto mode after reopening the chat")
+	if chat.ApprovalMode != session.NoApprovals {
+		t.Error("lost No approvals mode after reopening the chat")
 	}
 	if chat.Title != "Persist this session" || chat.PinNumber != 7 || !chat.Unread || chat.Status != "done" || chat.SessionID != "claude-session-123" {
 		t.Errorf("wrong chat state: %+v", chat)
@@ -156,8 +156,8 @@ func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 11 {
-		t.Fatalf("schema version = %d, want 11", version)
+	if version != 12 {
+		t.Fatalf("schema version = %d, want 12", version)
 	}
 	for _, table := range []string{"projects", "chats", "messages", "app_state", "receipts", "draft_attachments", "mailboxes"} {
 		var name string
@@ -220,8 +220,8 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 11 {
-		t.Fatalf("schema version = %d, want 11", version)
+	if version != 12 {
+		t.Fatalf("schema version = %d, want 12", version)
 	}
 	state := loadState(t, s)
 	if len(state.Chats) != 2 || len(state.Projects) != 1 || state.SelectedID != 3 ||
@@ -236,10 +236,10 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 		t.Fatalf("migrated thinking = %q, want Auto", c.Thinking)
 	}
 	c.Thinking = "medium"
-	if c.AutoReview {
+	if c.ApprovalMode != session.Ask {
 		t.Fatal("existing chats must migrate to Ask")
 	}
-	c.AutoReview = true
+	c.ApprovalMode = session.AutoReview
 	c.Messages = append(c.Messages, session.Message{Role: "agent", Text: "First"})
 	if err := s.Save(t.Context(), &state, 0); err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := loadState(t, s)
-	if !restored.Chats[0].AutoReview || restored.Chats[1].AutoReview {
+	if restored.Chats[0].ApprovalMode != session.AutoReview || restored.Chats[1].ApprovalMode != session.Ask {
 		t.Fatal("approval mode should be saved separately for each chat")
 	}
 	if restored.Chats[0].Thinking != "medium" || restored.Chats[1].Thinking != "" {

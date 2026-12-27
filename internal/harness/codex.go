@@ -144,13 +144,16 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 		w.suggest = req.Suggest
 		w.live = &req
 		method := "thread/start"
-		// Select the reviewer on both start and resume. Keep the configured
-		// sandbox and let any remaining approval requests reach the user.
-		reviewer := "user"
-		if req.AutoReview {
-			reviewer = "auto_review"
+		// Set the policy on both start and resume without changing the sandbox.
+		params := object{"cwd": req.Directory, "approvalPolicy": "on-request"}
+		switch req.ApprovalMode {
+		case session.NoApprovals:
+			params["approvalPolicy"] = "never"
+		case session.AutoReview:
+			params["approvalsReviewer"] = "auto_review"
+		default:
+			params["approvalsReviewer"] = "user"
 		}
-		params := object{"cwd": req.Directory, "approvalPolicy": "on-request", "approvalsReviewer": reviewer}
 		if req.MCP != nil {
 			config, err := req.MCP.config()
 			if err != nil {

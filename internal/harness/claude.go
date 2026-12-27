@@ -16,8 +16,11 @@ import (
 
 func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	mode := "default"
-	if req.AutoReview {
+	switch req.ApprovalMode {
+	case session.AutoReview:
 		mode = "auto"
+	case session.NoApprovals:
+		mode = "bypassPermissions"
 	}
 	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json",
 		"--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode}

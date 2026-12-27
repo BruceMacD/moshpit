@@ -67,7 +67,8 @@ func TestDeliveryAfterDetach(t *testing.T) {
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-			if !req.Approve(session.Approval{Text: "Read the test suite"}) {
+			// Exercise the manual approval path while the parent waits.
+			if !req.AskApproval(session.Approval{Text: "Read the test suite"}) {
 				return errors.New("approval declined")
 			}
 			select {

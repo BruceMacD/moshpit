@@ -80,8 +80,8 @@ func TestSessionTools(t *testing.T) {
 	runner := testRunner(func(ctx context.Context, r harness.Request, emit func(harness.Event)) error {
 		switch {
 		case strings.HasSuffix(r.Prompt, "host"):
-			if !r.AutoReview {
-				t.Errorf("expected Auto on the first turn of the %s session", session.Agents[r.Agent].Name)
+			if r.ApprovalMode != session.NoApprovals || !r.Approve(session.Approval{Text: "Edit"}) {
+				t.Errorf("expected No approvals on the first turn of the %s session", session.Agents[r.Agent].Name)
 			}
 			grants <- r.MCP
 			<-ctx.Done()
@@ -111,6 +111,8 @@ func TestSessionTools(t *testing.T) {
 	s := start(t, dir, runner)
 	ui := s.attach(t, dir)
 	peer := ui.create(session.Claude)
+	ui.send(session.Command{Kind: session.SetApprovalMode, ID: peer.ID, ApprovalMode: session.Ask})
+	ui.expect(session.Changed)
 	ui.send(prompt(peer, "earlier"))
 	for {
 		peer = ui.expect(session.Changed).Chat

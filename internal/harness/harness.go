@@ -34,15 +34,21 @@ type Input struct {
 type Request struct {
 	Steer                               <-chan Input
 	Images                              []session.Image
-	AutoReview                          bool
+	ApprovalMode                        session.ApprovalMode
 	MCP                                 *MCP
-	Approve                             func(session.Approval) bool
+	AskApproval                         func(session.Approval) bool
 	Agent                               int
 	Prompt, Model, Directory, SessionID string
 	Thinking                            string
 	// A supporting harness calls Suggest once after a successful turn.
 	// The caller can finish the turn before reading the optional prediction.
 	Suggest func(read func() string)
+}
+
+// The adapters only offer one-time decisions. This also covers harnesses
+// that delegate permissions to the host instead of offering a launch flag.
+func (r Request) Approve(detail session.Approval) bool {
+	return r.ApprovalMode == session.NoApprovals || r.AskApproval != nil && r.AskApproval(detail)
 }
 
 type Runner interface {

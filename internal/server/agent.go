@@ -112,7 +112,7 @@ func (s *server) startTurn(p *peer, c *session.Chat, input session.QueuedPrompt,
 	if startingLoop {
 		c.Loop.ID = c.RunID
 	}
-	c.RunAutoReview = c.AutoReview
+	c.RunApprovalMode = c.ApprovalMode
 	c.Suggestion = ""
 	c.RunStartedAt = time.Now().UTC()
 	c.LastUsedAt = c.RunStartedAt
@@ -174,7 +174,7 @@ func (s *server) startTurn(p *peer, c *session.Chat, input session.QueuedPrompt,
 	s.runs[runID] = r
 	req := harness.Request{
 		Agent: c.Agent, Prompt: text, Images: input.Images, Model: c.Model, Thinking: c.Thinking,
-		Directory: c.Directory(), SessionID: c.SessionID, AutoReview: c.RunAutoReview,
+		Directory: c.Directory(), SessionID: c.SessionID, ApprovalMode: c.RunApprovalMode,
 		MCP: &harness.MCP{Socket: s.socket, Token: r.token}, Steer: r.input,
 	}
 	suggestions := (p != nil || queued && sender == 0) && !startingLoop
@@ -205,7 +205,7 @@ func (s *server) runAgent(r *run, runID int, req harness.Request, suggestions bo
 		case <-r.ctx.Done():
 		}
 	}
-	req.Approve = func(detail session.Approval) bool {
+	req.AskApproval = func(detail session.Approval) bool {
 		emit(harness.Event{Kind: "approval", Approval: &detail})
 		select {
 		case yes := <-r.reply:
@@ -359,7 +359,7 @@ func (s *server) finish(c *session.Chat, err error) {
 	name := session.Agents[c.Agent].Name
 	c.Status, c.Approval = "done", nil
 	c.RunStartedAt = time.Time{}
-	c.RunAutoReview = false
+	c.RunApprovalMode = session.Ask
 	c.RunStep = ""
 	notice := "✓ " + name + " finished"
 	var delta []session.Message
