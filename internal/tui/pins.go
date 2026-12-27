@@ -3,6 +3,8 @@ package tui
 import (
 	"slices"
 	"strconv"
+
+	"moshpit/internal/session"
 )
 
 func (c *chat) pinned() bool { return c.PinNumber > 0 }
@@ -37,19 +39,32 @@ func (m model) pinIndex(digits string) int {
 	return -1
 }
 
-func (m model) pinCommands() []completion {
-	var pins []*chat
+func (m model) pinnedChats() []*session.Chat {
+	var pins []*session.Chat
 	for i := range m.chats {
 		if m.chats[i].pinned() {
-			pins = append(pins, &m.chats[i])
+			pins = append(pins, (*session.Chat)(&m.chats[i]))
 		}
 	}
-	slices.SortFunc(pins, func(a, b *chat) int { return a.PinNumber - b.PinNumber })
+	return pins
+}
+
+func (m model) pinCommands() []completion {
+	pins := m.pinnedChats()
+	slices.SortFunc(pins, func(a, b *session.Chat) int { return a.PinNumber - b.PinNumber })
 	commands := make([]completion, 0, len(pins))
 	for _, c := range pins {
 		commands = append(commands, completion{"/" + strconv.Itoa(c.PinNumber), c.Title})
 	}
 	return commands
+}
+
+func (m *model) pinRemoved() {
+	session.CompactPins(m.pinnedChats())
+	if m.focus == focusSearch && isPinCommand("/"+m.searchQuery) {
+		m.ensureVisibleSelection()
+	}
+	m.refreshPinCommands()
 }
 
 // A second terminal can repin or rename a chat while the picker is open.

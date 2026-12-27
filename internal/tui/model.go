@@ -516,7 +516,15 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	case "/":
 		m.openSearch()
 	case "p":
-		m.queue(session.Command{Kind: session.Pin, ID: m.chat().ID, Enabled: !m.chat().pinned()})
+		c := m.chat()
+		m.queue(session.Command{Kind: session.Pin, ID: c.ID, Enabled: !c.pinned()})
+		if c.pinned() {
+			// Choose the next row before the unpinned chat enters Recent.
+			m.moveSelection(1)
+			if m.chat() == c {
+				m.moveSelection(-1)
+			}
+		}
 	case "d", "delete":
 		if m.focus == focusSidebar {
 			m.showDelete = true

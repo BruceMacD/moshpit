@@ -3,6 +3,7 @@ package session
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -235,6 +236,20 @@ type State struct {
 	SidebarWidth int
 	LastChatID   int
 	LastRunID    int
+}
+
+// CompactPins preserves pin order without reordering chat history. The server
+// and each terminal apply the same change on a single unpin or deletion event.
+func CompactPins(pins []*Chat) bool {
+	slices.SortStableFunc(pins, func(a, b *Chat) int { return a.PinNumber - b.PinNumber })
+	changed := false
+	for i, c := range pins {
+		if c.PinNumber != i+1 {
+			c.PinNumber = i + 1
+			changed = true
+		}
+	}
+	return changed
 }
 
 func Summary(text string) string {

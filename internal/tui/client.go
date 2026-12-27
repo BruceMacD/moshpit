@@ -366,8 +366,11 @@ func (m *model) apply(e session.Event) {
 			return
 		}
 		discarded := e.Self && i == m.selected
+		wasPinned := m.chats[i].pinned()
 		m.removeChat(i)
-		m.refreshPinCommands()
+		if wasPinned {
+			m.pinRemoved()
+		}
 		if discarded {
 			m.notice = ""
 			if previous := m.index(m.returnChatID); previous >= 0 {
@@ -396,7 +399,13 @@ func (m *model) apply(e session.Event) {
 		c.Attachments = old.Attachments
 		c.Append(delta...)
 		m.chats[i] = localChat(c, &old)
-		if c.PinNumber != old.PinNumber || c.PinNumber != 0 && c.Title != old.Title {
+		if old.pinned() && c.PinNumber == 0 {
+			m.pinRemoved()
+			// An empty chat was only in history because it was pinned.
+			if m.hiddenChat(&m.chats[i]) && (i != m.selected || m.focus == focusSidebar) {
+				m.queue(session.Command{Kind: session.Discard, ID: c.ID})
+			}
+		} else if c.PinNumber != old.PinNumber || c.PinNumber != 0 && c.Title != old.Title {
 			m.refreshPinCommands()
 		}
 		// Only a rename after submission is a generated title. Draft edits,
