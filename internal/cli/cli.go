@@ -14,6 +14,7 @@ import (
 	"moshpit/internal/server"
 	"moshpit/internal/store"
 	"moshpit/internal/tui"
+	"moshpit/scripts"
 )
 
 func Main() {
@@ -29,7 +30,7 @@ func run(name string, args []string) error {
 	if restart {
 		args = args[1:]
 	}
-	usage := name + " [open | close | serve | mcp]"
+	usage := name + " [open | close | serve | update | mcp]"
 	if len(args) > 1 || restart && len(args) == 1 && args[0] != "serve" {
 		return fmt.Errorf("usage: %s", usage)
 	}
@@ -38,6 +39,8 @@ func run(name string, args []string) error {
 		command = args[0]
 		switch command {
 		case "open", "close", "serve":
+		case "update":
+			return scripts.Update()
 		case "mcp":
 			return server.Bridge(os.Stdin, os.Stdout)
 		case "-h", "--help":
@@ -49,6 +52,7 @@ Run moshpit or its short alias pit to open the terminal UI.
 Use pit open to start or reuse the server and print its status.
 Use pit close to stop the server, cancel active agents and close all connected UIs.
 Use pit serve to run it in the foreground.
+Use pit update to get the latest release if you installed Moshpit with the shell script.
 Use pit mcp for the stdio session tools. Moshpit connects each agent automatically.
 Use /exit to detach this UI. /quit-all stops all agents and clients.
 `, usage)

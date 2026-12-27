@@ -60,7 +60,7 @@ func TestOpenClose(t *testing.T) {
 
 func TestRejectUnsupportedCommands(t *testing.T) {
 	t.Setenv("PIT_DATA_DIR", t.TempDir())
-	for _, args := range [][]string{{"status"}, {"restart"}, {"open", "extra"}, {"close", "extra"}, {"--restart-server", "close"}} {
+	for _, args := range [][]string{{"status"}, {"restart"}, {"open", "extra"}, {"close", "extra"}, {"update", "extra"}, {"--restart-server", "update"}, {"--restart-server", "close"}} {
 		if err := run("pit", args); err == nil {
 			t.Errorf("accepted %v", args)
 		}

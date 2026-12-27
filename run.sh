@@ -40,7 +40,7 @@ trap 'reload=1' USR1
 air -tmp_dir "$tmp" -log.silent true \
   -build.cmd "go build -o $tmp/moshpit ./cmd/moshpit" \
   -build.entrypoint /bin/kill -build.args_bin="-USR1,$$" \
-  -build.include_ext go,mod,sum,json -build.delay 200 -build.stop_on_error true &
+  -build.include_ext go,mod,sum,json,sh -build.delay 200 -build.stop_on_error true &
 watcher=$!
 
 while :; do

@@ -6,7 +6,23 @@ A terminal workspace for Claude Code, Codex, Pi, Omp, OpenCode, Hermes, and Anti
 
 Install and sign in to the CLIs you want to use. Moshpit finds `claude`, `codex`, `pi`, `omp`, `opencode`, `hermes`, and `agy` on `PATH` and uses their existing settings and credentials. Moshpit also checks `~/.opencode/bin/opencode` if OpenCode is missing from the server’s `PATH`.
 
-Install both commands from the repository root with `go install ./cmd/...`. Run `moshpit` or its short alias `pit` from any project directory. Both commands use the same server, settings, and chat history.
+Run `moshpit` or its short alias `pit` from any project directory. Both commands use the same server, settings, and chat history.
+
+### Install and update
+
+Until the first [binary release](https://github.com/BruceMacD/moshpit/releases), build from source. Run `go install ./cmd/...` in the repository root. To update a source build, run `git pull --ff-only && go install ./cmd/...` there with the same `GOBIN`.
+
+Once a stable release is available, install it on macOS or Linux (ARM64 or x86-64) with the [installer](scripts/install.sh).
+
+```sh
+curl -fsSL https://moshpit.sh/install | sh
+```
+
+The script verifies the SHA-256 checksum, installs `~/.local/bin/moshpit` and links `pit` to it. Add `~/.local/bin` to your `PATH` if needed. Run `pit update` or rerun the same script to get the latest stable release. It skips the download when your copy already matches.
+
+Updating leaves the running server alone. Once your agents and queued work finish, run `pit close` and reopen `pit` to use the new server.
+
+### Development
 
 For development, install [Air](https://github.com/air-verse/air) on `PATH` and run the watcher.
 
@@ -14,9 +30,11 @@ For development, install [Air](https://github.com/air-verse/air) on `PATH` and r
 ./run.sh
 ```
 
-Air rebuilds Moshpit when Go sources, module files or the embedded settings and color defaults change. On startup and after each successful build, `./run.sh` restarts both the server and the UI. **Restarting cancels active runs and disconnects all clients using the same data directory.** Use a separate `PIT_DATA_DIR` for development to keep your regular chats running.
+Air rebuilds Moshpit when Go sources, module files, shell scripts or the embedded settings and color defaults change. On startup and after each successful build, `./run.sh` restarts both the server and the UI. **Restarting cancels active runs and disconnects all clients using the same data directory.** Use a separate `PIT_DATA_DIR` for development to keep your regular chats running.
 
 Quit the UI to stop watching and leave the server running. To watch only the foreground server, run `./run.sh serve` and connect with `pit` in another terminal.
+
+### Start a chat
 
 The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. While a response streams, you can switch chats, queue a follow-up or steer the current run.
 
