@@ -30,7 +30,7 @@ func (m *model) mouseDown(mouse tea.Mouse) {
 		return
 	}
 	divider := rect{m.sidebarWidth - 2, 0, 3, m.statusY()}
-	modal := m.showHelp || m.showQuit || m.showDelete || m.showNotifications || (m.form.picking && m.form.field != projectField)
+	modal := m.updateDialog != nil || m.showHelp || m.showQuit || m.showDelete || m.showNotifications || (m.form.picking && m.form.field != projectField)
 	busy := m.form.creating || (m.form.dir != nil && m.form.dir.saving)
 	if !m.narrow() && m.showSidebar() && divider.contains(mouse.X, mouse.Y) && !modal && !busy {
 		m.draggingSidebar = true
@@ -76,6 +76,8 @@ func (m *model) mouseUp(mouse tea.Mouse) tea.Cmd {
 func (m model) selectionBounds(mouse tea.Mouse) rect {
 	var overlay rect
 	switch {
+	case m.updateDialog != nil:
+		overlay = m.updateLayout().rect
 	case m.showDelete:
 		overlay = m.deleteRect()
 	case m.showQuit:

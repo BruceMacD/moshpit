@@ -25,6 +25,10 @@ const (
 	Discard         = "discard"
 	Pin             = "pin"
 	Discover        = "discover"
+	CheckUpdates    = "check-updates"
+	ApplyUpdate     = "apply-update"
+	CancelUpdate    = "cancel-update"
+	SetUpdatePolicy = "set-update-policy"
 	Preferences     = "preferences"
 	QuitAll         = "quit-all"
 )
@@ -38,6 +42,8 @@ type Command struct {
 	Path, Text, Model     string
 	Thinking              string       `json:",omitempty"`
 	ApprovalMode          ApprovalMode `json:",omitempty"`
+	WatchUpdates          bool         `json:",omitempty"`
+	UpdatePolicy          UpdatePolicy `json:",omitempty"`
 	Agent                 int
 	Worktree, Enabled     bool
 	Draft                 *Draft  `json:",omitempty"`
@@ -71,6 +77,7 @@ const (
 	Changed      = "changed"
 	Deleted      = "deleted"
 	Catalog      = "catalog"
+	Updates      = "harness-updates"
 	Failure      = "failure"
 	Stopped      = "stopped"
 )
@@ -87,6 +94,7 @@ type Event struct {
 	Server              *ServerInfo `json:",omitempty"`
 	State               *State      `json:",omitempty"`
 	Installed           [AgentCount]bool
+	Updates             *[AgentCount]HarnessUpdate `json:",omitempty"`
 	// Changed carries metadata plus only the new message fragments.
 	Chat         *Chat             `json:",omitempty"`
 	ID           int               `json:",omitempty"`

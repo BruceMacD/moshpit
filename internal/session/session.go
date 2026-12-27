@@ -230,12 +230,13 @@ func (c *Chat) Empty() bool {
 }
 
 type State struct {
-	Chats        []Chat
-	Projects     []Project
-	SelectedID   int
-	SidebarWidth int
-	LastChatID   int
-	LastRunID    int
+	Chats          []Chat
+	Projects       []Project
+	SelectedID     int
+	SidebarWidth   int
+	LastChatID     int
+	LastRunID      int
+	UpdatePolicies [AgentCount]UpdatePolicy `json:"-"`
 }
 
 // CompactPins preserves pin order without reordering chat history. The server

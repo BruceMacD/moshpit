@@ -127,7 +127,7 @@ func (m model) mobilePickerRow(c *canvas, l welcomeLayout, y, field int, label, 
 	}
 	room := l.width - len(label) - 3
 	if field == agentField && ansi.StringWidth(value)+4 > room {
-		value = session.Agents[m.form.agent].Name
+		value = session.Agents[m.form.agent].Name + m.updateBadge(m.form.agent)
 	}
 	left, right := "[ ", " ]"
 	if ansi.StringWidth(value)+4 > room {
@@ -197,7 +197,8 @@ func (m *model) mobileSessionFields(c *canvas, l welcomeLayout) {
 		}
 		if r.width < l.width {
 			detail := m.recentDetail(pair, r.width-1)
-			tile.put(y, r.x, fit(prefix+session.Agents[pair.agent].Name, r.width, true), nameRole, r.width, 0)
+			name := m.fitHarness(prefix+session.Agents[pair.agent].Name, pair.agent, r.width)
+			tile.put(y, r.x, name, nameRole, r.width, 0)
 			if r.height > 1 {
 				tile.put(y+1, r.x, fitEnd(detail, r.width-1), descriptionRole, r.width, 0)
 			}

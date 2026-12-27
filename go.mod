@@ -15,6 +15,7 @@ require (
 	github.com/yuin/goldmark v1.8.8
 	go.yaml.in/yaml/v3 v3.0.5
 	golang.org/x/image v0.47.0
+	golang.org/x/mod v0.42.0
 	modernc.org/sqlite v1.64.0
 )
 

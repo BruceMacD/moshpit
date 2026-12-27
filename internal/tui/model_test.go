@@ -143,8 +143,8 @@ func TestSidebarNewChatShortcut(t *testing.T) {
 	}
 	m.showNotifications = false
 	press(&m, "u")
-	if !m.showNotifications {
-		t.Fatal("u did not open notifications")
+	if m.showNotifications || m.updateDialog == nil {
+		t.Fatal("u did not open harness updates")
 	}
 }
 
@@ -1229,7 +1229,7 @@ func TestFooterSpacingAndUpdates(t *testing.T) {
 	press(&m, "enter")
 	rows := plainRows(m)
 	y := m.height - 1
-	if !strings.Contains(rows[y], "1 update") || !strings.HasPrefix(rows[y-1], "╰─") {
+	if !strings.Contains(rows[y], "1 unread") || !strings.HasPrefix(rows[y-1], "╰─") {
 		t.Fatalf("expected the footer below the panes: %q", rows[y-1:])
 	}
 	if !strings.HasPrefix(rows[0], "╭─") || !strings.Contains(rows[1], sidebarLogo[0]) || !strings.Contains(rows[y-2], "+ New chat") {
@@ -1987,7 +1987,7 @@ func TestDialogsCloseOnOutsideClickAndApplyItems(t *testing.T) {
 		t.Fatal("clicking outside help did not close it")
 	}
 	m.focus = focusChat
-	press(&m, "u")
+	press(&m, "n")
 	r := m.notificationsRect()
 	click(&m, r.x+5, r.y+2)
 	if m.showNotifications || m.selected != 1 || m.focus != focusComposer {

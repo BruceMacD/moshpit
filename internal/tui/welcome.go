@@ -755,6 +755,7 @@ func (m *model) harnessRole(agent int, selected bool) string {
 // name and the padding on both sides of the selection separate from it.
 func (m model) harnessChoice(agent int) string {
 	a := session.Agents[agent]
+	a.Name += m.updateBadge(agent)
 	if m.trueColor && m.images != nil && m.images.logos != nil {
 		return a.Mark + "  " + a.Name
 	}
@@ -824,7 +825,7 @@ func (m *model) welcomeRecents(c *canvas, l welcomeLayout) {
 		if room < 1 {
 			continue
 		}
-		name := fit(m.harnessChoice(pair.agent), room, true)
+		name := m.fitHarness(m.harnessChoice(pair.agent), pair.agent, room)
 		detail := m.recentDetail(pair, room)
 		tile.put(l.combo, item.x, " "+name, nameRole, width, 0)
 		tile.agentIcon(l.combo, item.x+1)
@@ -995,7 +996,8 @@ func (m *model) choiceStrip(l welcomeLayout, field int) []stripItem {
 				item.label = " " + item.label
 			} else if field == agentField && item.width-2 > available {
 				// Drop the icon before clipping the name on very narrow screens.
-				item.label = fit(session.Agents[agents[item.index]].Name, available, true)
+				agent := agents[item.index]
+				item.label = m.fitHarness(session.Agents[agent].Name, agent, available)
 			} else if excess := item.width - 2 - available; excess > 0 {
 				item.label = ansi.TruncateLeft(item.label, excess+1, "…")
 			}

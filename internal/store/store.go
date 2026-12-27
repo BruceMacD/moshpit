@@ -308,8 +308,12 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 		}
 	}
 	// Keep chat IDs unique even after the newest chat is deleted.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO app_state(key, value) VALUES ('sidebar_width', ?), ('last_chat_id', ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, state.SidebarWidth, max(state.LastChatID, deletedID)); err != nil {
+	policies, err := json.Marshal(state.UpdatePolicies)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO app_state(key, value) VALUES ('sidebar_width', ?), ('last_chat_id', ?), ('update_policies', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, state.SidebarWidth, max(state.LastChatID, deletedID), string(policies)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -513,6 +517,14 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	}
 	if width > 0 {
 		state.SidebarWidth = width
+	}
+	var policies string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM app_state WHERE key = 'update_policies'`).Scan(&policies)
+	if err == nil {
+		return json.Unmarshal([]byte(policies), &state.UpdatePolicies)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
 	return nil
 }

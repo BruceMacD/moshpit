@@ -170,7 +170,7 @@ func (m model) conversationX() int {
 }
 
 func (m model) dialogOpen() bool {
-	return m.form.open || m.form.picking || m.showHelp || m.showNotifications || m.showQuit || m.showDelete || m.review != nil
+	return m.updateDialog != nil || m.form.open || m.form.picking || m.showHelp || m.showNotifications || m.showQuit || m.showDelete || m.review != nil
 }
 
 func (m model) renderCanvas() *canvas {
@@ -196,7 +196,7 @@ func (m model) renderCanvas() *canvas {
 	}
 	if f := m.copyFeedback; m.form.open && f != nil && f.chatID == m.preferences().id && f.notice != "" {
 		c.put(m.statusY(), 0, " "+f.notice, "notice", m.width, 0)
-	} else if !m.form.open || m.showSidebar() || m.notice != "" {
+	} else if !m.form.open || m.showSidebar() || m.notice != "" || m.sessionUpdateHint() != "" {
 		m.statusBar(c)
 	}
 	if m.form.picking && m.form.field != projectField {
@@ -214,6 +214,9 @@ func (m model) renderCanvas() *canvas {
 	if m.showDelete {
 		m.deleteView(c)
 	}
+	if m.updateDialog != nil {
+		m.updatesView(c)
+	}
 	return c
 }
 
@@ -229,7 +232,7 @@ func (m model) View() tea.View {
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
 	view.WindowTitle = "Moshpit"
-	if m.selection.active() {
+	if m.selection.active() || m.updateDialog != nil {
 		return view
 	}
 	dialogOpen := m.dialogOpen()
@@ -826,7 +829,9 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 		elapsed := max(0, m.spinnerTime.Sub(chat.RunStartedAt))
 		timer := elapsed.Truncate(time.Second).String()
 		label := chat.RunStep
-		if label == "" {
+		if m.updates != nil && m.updates[chat.Agent].Status == session.Installing {
+			label = "Waiting for " + session.Agents[chat.Agent].Name + " update"
+		} else if label == "" {
 			// Earlier servers only send the transcript, not live tool state.
 			label = "Generating"
 			if n := len(chat.Messages); n > 0 {
@@ -1025,29 +1030,39 @@ func (m model) reviewLabel() string {
 	return mode
 }
 
-func (m model) statusBar(c *canvas) {
+// Return the exact update link hit target, including when hit-testing a tap.
+func (m model) statusBar(c *canvas) rect {
 	y, inset := m.statusY(), 2
 	if m.width < 40 {
 		inset = 1
 	}
 	width := max(0, m.width-2*inset)
-	c.put(y, 0, "", "text", m.width, 0)
+	if c != nil {
+		c.put(y, 0, "", "text", m.width, 0)
+	}
 	if m.form.open || m.form.chatID != 0 {
-		c.put(y, inset, fit(m.notice, width, true), "notice", width, 0)
-		return
+		if hint := m.sessionUpdateHint(); hint != "" && m.notice == "" {
+			x := max(inset, (m.width-runewidth.StringWidth(hint))/2)
+			if c != nil {
+				c.put(y, x, fit(hint, width, true), "accent", width, 0)
+			}
+			return rect{0, y, m.width, 1}
+		}
+		if c != nil {
+			c.put(y, inset, fit(m.notice, width, true), "notice", width, 0)
+		}
+		return rect{}
 	}
 	unread := len(m.unreadChats())
 	updates := ""
 	if unread > 0 {
-		updates = fmt.Sprintf("   ● %d update", unread)
-		if unread > 1 {
-			updates += "s"
-		}
+		updates = fmt.Sprintf("   ● %d unread", unread)
 	}
 	title := `\m/ ` + m.displayTitle(m.chat())
 	mode := m.reviewLabel()
 	label := ""
-	hint := "/ Search   p Pin   d Delete   u Updates   ? Help"
+	link := m.updatesLink()
+	hint := "/ Search   p Pin   d Delete   " + link + "   ? Help"
 	switch m.focus {
 	case focusChat:
 		hint = "Enter Write   Tab Chats   ? Help"
@@ -1080,7 +1095,7 @@ func (m model) statusBar(c *canvas) {
 		available -= runewidth.StringWidth(mode) + 2
 	}
 	if m.narrow() {
-		hints := []string{hint, "/ Search   d Delete   u Updates   ? Help", "/ Search   d Delete   ? Help", "d Delete   ? Help", "? Help"}
+		hints := []string{hint, "/ Search   d Delete   " + link + "   ? Help", "d Delete   " + link + "   ? Help", link + "   ? Help", link, "? Help"}
 		switch m.focus {
 		case focusChat:
 			hints = []string{"Enter Write   Tab Chats   ? Help", "Enter Write   Tab Chats", "Tab Chats", "Tab"}
@@ -1159,8 +1174,14 @@ func (m model) statusBar(c *canvas) {
 		// Keep the update count and shorten the title when space runs out.
 		label = fit(title, labelWidth-runewidth.StringWidth(updates), true) + updates
 	}
-	c.put(y, inset, fit(label, labelWidth, true), "title", labelWidth, 0)
-	c.put(y, inset+width-hintWidth, fit(hint, hintWidth, true), "notice", hintWidth, 0)
+	if c != nil {
+		c.put(y, inset, fit(label, labelWidth, true), "title", labelWidth, 0)
+		c.put(y, inset+width-hintWidth, fit(hint, hintWidth, true), "notice", hintWidth, 0)
+	}
+	if i := strings.Index(hint, link); i >= 0 && m.focus == focusSidebar && m.notice == "" {
+		return rect{inset + width - hintWidth + runewidth.StringWidth(hint[:i]), y, runewidth.StringWidth(link), 1}
+	}
+	return rect{}
 }
 
 type rect struct{ x, y, width, height int }
@@ -1192,7 +1213,7 @@ func (m model) notificationsView(c *canvas) {
 	x, y, width, height := r.x, r.y, r.width, r.height
 	m.dialogBackground(c, r)
 	if len(updates) == 0 {
-		c.put(y+2, x+3, fit("No unread updates.", width-6, true), "muted", width-6, 0)
+		c.put(y+2, x+3, fit("No unread chats.", width-6, true), "muted", width-6, 0)
 		c.put(y+3, x+3, fit("Finished agents will appear here.", width-6, true), "muted", width-6, 0)
 	}
 	for i, chatIndex := range updates {
@@ -1222,7 +1243,7 @@ func (m model) notificationsView(c *canvas) {
 		hint = "↵ Open  j/k Move  Esc"
 	}
 	c.put(y+height-2, x+3, fit(hint, width-6, true), "muted", width-6, 0)
-	m.dialogFrame(c, r, " Agent updates ")
+	m.dialogFrame(c, r, " Unread chats ")
 }
 
 func (m model) deleteRect() rect { return m.dialogRect(7) }
@@ -1315,7 +1336,7 @@ type helpEntry struct{ key, description string }
 
 var helpEntries = []helpEntry{
 	{"/new", "New session"}, {"/", "Search chats and messages"},
-	{"n (sidebar)", "New chat"}, {"n / u", "Open agent updates"},
+	{"n (sidebar)", "New chat"}, {"N", "Unread chats"}, {"u", "Harness updates"},
 	{"Tab (new chat)", "Next setting"}, {"← / →", "Change setting"},
 	{"Enter (row)", "Next setting, then Apply or Start"},
 	{"Space (setting)", "Open choices or toggle worktree"}, {"Enter (Start)", "Start session"},

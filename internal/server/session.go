@@ -40,13 +40,21 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		p.attached = true
 		// A detached server can outlive a CLI install or removal.
 		s.refreshHarnesses()
-		s.send(p, session.Event{Kind: session.Snapshot, State: &s.state, Installed: s.installed, SupportsAttachments: true})
+		event := session.Event{Kind: session.Snapshot, State: &s.state, Installed: s.installed, SupportsAttachments: true}
+		if cmd.WatchUpdates {
+			s.checkUpdates(false)
+			p.watchUpdates = true
+			event.Updates = &s.updates.rows
+		}
+		s.send(p, event)
 		return nil
 	}
 	if cmd.Agent < 0 || cmd.Agent >= session.AgentCount {
 		return errors.New("unknown agent")
 	}
 	switch cmd.Kind {
+	case session.CheckUpdates, session.SetUpdatePolicy, session.ApplyUpdate, session.CancelUpdate:
+		return s.handleUpdate(p, cmd)
 	case session.ListDirs, session.AddProject:
 		s.projectRequest(p, cmd)
 		return nil
@@ -63,7 +71,7 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			return errors.New("unknown project")
 		}
 		if cmd.Kind == session.Discover {
-			s.workers.Go(func() {
+			s.harnessTask(cmd.Agent, func() {
 				catalog, err := harness.DiscoverModels(s.ctx, cmd.Agent, project.Path)
 				s.post(func() {
 					event := session.Event{Kind: session.Catalog, Agent: cmd.Agent, Models: catalog.IDs,
@@ -88,7 +96,7 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 	switch cmd.Kind {
 	case session.ListCommands:
 		agent, dir := c.Agent, c.Directory()
-		s.workers.Go(func() {
+		s.harnessTask(agent, func() {
 			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 			defer cancel()
 			commands, err := harness.SlashCommands(ctx, agent, dir)
