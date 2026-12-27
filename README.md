@@ -120,7 +120,9 @@ Set `"rexNotifications": false` in `~/.moshpit/settings.json` and reopen `pit` t
 
 Pinned chats stay in number order above Recent, even while generating a reply or waiting to be read.
 
-Press `p` in the chat list to pin or unpin a chat. Its shortcut appears at the right edge of the row. Type `/2` and press `Enter` to open pin 2 from the list or an empty composer. If you have a draft, press `Tab` first to keep it. Pin numbers persist across terminals and restarts. New pins take the lowest free number, including numbers freed by unpinning or deleting a chat.
+Press `p` in the chat list to pin or unpin a chat. New pins go to the bottom of Pinned. Unpinning moves the selection to the next pin or the first chat already in Recent. Unpinning or deleting a chat renumbers the remaining pins in order across all terminals.
+
+Each pin’s shortcut appears at the right edge of its row. Type `/2` and press `Enter` to open the second pin from the list or an empty composer. If you have a draft, press `Tab` first to keep it. The pin order persists across restarts.
 
 In Recent, unread chats come first, followed by active top-level chats, running child chats and idle chats. Active chats sort by when the task started, so a parent keeps its place while it waits for child results and resumes work.
 

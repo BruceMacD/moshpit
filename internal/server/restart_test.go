@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"moshpit/internal/harness"
 	"moshpit/internal/ipc"
 	"moshpit/internal/session"
+	"moshpit/internal/store"
 )
 
 func TestOpenReportsAgentsWithoutAttaching(t *testing.T) {
@@ -98,9 +100,13 @@ func TestPinNumbersSharedAndRestored(t *testing.T) {
 	pin(b, first, 2)
 	pin(a, third, 3)
 	pin(b, second, 0)
-	pin(a, third, 3) // A repeat request must not take the free number.
+	pin(a, third, 2) // Repeating a pin request keeps its current position.
 	fourth := create("fourth")
-	pin(a, fourth, 1)
+	pin(a, fourth, 3)
+	if chats := s.attach(t, project).state.Chats; chats[0].PinNumber != 1 || chats[1].PinNumber != 0 ||
+		chats[2].PinNumber != 2 || chats[3].PinNumber != 3 {
+		t.Fatalf("unpinning should close the gap and append new pins: %+v", chats)
+	}
 	a.send(session.Command{Kind: session.Delete, ID: first})
 	a.expect(session.Deleted)
 	b.expect(session.Deleted)
@@ -111,11 +117,39 @@ func TestPinNumbersSharedAndRestored(t *testing.T) {
 	s.wait(t)
 	reopened := start(t, dir, testRunner(nil)).attach(t, project)
 	chats := reopened.state.Chats
-	if len(chats) != 3 || chats[0].PinNumber != 0 || chats[1].PinNumber != 3 || chats[2].PinNumber != 1 {
-		t.Fatalf("restart renumbered pins: %+v", chats)
+	if len(chats) != 3 || chats[0].PinNumber != 0 || chats[1].PinNumber != 1 || chats[2].PinNumber != 2 {
+		t.Fatalf("deleting a pin should keep consecutive shortcuts across restarts: %+v", chats)
 	}
 	reopened.send(session.Command{Kind: session.Pin, ID: second, Enabled: true})
-	if c := reopened.expect(session.Changed).Chat; c.ID != second || c.PinNumber != 2 {
-		t.Fatalf("did not reuse deleted pin: %+v", c)
+	if c := reopened.expect(session.Changed).Chat; c.ID != second || c.PinNumber != 3 {
+		t.Fatalf("did not append the new pin: %+v", c)
+	}
+}
+
+func TestRestoreSparsePins(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(t.Context(), filepath.Join(dir, "pit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := session.State{Projects: []session.Project{{Name: "project", Path: dir}}}
+	for i, n := range []int{7, 0, 4, 12} {
+		state.Chats = append(state.Chats, session.Chat{ID: i + 1, Project: "project", ProjectPath: dir, PinNumber: n, Draft: "saved"})
+	}
+	if err := db.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ui := start(t, dir, testRunner(nil)).attach(t, dir)
+	for i, want := range []int{2, 0, 1, 3} {
+		if got := ui.state.Chats[i]; got.ID != i+1 || got.PinNumber != want {
+			t.Fatalf("chat %d should have pin %d, got %+v", i+1, want, got)
+		}
+	}
+	ui.send(session.Command{Kind: session.Pin, ID: 2, Enabled: true})
+	if got := ui.expect(session.Changed).Chat.PinNumber; got != 4 {
+		t.Fatalf("new pin should follow the restored pins, got /%d", got)
 	}
 }

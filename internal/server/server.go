@@ -69,6 +69,10 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 		titles: make(map[int]titleJob), loops: make(map[int]*loop), jobs: make(chan func()),
 		checkpoint: time.NewTimer(time.Second)}
 	s.checkpoint.Stop()
+	// Older workspaces kept gaps when a pin was removed.
+	if s.compactPins() {
+		s.scheduleSave()
+	}
 	s.refreshHarnesses()
 	var acceptErr error
 	s.workers.Go(func() {

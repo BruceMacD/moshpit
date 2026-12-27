@@ -175,6 +175,9 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			c.PinNumber = prev
 			return err
 		}
+		if prev > 0 && !cmd.Enabled && !c.Empty() {
+			s.compactPins()
+		}
 		s.updateSettings(p, c)
 	case session.Preferences:
 		if d := cmd.Draft; d != nil {
@@ -224,17 +227,22 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 	return nil
 }
 
-// Reuse the lowest free shortcut without changing any other pin.
 func (s *server) nextPinNumber() int {
-	used := make(map[int]bool)
+	next := 1
 	for i := range s.state.Chats {
-		used[s.state.Chats[i].PinNumber] = true
+		next = max(next, s.state.Chats[i].PinNumber+1)
 	}
-	for n := 1; ; n++ {
-		if !used[n] {
-			return n
+	return next
+}
+
+func (s *server) compactPins() bool {
+	var pins []*session.Chat
+	for i := range s.state.Chats {
+		if c := &s.state.Chats[i]; c.PinNumber > 0 {
+			pins = append(pins, c)
 		}
 	}
+	return session.CompactPins(pins)
 }
 
 func (s *server) cancelRun(c *session.Chat, runID int) error {
@@ -369,6 +377,7 @@ func (s *server) remove(id int) error {
 	setPending(pending, false)
 	i := slices.IndexFunc(chats, func(chat session.Chat) bool { return chat.ID == id })
 	s.state.Chats = slices.Delete(slices.Clone(chats), i, i+1)
+	s.compactPins()
 	if selected == id {
 		s.state.SelectedID = 0
 		if len(s.state.Chats) > 0 {
