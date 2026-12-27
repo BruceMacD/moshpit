@@ -178,11 +178,15 @@ func (s *server) startTurn(p *peer, c *session.Chat, input session.QueuedPrompt,
 		MCP: &harness.MCP{Socket: s.socket, Token: r.token}, Steer: r.input,
 	}
 	suggestions := (p != nil || queued && sender == 0) && !startingLoop
-	s.workers.Go(func() { s.runAgent(r, runID, req, suggestions) })
+	lease := s.reserveHarness(c.Agent)
+	s.workers.Go(func() {
+		defer lease.release()
+		s.runAgent(r, runID, req, suggestions, lease)
+	})
 	return nil
 }
 
-func (s *server) runAgent(r *run, runID int, req harness.Request, suggestions bool) {
+func (s *server) runAgent(r *run, runID int, req harness.Request, suggestions bool, lease harnessLease) {
 	defer r.cancel()
 	events := make(chan harness.Event, 128)
 	drained := make(chan struct{})
@@ -245,6 +249,10 @@ func (s *server) runAgent(r *run, runID int, req harness.Request, suggestions bo
 			finish(nil, true)
 			s.readPrediction(r, read)
 		}
+	}
+	if err := lease.wait(r.ctx); err != nil {
+		finish(err, false)
+		return
 	}
 	if err := s.runner.Run(r.ctx, req, emit); !finished {
 		finish(err, false)

@@ -80,6 +80,11 @@ type terminal struct {
 }
 
 func (s instance) attach(t *testing.T, path string) *terminal {
+	c, _ := s.connectUI(t, path, false)
+	return c
+}
+
+func (s instance) connectUI(t *testing.T, path string, watch bool) (*terminal, session.Event) {
 	t.Helper()
 	conn, err := net.Dial("unix", s.addr)
 	if err != nil {
@@ -88,10 +93,10 @@ func (s instance) attach(t *testing.T, path string) *terminal {
 	t.Cleanup(func() { conn.Close() })
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	c := &terminal{Conn: conn, in: json.NewDecoder(conn), out: json.NewEncoder(conn), t: t}
-	c.send(session.Command{Kind: session.Attach, Path: path})
+	c.send(session.Command{Kind: session.Attach, Path: path, WatchUpdates: watch})
 	snapshot := c.expect(session.Snapshot)
 	c.state, c.installed = snapshot.State, snapshot.Installed
-	return c
+	return c, snapshot
 }
 
 func TestAttachRefreshesHarnesses(t *testing.T) {

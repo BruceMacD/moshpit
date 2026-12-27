@@ -60,6 +60,8 @@ type sessionForm struct {
 type model struct {
 	chats             []chat
 	installed         [session.AgentCount]bool
+	updates           *[session.AgentCount]session.HarnessUpdate
+	updateDialog      *updateDialog
 	projects          []session.Project
 	selected          int
 	returnChatID      int
@@ -278,6 +280,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.resizeSidebar(m.sidebarWidth)
 	case tea.PasteMsg:
+		if m.updateDialog != nil {
+			break
+		}
 		m.form.browsing = false
 		if d := m.form.dir; d != nil {
 			if !d.saving {
@@ -425,6 +430,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) handleKey(key tea.KeyPressMsg) bool {
+	if m.updateDialog != nil {
+		m.updateKey(key.String())
+		return false
+	}
 	if m.form.creating {
 		return key.String() == "ctrl+c"
 	}
@@ -464,6 +473,10 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		case "ctrl+c":
 			return true
 		}
+		return false
+	}
+	if m.form.open && key.String() == "u" && (!m.form.picking || m.form.field == agentField) {
+		m.openUpdates()
 		return false
 	}
 	if m.form.picking {
@@ -536,9 +549,11 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 			m.showNotifications = true
 			m.notificationIndex = 0
 		}
-	case "u":
+	case "N":
 		m.showNotifications = true
 		m.notificationIndex = 0
+	case "u":
+		m.openUpdates()
 	case "[":
 		m.resizeSidebar(m.sidebarWidth - 2)
 	case "]":
@@ -1249,6 +1264,10 @@ func (m *model) handleMouseClick(mouse tea.Mouse) tea.Cmd {
 		}
 		m.completion = nil
 	}
+	if mouse.Y == m.statusY() && m.statusBar(nil).contains(mouse.X, mouse.Y) {
+		m.openUpdates()
+		return nil
+	}
 	if m.form.open && mouse.X >= m.conversationX() {
 		m.clickWelcome(mouse.X, mouse.Y)
 		return nil
@@ -1332,6 +1351,8 @@ func (m *model) handleConversationClick(mouse tea.Mouse) {
 // handleDialogClick handles a click while a dialog is open and reports whether one was.
 func (m *model) handleDialogClick(mouse tea.Mouse) bool {
 	switch {
+	case m.updateDialog != nil:
+		m.clickUpdate(mouse.X, mouse.Y)
 	case m.form.picking && m.form.field != projectField:
 		m.clickPicker(mouse.X, mouse.Y)
 	case m.showHelp:
@@ -1377,6 +1398,10 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 	case tea.MouseWheelUp:
 		direction = -1
 	default:
+		return
+	}
+	if m.updateDialog != nil {
+		m.moveUpdate(direction)
 		return
 	}
 	if m.review != nil {

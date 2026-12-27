@@ -92,6 +92,14 @@ New chats use the CLI and model shown in **Harness**. Moshpit loads available mo
 
 The [Agent Client Protocol](https://agentclientprotocol.com/protocol/session-setup) (ACP) provides model choices inside a session. Discovery opens an empty session without a prompt or Moshpit tools. Moshpit deletes that temporary session when supported, otherwise it closes it if possible. Available thinking levels depend on the model.
 
+## Harness updates
+
+Press `u` in the chat list, conversation navigation or **New session**. An **↑** beside a harness means an update is available, queued or installing. Select that harness to see the version or progress in the footer. Tap the footer to open **Harness updates** without losing your session settings.
+
+The list shows only harnesses with pending updates. Press `r` to recheck. Use the arrows and `Enter` to review one update, or press `a` to review all updates Moshpit can install. Press `Enter` to confirm or `Esc` to go back. If a harness needs a manual upgrade, use its original installer.
+
+Moshpit checks in the background about every six hours. It uses the Homebrew, npm or native release source for each installation. Updates run one at a time and wait until Moshpit finishes using that harness. Press `Enter` on a queued update to cancel it. New turns for a harness being updated wait until the installer finishes. Other harnesses stay available. Moshpit can only track work running through this server.
+
 ## Tool approvals
 
 New chats on every harness start in **No approvals**, including child sessions created through MCP. Agents can run commands and edit files without asking you. Press `Shift+Tab` once before sending your first prompt to switch to **Ask**. The footer shows the mode, and each chat keeps its setting across terminals and restarts.
@@ -195,7 +203,8 @@ See the [ten MCP tools and examples](docs/mcp.md) for session discovery, messagi
 | `/1`, `/2`, … then `Enter` | Open a pinned chat by number from the chat list or composer |
 | `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
 | `n` in the sidebar | Open the welcome screen for a new session |
-| `n` in the conversation, or `u` | Open agent updates |
+| `u` | Open harness updates |
+| `N` in navigation, `n` in conversation navigation, or the unread count | Open unread chats |
 | `Tab` | Return to the chat list without cancelling the current turn. From the list, focus the selected chat’s message input. |
 | `Shift+Tab` in a chat | Cycle through No approvals, Ask and, for Claude Code and Codex, Auto. In the command or skill picker, move to the previous result. |
 | `h` or left arrow in the conversation | Return to the chat list |
@@ -293,7 +302,7 @@ Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. 
 
 Select **More** or press `+` to open **Moshpit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
 
-Installed harnesses come first. Supported harnesses without an installed CLI appear in gray at the end. Selecting one shows which CLI is missing and disables **Apply**. Reopen `pit` after installing or removing a CLI to refresh the list.
+Installed harnesses come first. **↑** marks a [harness update](#harness-updates). Supported harnesses without an installed CLI appear in gray at the end. Selecting one shows which CLI is missing and disables **Apply**. Press `u` then `r` to refresh the list after installing or removing a CLI.
 
 On wider screens, the **Model** row shows only names that fit. Select **[see all]** to search the full list, or start typing a model or provider name. `/` also opens search. Use `↑` and `↓` to move through matches and `Enter` to select one. `Ctrl+U` clears the search. `Esc` keeps the current model.
 

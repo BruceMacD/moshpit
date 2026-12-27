@@ -22,7 +22,7 @@ func (s *server) startTitle(c *session.Chat, provider string) {
 	agent, prompt := c.Agent, c.Messages[0].Text
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	s.titles[id] = titleJob{runID: c.RunID, cancel: cancel}
-	s.workers.Go(func() {
+	s.harnessTask(agent, func() {
 		defer cancel()
 		title := s.runner.Title(ctx, agent, provider, prompt)
 		if title == "" || ctx.Err() != nil {

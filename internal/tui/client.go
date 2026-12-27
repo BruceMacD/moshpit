@@ -36,7 +36,7 @@ func Run(conn net.Conn, project string) error {
 		return err
 	}
 	c := &client{conn: conn, in: json.NewDecoder(conn), out: json.NewEncoder(conn)}
-	if err := c.out.Encode(session.Command{Kind: session.Attach, Path: project}); err != nil {
+	if err := c.out.Encode(session.Command{Kind: session.Attach, Path: project, WatchUpdates: true}); err != nil {
 		return err
 	}
 	var initial session.Event
@@ -131,7 +131,7 @@ func localChat(c *session.Chat, previous *chat) chat {
 
 func newModel(project string, initial session.Event, theme *theme) model {
 	state := initial.State
-	m := model{projects: state.Projects, installed: initial.Installed,
+	m := model{projects: state.Projects, installed: initial.Installed, updates: initial.Updates,
 		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, spinnerTime: time.Now(), theme: theme,
 	}
 	for i, p := range m.projects {
@@ -239,6 +239,8 @@ func (m *model) index(id int) int {
 
 func (m *model) apply(e session.Event) {
 	switch e.Kind {
+	case session.Updates:
+		m.receiveUpdates(e)
 	case session.Directories:
 		m.receiveDirectories(e)
 	case session.Commands:
@@ -262,6 +264,13 @@ func (m *model) apply(e session.Event) {
 			m.notice = ""
 		}
 	case session.Failure:
+		if d := m.updateDialog; d != nil && e.Failed != nil {
+			switch e.Failed.Kind {
+			case session.CheckUpdates, session.ApplyUpdate, session.CancelUpdate:
+				d.notice = e.Notice
+				return
+			}
+		}
 		if e.Failed != nil && e.Failed.Kind == session.ListCommands {
 			m.receiveCommands(session.Event{ID: e.Failed.ID, Notice: e.Notice})
 			return

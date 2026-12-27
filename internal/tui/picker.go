@@ -443,6 +443,9 @@ func (m model) pickerView(c *canvas) {
 		var label string
 		if f.field == agentField {
 			label = harnessLabel(agents[i], l.width)
+			if badge := m.updateBadge(agents[i]); badge != "" {
+				label += fittingHint(width-2-ansi.StringWidth(label), badge+" "+m.updates[agents[i]].Latest, badge)
+			}
 		} else if f.field == thinkingField {
 			label = thinkingLabel(session.ThinkingLevels[f.agent][i])
 		} else {

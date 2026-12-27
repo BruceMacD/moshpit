@@ -27,6 +27,7 @@ type server struct {
 	store        Storage
 	runner       harness.Runner
 	installed    [session.AgentCount]bool
+	updates      harnessUpdates
 	clients      map[*peer]bool
 	runs         map[int]*run
 	loops        map[int]*loop
@@ -44,14 +45,19 @@ type server struct {
 
 type peer struct {
 	net.Conn
-	out      chan []byte
-	attached bool
-	cwd      string
-	pending  *session.Chat // blank composer, private to this connection
+	out          chan []byte
+	attached     bool
+	watchUpdates bool
+	cwd          string
+	pending      *session.Chat // blank composer, private to this connection
 }
 
 func (s *server) refreshHarnesses() {
 	for i := range session.Agents {
+		// A package manager can briefly remove a link while replacing it.
+		if s.updates.slots[i].installing != nil {
+			continue
+		}
 		s.installed[i] = harness.Installed(i)
 	}
 }
@@ -90,6 +96,9 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 	})
 	s.resumeQueues()
 	s.resumeDeliveries()
+	if s.hasAutomaticUpdates() {
+		s.checkUpdates(false)
+	}
 	for ctx.Err() == nil {
 		select {
 		case job := <-s.jobs:

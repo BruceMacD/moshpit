@@ -174,13 +174,21 @@ func (s *server) agent(name string) (int, error) {
 func (a *agentTools) listModels(ctx context.Context, in modelArgs) (result, error) {
 	var dir string
 	var agent int
+	var lease harnessLease
 	err := a.onLoop(ctx, func(from *session.Chat) error {
 		dir = from.Directory()
 		var err error
 		agent, err = a.s.agent(in.Harness)
+		if err == nil {
+			lease = a.s.reserveHarness(agent)
+		}
 		return err
 	})
 	if err != nil {
+		return nil, err
+	}
+	defer lease.release()
+	if err := lease.wait(ctx); err != nil {
 		return nil, err
 	}
 	models, err := harness.Models(ctx, agent, dir)
