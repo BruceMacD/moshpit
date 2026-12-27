@@ -167,12 +167,35 @@ type Chat struct {
 	ContinuationOf int `json:",omitempty"`
 
 	// Only the preference persists. A running CLI keeps its launch mode.
-	AutoReview    bool `json:",omitempty"`
-	RunAutoReview bool `json:",omitempty"`
+	ApprovalMode    ApprovalMode `json:",omitempty"`
+	RunApprovalMode ApprovalMode `json:",omitempty"`
 }
+
+// Stored values 0 and 1 preserve the former Ask/Auto preference.
+type ApprovalMode int
+
+const (
+	Ask ApprovalMode = iota
+	AutoReview
+	NoApprovals
+)
 
 func SupportsAutoReview(agent int) bool {
 	return agent == Claude || agent == Codex
+}
+
+func (mode ApprovalMode) Next(agent int) ApprovalMode {
+	switch mode {
+	case Ask:
+		if SupportsAutoReview(agent) {
+			return AutoReview
+		}
+		return NoApprovals
+	case AutoReview:
+		return NoApprovals
+	default:
+		return Ask
+	}
 }
 
 func SupportsSteering(agent int) bool {

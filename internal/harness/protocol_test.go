@@ -149,12 +149,22 @@ cat <<'EVENTS'
 {"method":"turn/completed","params":{"threadId":"thread1","turn":{"id":"turn1","status":"completed"}}}
 EVENTS
 `)
-	for _, tc := range []struct{ id, thinking, reviewer string }{
-		{"", "", "user"}, {"", "high", "auto_review"}, {"thread1", "", "auto_review"}, {"thread1", "xhigh", "user"},
+	for _, tc := range []struct {
+		id, thinking string
+		mode         session.ApprovalMode
+		policy       string
+		reviewer     any
+	}{
+		{"", "", session.Ask, "on-request", "user"},
+		{"", "high", session.AutoReview, "on-request", "auto_review"},
+		{"thread1", "", session.AutoReview, "on-request", "auto_review"},
+		{"thread1", "xhigh", session.Ask, "on-request", "user"},
+		{"", "", session.NoApprovals, "never", nil},
+		{"thread1", "high", session.NoApprovals, "never", nil},
 	} {
 		var got []string
 		req := Request{Agent: session.Codex, Prompt: "-test\n界", Directory: dir, SessionID: tc.id, Model: "example", Thinking: tc.thinking}
-		req.AutoReview = tc.reviewer == "auto_review"
+		req.ApprovalMode = tc.mode
 		req.MCP = &MCP{Socket: "test-socket", Token: "test-grant"}
 		err := (Local{}).Run(t.Context(), req, func(e Event) {
 			got = append(got, e.Kind+":"+e.Text+e.SessionID)
@@ -188,7 +198,7 @@ EVENTS
 		if err := json.Unmarshal([]byte(readFixture(t, dir, "thread")), &thread); err != nil {
 			t.Fatal(err)
 		}
-		if thread.Params["approvalsReviewer"] != tc.reviewer || thread.Params["approvalPolicy"] != "on-request" || thread.Params["sandbox"] != nil {
+		if thread.Params["approvalsReviewer"] != tc.reviewer || thread.Params["approvalPolicy"] != tc.policy || thread.Params["sandbox"] != nil {
 			t.Fatalf("wrong approval settings on %s: %v", method, thread.Params)
 		}
 		if !strings.Contains(requests, `"mcp_servers.moshpit"`) || !strings.Contains(requests, `"PIT_MCP_TOKEN":"test-grant"`) {
@@ -199,9 +209,35 @@ EVENTS
 				t.Errorf("missing %s in %s", field, requests)
 			}
 		}
-		if !strings.Contains(readFixture(t, dir, "approval"), "decline") || readFixture(t, dir, "args") != "app-server\n" {
+		decision := "decline"
+		if tc.mode == session.NoApprovals {
+			decision = "accept"
+		}
+		if !strings.Contains(readFixture(t, dir, "approval"), decision) || readFixture(t, dir, "args") != "app-server\n" {
 			t.Fatal("incorrect approval or command")
 		}
+	}
+}
+
+func TestPiNoApprovals(t *testing.T) {
+	dir := fixtureCLI(t, "pi", `
+read -r prompt
+echo '{"type":"extension_ui_request","id":"confirm","method":"confirm","title":"Allow edit?"}'
+read -r approval
+echo '{"type":"extension_ui_request","id":"choose","method":"select","title":"Pick a branch","options":["main","other"]}'
+read -r question
+printf '%s\n' "$approval" "$question" > decisions
+echo '{"type":"response","id":"prompt","success":true}'
+read -r accepted
+echo '{"type":"response","id":"accepted","success":true,"data":{"isStreaming":false}}'
+`)
+	req := Request{Agent: session.Pi, Directory: dir, Prompt: "edit", ApprovalMode: session.NoApprovals}
+	if err := (Local{}).Run(t.Context(), req, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	decisions := readFixture(t, dir, "decisions")
+	if !strings.Contains(decisions, `"confirmed":true`) || !strings.Contains(decisions, `"cancelled":true`) {
+		t.Fatal(decisions)
 	}
 }
 

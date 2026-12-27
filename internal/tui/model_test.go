@@ -319,6 +319,26 @@ func TestTabReturnsToChatsDuringTurn(t *testing.T) {
 	}
 }
 
+func TestNoApprovalsShortcut(t *testing.T) {
+	for i, agent := range session.Agents {
+		m := resized(testModel(), 49, 23)
+		m.focus = focusComposer
+		c := m.chat()
+		c.Agent, c.Status, c.ApprovalMode = i, "ready", session.NoApprovals
+		for _, width := range []int{24, 49, 120} {
+			resizedModel := resized(m, width, 23)
+			row := plainRows(resizedModel)[resizedModel.statusY()]
+			if !strings.Contains(row, "No approvals") || !strings.Contains(row, "Tab") {
+				t.Fatalf("missing %s approval setting or shortcut at %d columns: %s", agent.Name, width, row)
+			}
+		}
+		press(&m, "shift+tab")
+		if !sent(m, session.SetApprovalMode, c.ID) || m.outbox[len(m.outbox)-1].ApprovalMode != session.Ask {
+			t.Fatalf("%s should switch to Ask in one press", agent.Name)
+		}
+	}
+}
+
 func TestShiftTabSwitchesReviewForOneChat(t *testing.T) {
 	m := testModel()
 	m.focus = focusComposer
@@ -330,13 +350,13 @@ func TestShiftTabSwitchesReviewForOneChat(t *testing.T) {
 		t.Fatalf("missing Ask shortcut: %s", footer())
 	}
 	press(&m, "shift+tab")
-	if len(m.outbox) != 1 || !sent(m, session.SetAutoReview, c.ID) || !m.outbox[0].Enabled {
+	if len(m.outbox) != 1 || !sent(m, session.SetApprovalMode, c.ID) || m.outbox[0].ApprovalMode != session.AutoReview {
 		t.Fatalf("expected Auto request, got %+v", m.outbox)
 	}
 	changed := session.Chat(*c)
-	changed.AutoReview, changed.Messages, changed.Draft, changed.Cursor = true, nil, "", 0
+	changed.ApprovalMode, changed.Messages, changed.Draft, changed.Cursor = session.AutoReview, nil, "", 0
 	m.apply(session.Event{Kind: session.Changed, Chat: &changed})
-	if !strings.Contains(footer(), "Auto (Shift+Tab)") || c.Draft != "keep me" || c.Cursor != len(c.Draft) || m.focus != focusComposer || m.chats[1].AutoReview {
+	if !strings.Contains(footer(), "Auto (Shift+Tab)") || c.Draft != "keep me" || c.Cursor != len(c.Draft) || m.focus != focusComposer || m.chats[1].ApprovalMode != session.Ask {
 		t.Fatalf("mode switch lost focus or changed another chat: %s", footer())
 	}
 	m.focus = focusChat
@@ -346,8 +366,8 @@ func TestShiftTabSwitchesReviewForOneChat(t *testing.T) {
 		t.Fatalf("missing queued mode or approval controls: %s", footer())
 	}
 	press(&m, "shift+tab")
-	if len(m.outbox) != 2 || m.outbox[1].Kind != session.SetAutoReview || m.outbox[1].Enabled {
-		t.Fatalf("expected Ask request, got %+v", m.outbox)
+	if len(m.outbox) != 2 || m.outbox[1].Kind != session.SetApprovalMode || m.outbox[1].ApprovalMode != session.NoApprovals {
+		t.Fatalf("expected No approvals request, got %+v", m.outbox)
 	}
 }
 
@@ -361,14 +381,14 @@ func TestReviewModeShortcutRespectsContext(t *testing.T) {
 	press(&m, "$")
 	m.apply(skillResults(m.chat().ID))
 	press(&m, "shift+tab")
-	if m.completion.selected != len(m.completion.matches)-1 || sent(m, session.SetAutoReview, m.chat().ID) {
+	if m.completion.selected != len(m.completion.matches)-1 || sent(m, session.SetApprovalMode, m.chat().ID) {
 		t.Fatal("Shift+Tab should navigate the skill picker")
 	}
 	press(&m, "esc")
 	m.selected = 2
 	press(&m, "shift+tab")
-	if sent(m, session.SetAutoReview, m.chat().ID) || !strings.Contains(plainRows(m)[m.statusY()], "Pi has no Auto mode") {
-		t.Fatal("Pi should keep its extension approval prompts")
+	if !sent(m, session.SetApprovalMode, m.chat().ID) || m.outbox[len(m.outbox)-1].ApprovalMode != session.NoApprovals {
+		t.Fatal("Pi should go from Ask directly to No approvals")
 	}
 }
 

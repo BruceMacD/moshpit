@@ -122,18 +122,28 @@ printf '%s' "$decision" > approval
 echo '{"type":"result","subtype":"success","result":"OK"}'
 `)
 	for _, tc := range []struct {
-		mode  string
+		mode  session.ApprovalMode
+		flag  string
 		allow bool
-	}{{"default", true}, {"default", false}, {"auto", true}, {"auto", false}} {
+	}{
+		{session.Ask, "default", true}, {session.Ask, "default", false},
+		{session.AutoReview, "auto", true}, {session.AutoReview, "auto", false},
+		{session.NoApprovals, "bypassPermissions", true},
+	} {
 		var events []Event
-		req := Request{Prompt: "--help", Model: "Sonnet 4.6", Directory: dir, SessionID: "claude-test", AutoReview: tc.mode == "auto",
-			Approve: func(detail session.Approval) bool { return tc.allow && strings.Contains(detail.Text, "ok.txt") }}
+		req := Request{Prompt: "--help", Model: "Sonnet 4.6", Directory: dir, SessionID: "claude-test", ApprovalMode: tc.mode,
+			AskApproval: func(detail session.Approval) bool {
+				if tc.mode == session.NoApprovals {
+					t.Fatal("unexpected Claude approval prompt")
+				}
+				return tc.allow && strings.Contains(detail.Text, "ok.txt")
+			}}
 		err := (Local{}).Run(t.Context(), req, func(event Event) { events = append(events, event) })
 		if err != nil {
 			t.Fatal(err)
 		}
 		args := strings.Join(strings.Fields(readFixture(t, dir, "args")), " ")
-		for _, want := range []string{"--resume claude-test", "--model sonnet", "--permission-prompt-tool stdio", "--input-format stream-json", "--permission-mode " + tc.mode} {
+		for _, want := range []string{"--resume claude-test", "--model sonnet", "--permission-prompt-tool stdio", "--input-format stream-json", "--permission-mode " + tc.flag} {
 			if !strings.Contains(args, want) {
 				t.Errorf("arguments %q do not include %q", args, want)
 			}

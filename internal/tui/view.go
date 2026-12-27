@@ -997,27 +997,30 @@ func (m model) scrollPosition() chatScroll {
 	return chatScroll{offset: offset, first: first, inputY: m.transcriptTop() + start - offset, maximum: maximum}
 }
 
-func reviewMode(auto bool) string {
-	if auto {
+func reviewMode(mode session.ApprovalMode) string {
+	switch mode {
+	case session.NoApprovals:
+		return "No approvals"
+	case session.AutoReview:
 		return "Auto"
 	}
 	return "Ask"
 }
 
 func (m model) reviewLabel() string {
-	if (m.focus != focusComposer && m.focus != focusChat) || m.dialogOpen() || !session.SupportsAutoReview(m.chat().Agent) {
+	if (m.focus != focusComposer && m.focus != focusChat) || m.dialogOpen() {
 		return ""
 	}
 	if s := m.completion; s != nil && (s.loading || len(s.matches) > 0) {
 		return ""
 	}
 	c := m.chat()
-	mode := reviewMode(c.AutoReview)
-	if c.Status == "working" && c.RunAutoReview != c.AutoReview {
+	mode := reviewMode(c.ApprovalMode)
+	if c.Status == "working" && c.RunApprovalMode != c.ApprovalMode {
 		if m.narrow() {
 			return mode + " next"
 		}
-		return reviewMode(c.RunAutoReview) + " → " + mode + " next"
+		return reviewMode(c.RunApprovalMode) + " → " + mode + " next"
 	}
 	return mode
 }
@@ -1080,9 +1083,9 @@ func (m model) statusBar(c *canvas) {
 		hints := []string{hint, "/ Search   d Delete   u Updates   ? Help", "/ Search   d Delete   ? Help", "d Delete   ? Help", "? Help"}
 		switch m.focus {
 		case focusChat:
-			hints = []string{"Enter Write   Tab Chats   ? Help", "Enter Write   Tab Chats", "Tab Chats"}
+			hints = []string{"Enter Write   Tab Chats   ? Help", "Enter Write   Tab Chats", "Tab Chats", "Tab"}
 		case focusComposer:
-			hints = []string{hint, "Tab Chats"}
+			hints = []string{hint, "Tab Chats", "Tab"}
 			if m.chat().Status == "waiting" {
 				hints = []string{hint, "Esc Stop waiting", "Esc Stop"}
 			} else if m.chat().Status == "working" && m.chat().Draft != "" {
@@ -1093,7 +1096,7 @@ func (m model) statusBar(c *canvas) {
 			} else if m.chat().Mailbox != nil {
 				hints = []string{hint, "Ctrl+X Drop last", "^X Drop"}
 			} else if m.chat().Status != "working" {
-				hints = []string{hint, "↵ Send   Tab Chats", "Tab Chats"}
+				hints = []string{hint, "↵ Send   Tab Chats", "Tab Chats", "Tab"}
 			}
 		case focusSearch:
 			hints = []string{"Enter Open   Esc Cancel", "↵ Open   Esc Cancel"}
@@ -1330,7 +1333,7 @@ var helpEntries = []helpEntry{
 	{"Backspace", "Remove the preceding attachment or character"},
 	{"→ at end", "Fill in the suggested reply"},
 	{"Esc (composer)", "Clear the draft and suggestion when idle"},
-	{"Shift+Tab", "Switch Ask / Auto for Claude Code or Codex"},
+	{"Shift+Tab", "Switch approval mode for this chat"},
 	{"$ in composer", "Find skills, then Tab or Enter to insert"},
 	{"Ctrl+O", "Review the full approval request"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},

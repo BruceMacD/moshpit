@@ -497,17 +497,11 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		}
 		m.waitingSlash = nil
 	}
-	if m.focus == focusComposer || m.focus == focusChat {
+	if (m.focus == focusComposer || m.focus == focusChat) && key.String() == "shift+tab" {
 		c := m.chat()
-		if key.String() == "shift+tab" {
-			if !session.SupportsAutoReview(c.Agent) {
-				m.notice = session.Agents[c.Agent].Name + " has no Auto mode"
-				return false
-			}
-			m.notice = ""
-			m.queue(session.Command{Kind: session.SetAutoReview, ID: c.ID, Enabled: !c.AutoReview})
-			return false
-		}
+		m.notice = ""
+		m.queue(session.Command{Kind: session.SetApprovalMode, ID: c.ID, ApprovalMode: c.ApprovalMode.Next(c.Agent)})
+		return false
 	}
 	if m.focus == focusComposer {
 		return m.handleComposerKey(key)

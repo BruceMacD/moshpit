@@ -5,28 +5,28 @@ import "time"
 // Commands and events are ordered JSON streams on a single local connection.
 // IDs are server-assigned; a client's selection index never goes over the wire.
 const (
-	Attach        = "attach"
-	Inspect       = "inspect"
-	MCP           = "mcp"
-	ListDirs      = "list-dirs"
-	ListSkills    = "list-skills"
-	ListCommands  = "list-commands"
-	AddProject    = "add-project"
-	Create        = "create"
-	Prompt        = "prompt"
-	Steer         = "steer"
-	Unqueue       = "unqueue"
-	StartLoop     = "start-loop"
-	Cancel        = "cancel"
-	Decide        = "decide"
-	SetAutoReview = "set-auto-review"
-	SetModel      = "set-model"
-	Delete        = "delete"
-	Discard       = "discard"
-	Pin           = "pin"
-	Discover      = "discover"
-	Preferences   = "preferences"
-	QuitAll       = "quit-all"
+	Attach          = "attach"
+	Inspect         = "inspect"
+	MCP             = "mcp"
+	ListDirs        = "list-dirs"
+	ListSkills      = "list-skills"
+	ListCommands    = "list-commands"
+	AddProject      = "add-project"
+	Create          = "create"
+	Prompt          = "prompt"
+	Steer           = "steer"
+	Unqueue         = "unqueue"
+	StartLoop       = "start-loop"
+	Cancel          = "cancel"
+	Decide          = "decide"
+	SetApprovalMode = "set-approval-mode"
+	SetModel        = "set-model"
+	Delete          = "delete"
+	Discard         = "discard"
+	Pin             = "pin"
+	Discover        = "discover"
+	Preferences     = "preferences"
+	QuitAll         = "quit-all"
 )
 
 type Command struct {
@@ -36,7 +36,8 @@ type Command struct {
 	QueuedID              int           `json:",omitempty"`
 	Interval              time.Duration `json:",omitempty"`
 	Path, Text, Model     string
-	Thinking              string `json:",omitempty"`
+	Thinking              string       `json:",omitempty"`
+	ApprovalMode          ApprovalMode `json:",omitempty"`
 	Agent                 int
 	Worktree, Enabled     bool
 	Draft                 *Draft  `json:",omitempty"`

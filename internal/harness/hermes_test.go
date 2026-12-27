@@ -19,7 +19,7 @@ echo "$effort $prompt $answer" >> input
 echo '{"id":4,"result":{"stopReason":"end_turn"}}'
 `)
 	var id string
-	req := Request{Directory: dir, Agent: session.Hermes, Prompt: "change", Model: "custom:test", Thinking: "medium", Approve: func(a session.Approval) bool { return false }}
+	req := Request{Directory: dir, Agent: session.Hermes, Prompt: "change", Model: "custom:test", Thinking: "medium", AskApproval: func(a session.Approval) bool { return false }}
 	err := (Local{}).Run(t.Context(), req, func(e Event) {
 		if e.Kind == "session" {
 			id = e.SessionID

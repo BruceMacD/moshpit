@@ -126,12 +126,18 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		// selection when the harness starts the next turn.
 		c.Model = cmd.Model
 		s.updateSettings(p, c)
-	case session.SetAutoReview:
-		if !session.SupportsAutoReview(c.Agent) {
-			return errors.New("this harness has no native Auto mode")
+	case session.SetApprovalMode:
+		switch cmd.ApprovalMode {
+		case session.Ask, session.NoApprovals:
+		case session.AutoReview:
+			if !session.SupportsAutoReview(c.Agent) {
+				return errors.New("this harness has no native Auto mode")
+			}
+		default:
+			return errors.New("unknown approval mode")
 		}
 		// A pending composer stays private until it has a draft or prompt.
-		c.AutoReview = cmd.Enabled
+		c.ApprovalMode = cmd.ApprovalMode
 		s.updateSettings(p, c)
 	case session.Decide:
 		r := s.runs[c.RunID]
@@ -331,8 +337,8 @@ func (s *server) prepareChat(ctx context.Context, project session.Project, cmd s
 	commit := func(worktree string) {
 		ready(&session.Chat{
 			ID: id, Agent: cmd.Agent, Model: cmd.Model, Thinking: cmd.Thinking,
-			AutoReview: session.SupportsAutoReview(cmd.Agent),
-			Title:      "New chat", Status: "ready", Scroll: session.Latest,
+			ApprovalMode: session.NoApprovals,
+			Title:        "New chat", Status: "ready", Scroll: session.Latest,
 			Worktree: worktree, Project: project.Name, ProjectPath: project.Path,
 		}, nil)
 	}
