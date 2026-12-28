@@ -679,6 +679,9 @@ func (m *model) handleSlashCommand(before preferences) (bool, tea.Cmd) {
 		m.focus = focusSidebar
 	case "/model":
 		m.openChatModels()
+	case "/usage":
+		c.Scroll = session.Latest
+		m.queue(session.Command{Kind: session.ReportUsage, ID: c.ID})
 	case "/stop":
 		if c.Loop != nil {
 			m.queue(session.Command{Kind: session.Cancel, ID: c.ID, RunID: c.RunID, LoopID: c.Loop.ID})

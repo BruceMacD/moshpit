@@ -24,6 +24,7 @@ type run struct {
 	input      chan harness.Input
 	steering   *pendingSteer
 	tools      []activeTool
+	usage      turnUsage
 	needsTitle bool
 	cancelled  bool // Set on the state loop, including a cancel racing the final event.
 	provider   string
@@ -114,6 +115,7 @@ func (s *server) startTurn(p *peer, c *session.Chat, input session.QueuedPrompt,
 		c.Loop.ID = c.RunID
 	}
 	c.RunApprovalMode = c.ApprovalMode
+	usage := beginUsage(c)
 	c.Suggestion = ""
 	c.RunStartedAt = time.Now().UTC()
 	c.LastUsedAt = c.RunStartedAt
@@ -169,6 +171,7 @@ func (s *server) startTurn(p *peer, c *session.Chat, input session.QueuedPrompt,
 	ctx, cancel := context.WithCancel(s.ctx)
 	r := &run{
 		ctx: ctx, cancel: cancel, chatID: id, token: rand.Text(),
+		usage:   usage,
 		input:   make(chan harness.Input, 1),
 		changed: make(chan struct{}), reply: make(chan bool, 1), needsTitle: len(prev.Messages) == 0,
 	}
@@ -315,7 +318,7 @@ func collect(first harness.Event, events <-chan harness.Event) []harness.Event {
 
 func (s *server) apply(c *session.Chat, events []harness.Event) {
 	var delta session.Chat
-	persist := false
+	var persist, usageChanged bool
 	r := s.runs[c.RunID]
 	for _, e := range events {
 		switch e.Kind {
@@ -332,6 +335,9 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 			persist = true
 		case "provider":
 			r.provider = e.Text
+		case "usage":
+			r.usage.apply(c, e.Usage)
+			usageChanged = true
 		case "session":
 			if c.SessionID != e.SessionID {
 				c.SessionID = e.SessionID
@@ -356,7 +362,7 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 	c.Append(delta.Messages...)
 	if persist {
 		s.flush()
-	} else if len(delta.Messages) > 0 || c.Approval != nil {
+	} else if len(delta.Messages) > 0 || c.Approval != nil || usageChanged {
 		s.scheduleSave()
 	}
 	s.changed(c, "", delta.Messages...)

@@ -298,6 +298,7 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 			ThreadID, TurnID, ItemID, Delta, TextDelta string
 			Turn                                       codexTurn
 			RequestID                                  json.RawMessage
+			TokenUsage                                 json.RawMessage
 			Item                                       codexItem
 			WillRetry                                  bool
 			Error                                      struct{ Message string }
@@ -334,6 +335,13 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 		}
 		item := p.Item
 		switch frame.Method {
+		case "thread/tokenUsage/updated":
+			u := codexUsage(p.TokenUsage)
+			// Resume replays the previous turn before turn/start replies.
+			if turnID == "" && w.live != nil && w.live.SessionID != "" {
+				u.Before, u.Total = u.Total, nil
+			}
+			u.send(emit)
 		case "serverRequest/resolved":
 			w.withdraw(string(p.RequestID))
 		case "item/agentMessage/delta", "item/agentMessage/textDelta", "item/plan/delta":

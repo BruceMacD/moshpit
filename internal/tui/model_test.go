@@ -1461,6 +1461,50 @@ func TestChatLastUse(t *testing.T) {
 	}
 }
 
+func TestChatProjectHeader(t *testing.T) {
+	m := testModel()
+	m.openSelectedChat()
+	c := m.chat()
+	c.ProjectPath, c.Project = "/src/team/端末 tools/", "/src/team/端末 tools"
+	c.Worktree = "/src/team/.worktrees/silver-fox"
+	c.Title, c.Model = "Auth", "gpt-5.5"
+	c.LastUsedAt = time.Now().Add(-5 * time.Minute)
+	c.Messages = []session.Message{{Role: "agent", Text: "First reply"}}
+	for _, size := range [][2]int{{120, 30}, {70, 24}, {42, 22}, {28, 12}, {24, 10}, {32, 28}} {
+		m = resized(m, size[0], size[1])
+		rows := plainRows(m)
+		_, y := position(t, m, "5 minutes ago")
+		margin, _ := m.conversationLayout()
+		for i, suffix := range []string{"5 minutes ago", "端末 tools"} {
+			row := strings.TrimRight(rows[y+i], " │")
+			if !strings.HasSuffix(row, suffix) || ansi.StringWidth(row) != m.width-margin {
+				t.Fatalf("misaligned header at %dx%d: %q", m.width, m.height, row)
+			}
+		}
+		header := strings.Join(rows[:m.transcriptTop()], "\n")
+		if strings.Contains(header, "/src") || strings.Contains(header, "silver-fox") ||
+			!strings.Contains(header, c.Model) || !strings.Contains(header, c.Title) ||
+			!strings.Contains(rows[m.transcriptTop()], "First reply") {
+			t.Fatalf("wrong project or overlapping header at %dx%d:\n%s", m.width, m.height, header)
+		}
+	}
+	m.hideLastUsed = c.ID
+	if row := plainRows(m)[m.mobileTitleY()+1]; !strings.Contains(row, "端末 tools") {
+		t.Fatalf("hiding the timestamp also hid the project: %q", row)
+	}
+}
+
+func TestLongProjectAndModelShareHeader(t *testing.T) {
+	m := resized(testModel(), narrowWidth, 24)
+	m.chat().Project = "/src/" + strings.Repeat("界", 40)
+	m.chat().Model = "gpt-" + strings.Repeat("a", 40)
+	row := plainRows(m)[2]
+	if !strings.Contains(row, "gpt-") || !strings.Contains(row, "…  界") ||
+		!strings.HasSuffix(strings.TrimRight(row, " │"), "…") || ansi.StringWidth(row) != m.width {
+		t.Fatalf("expected a gap between shortened model and project: %q", row)
+	}
+}
+
 func TestGenerationTimeFollowsSelectedRun(t *testing.T) {
 	m := testModel()
 	m.focus = focusComposer

@@ -32,6 +32,12 @@ type checkpoint struct {
 	receipts    int
 }
 
+// Keep existing counters at the top level of the chat's usage blob.
+type storedUsage struct {
+	*session.Usage
+	Reports []session.UsageReport `json:",omitempty"`
+}
+
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -178,6 +184,8 @@ func (s *Store) migrate(ctx context.Context) error {
 		);
 	`, `
 		ALTER TABLE chats RENAME COLUMN auto_review TO approval_mode;
+	`, `
+		ALTER TABLE chats ADD COLUMN usage BLOB;
 	`}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -233,17 +241,24 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 		if !c.LastUsedAt.IsZero() {
 			lastUsed = sql.NullInt64{Int64: c.LastUsedAt.UnixNano(), Valid: true}
 		}
+		var usage []byte
+		if c.Usage != nil || len(c.UsageReports) > 0 {
+			usage, err = json.Marshal(storedUsage{Usage: c.Usage, Reports: c.UsageReports})
+			if err != nil {
+				return fmt.Errorf("save usage for chat %d: %w", c.ID, err)
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chats(
 			id, title, agent, model, worktree, status, draft, cursor, scroll, project, project_path,
-			pinned, unread, run_id, session_id, thinking, parent_id, approval_mode, updated_at, last_used_ns
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pinned, unread, run_id, session_id, thinking, parent_id, approval_mode, updated_at, last_used_ns, usage
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent=excluded.agent, model=excluded.model,
 			worktree=excluded.worktree, status=excluded.status, draft=excluded.draft, cursor=excluded.cursor,
 			scroll=excluded.scroll, pinned=excluded.pinned, unread=excluded.unread, run_id=excluded.run_id,
 			session_id=excluded.session_id, thinking=excluded.thinking, approval_mode=excluded.approval_mode,
-			updated_at=excluded.updated_at, last_used_ns=excluded.last_used_ns`,
+			updated_at=excluded.updated_at, last_used_ns=excluded.last_used_ns, usage=excluded.usage`,
 			c.ID, c.Title, c.Agent, c.Model, c.Worktree, c.Status, c.Draft, c.Cursor, c.Scroll, c.Project, c.ProjectPath,
-			c.PinNumber, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, c.ApprovalMode, now, lastUsed); err != nil {
+			c.PinNumber, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, c.ApprovalMode, now, lastUsed, usage); err != nil {
 			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
 		saved := s.saved[c.ID]
@@ -388,7 +403,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	// Older versions changed updated_at on every checkpoint. For those
 	// chats, use the latest prompt or the creation time of an unsent draft.
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
-		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, approval_mode, a.content, q.content,
+		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, approval_mode, a.content, q.content, chats.usage,
 		COALESCE(last_used_ns,
 			(SELECT unixepoch(created_at) * 1000000000 FROM messages WHERE chat_id = chats.id AND role = 'user' ORDER BY position DESC LIMIT 1),
 			CASE WHEN run_id = 0 AND session_id = '' AND trim(draft) != '' THEN unixepoch(chats.created_at) * 1000000000 END)
@@ -400,12 +415,19 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	defer rows.Close()
 	for rows.Next() {
 		var chat session.Chat
-		var attachments, mailbox []byte
+		var attachments, mailbox, usage []byte
 		var lastUsed sql.NullInt64
 		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
 			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
-			&chat.Project, &chat.ProjectPath, &chat.PinNumber, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.ApprovalMode, &attachments, &mailbox, &lastUsed); err != nil {
+			&chat.Project, &chat.ProjectPath, &chat.PinNumber, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.ApprovalMode, &attachments, &mailbox, &usage, &lastUsed); err != nil {
 			return err
+		}
+		if usage != nil {
+			var history storedUsage
+			if err := json.Unmarshal(usage, &history); err != nil {
+				return fmt.Errorf("load usage for chat %d: %w", chat.ID, err)
+			}
+			chat.Usage, chat.UsageReports = history.Usage, history.Reports
 		}
 		if lastUsed.Valid {
 			chat.LastUsedAt = time.Unix(0, lastUsed.Int64).UTC()

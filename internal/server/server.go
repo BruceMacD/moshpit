@@ -253,6 +253,7 @@ func (s *server) fail(p *peer, cmd session.Command, err error) {
 func (s *server) changed(c *session.Chat, notice string, messages ...session.Message) {
 	patch := *c
 	patch.Messages = messages
+	patch.UsageReports = nil // Only attach and explicit requests carry reports.
 	patch.Draft, patch.Cursor, patch.Scroll, patch.Attachments = "", 0, 0, nil
 	s.broadcast(session.Event{Kind: session.Changed, Chat: &patch, Notice: notice})
 }

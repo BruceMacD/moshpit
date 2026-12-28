@@ -160,6 +160,8 @@ type Chat struct {
 	RunStartedAt time.Time `json:",omitzero"` // Live run only; runs do not survive a server restart.
 	RunStep      string    `json:",omitempty"`
 	SessionID    string
+	Usage        *Usage        `json:",omitempty"`
+	UsageReports []UsageReport `json:",omitempty"`
 	Approval     *Approval
 	Question     *QuestionSet `json:",omitempty"`
 	Mailbox      *Mailbox     `json:",omitempty"`

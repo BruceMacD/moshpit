@@ -17,6 +17,7 @@ var slashCommands = []completion{
 	{"/copy", "Copy the latest reply as Markdown"},
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
+	{"/usage", "Show token usage and cost for this chat"},
 	{"/loop", "Repeat a prompt, e.g. /loop 5m Check CI"},
 	{"/stop", "Stop the current run and loop"},
 	{"/exit", "Detach this UI and keep agents running"},
