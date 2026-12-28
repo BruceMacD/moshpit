@@ -14,7 +14,22 @@ import (
 	"moshpit/internal/session"
 )
 
+const claudeLoginHint = "Run claude auth login in a separate terminal, then resend your message here."
+
+func claudeUserPrompt(req Request) (string, error) {
+	// In --print mode Claude reports /login as a successful turn even
+	// though it can't start the interactive sign-in flow.
+	if strings.TrimSpace(req.Prompt) == "/login" {
+		return "", errors.New("/login isn't available in Moshpit. " + claudeLoginHint)
+	}
+	return req.textPrompt(), nil
+}
+
 func runClaude(ctx context.Context, req Request, emit func(Event)) error {
+	prompt, err := claudeUserPrompt(req)
+	if err != nil {
+		return err
+	}
 	mode := "default"
 	switch req.ApprovalMode {
 	case session.AutoReview:
@@ -44,7 +59,6 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 		defer os.Remove(path)
 		args = append(args, "--mcp-config", path)
 	}
-	prompt := req.textPrompt()
 	var received bool
 	talk := func(w wire) error {
 		w.approve, w.suggest = req.Approve, req.Suggest
@@ -213,8 +227,12 @@ func claudeApproval(name string, input json.RawMessage) session.Approval {
 func (w wire) claudeStream(emit func(Event)) error {
 	var steerID string
 	w.listen(emit, func(req Request) error {
+		prompt, err := claudeUserPrompt(req)
+		if err != nil {
+			return err
+		}
 		steerID = uuid.NewString()
-		return w.claudeInput(steerID, req.textPrompt(), req.Images)
+		return w.claudeInput(steerID, prompt, req.Images)
 	})
 	session := ""
 	suggestion := ""
@@ -237,16 +255,12 @@ func (w wire) claudeStream(emit func(Event)) error {
 			IsError           bool   `json:"is_error"`
 			Usage, ModelUsage json.RawMessage
 			TotalCost         json.RawMessage `json:"total_cost_usd"`
+			Error             any
 			Errors            []string
 			Message           struct {
 				Content json.RawMessage
 			}
-			Event struct {
-				Type  string
-				Index int
-				Delta struct{ Type, Text, Thinking string }
-				Block struct{ Type string } `json:"content_block"`
-			}
+			Event json.RawMessage
 		}
 		if err := w.Decode(&frame); err != nil {
 			return err
@@ -289,21 +303,31 @@ func (w wire) claudeStream(emit func(Event)) error {
 				return err
 			}
 		case "stream_event":
-			if frame.Event.Type == "message_start" {
+			// System frames such as ui_invalidate use a string for event.
+			var event struct {
+				Type  string
+				Index int
+				Delta struct{ Type, Text, Thinking string }
+				Block struct{ Type string } `json:"content_block"`
+			}
+			if err := json.Unmarshal(frame.Event, &event); err != nil {
+				return err
+			}
+			if event.Type == "message_start" {
 				clear(pending)
 				blockIndex = 0
 			}
-			if strings.HasPrefix(frame.Event.Type, "content_block_") {
-				blockIndex = frame.Event.Index
+			if strings.HasPrefix(event.Type, "content_block_") {
+				blockIndex = event.Index
 			}
-			if frame.Event.Type == "content_block_start" && frame.Event.Block.Type == "thinking" {
+			if event.Type == "content_block_start" && event.Block.Type == "thinking" {
 				emit(Event{Kind: "thinking"})
 			}
-			if frame.Event.Type != "content_block_delta" {
+			if event.Type != "content_block_delta" {
 				continue
 			}
-			delta := frame.Event.Delta
-			key := strconv.Itoa(frame.Event.Index)
+			delta := event.Delta
+			key := strconv.Itoa(event.Index)
 			switch delta.Type {
 			case "text_delta":
 				hasText = true
@@ -312,6 +336,11 @@ func (w wire) claudeStream(emit func(Event)) error {
 				pending.delta(key, "thinking", delta.Thinking, emit)
 			}
 		case "assistant", "user":
+			// Claude repeats the sign-in error in the result. Show it once
+			// with the terminal command instead of the interactive /login.
+			if frame.Type == "assistant" && frame.Error == "authentication_failed" {
+				continue
+			}
 			// Replayed stdin messages can have plain string content.
 			var blocks []struct {
 				Type, Text, Thinking, Name, ID string
@@ -361,7 +390,7 @@ func (w wire) claudeStream(emit func(Event)) error {
 				if detail == "" {
 					detail = "Claude Code failed"
 				}
-				return errors.New(detail)
+				return errors.New(strings.ReplaceAll(detail, "Please run /login", claudeLoginHint))
 			}
 			if !hasText && frame.Result != "" {
 				emit(Event{Kind: "text", Text: frame.Result})

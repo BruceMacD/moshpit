@@ -288,7 +288,9 @@ Type `/` at the start of the composer. Moshpit lists its own commands first, the
 
 Moshpit asks [Claude Code](https://code.claude.com/docs/en/agent-sdk/skills), [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#get_commands) or [Omp](https://omp.sh/docs/rpc) for commands in the chat’s working directory. The list is cached for one minute per chat. Codex’s app-server has no slash command catalog. Use `$` for Codex skills.
 
-Moshpit commands take priority. A slash followed only by digits stays local even when the number is unused. Other slash commands go to the harness as written, even if they don’t appear in the menu.
+Moshpit commands take priority. A slash followed only by digits stays local even when the number is unused. Moshpit passes commands it doesn’t handle to the harness as written, even if they don’t appear in the menu.
+
+Claude Code’s `/login` requires an interactive session. Run `claude auth login` in a separate terminal on the machine running Moshpit, then resend your message in the chat.
 
 ### Chat usage
 
