@@ -17,6 +17,11 @@ type piFrame struct {
 	Status                                                 string
 	Error                                                  json.RawMessage
 	Options                                                []string
+	OptionDetails                                          []struct{ Description string }
+	Placeholder, Prefill, TargetID, HTML                   string
+	Questions                                              []toolQuestion
+	Timeout                                                int64
+	Secret                                                 bool
 	Commands                                               []session.SlashCommand
 	Success, IsError, Approval                             bool
 	Data                                                   struct {
@@ -48,7 +53,9 @@ func (w wire) nextPi() (piFrame, error) {
 			return f, nil
 		}
 		switch f.Method {
-		case "confirm", "select", "input", "editor", "form":
+		case "cancel":
+			w.withdraw(f.TargetID)
+		case "confirm", "select", "input", "editor", "form", "ask":
 			response := object{"type": "extension_ui_response", "id": f.ID}
 			if f.Method == "confirm" && w.approve != nil {
 				var message string
@@ -56,10 +63,13 @@ func (w wire) nextPi() (piFrame, error) {
 					message = string(f.Message)
 				}
 				response["confirmed"] = w.approve(session.Approval{Title: f.Title, Text: message})
-			} else if f.Method == "select" && w.live != nil && w.live.Agent == session.OMP {
+			} else if f.Method == "select" && f.Approval && w.live != nil && w.live.Agent == session.OMP {
 				response = w.ompApproval(f)
 			} else {
-				response["cancelled"] = true
+				if err := w.piQuestion(f); err != nil {
+					return f, err
+				}
+				continue
 			}
 			if err := w.Encode(response); err != nil {
 				return f, err
@@ -160,10 +170,10 @@ func (w wire) piTurn(emit func(Event)) error {
 				if !f.Data.IsStreaming && !f.Data.IsCompacting {
 					return failure
 				}
-				if w.read == nil {
-					defer w.listen(emit, func(req Request) error {
+				if w.steer == nil {
+					w.listen(emit, func(req Request) error {
 						return w.piInput("steer", req.textPrompt(), req.Images)
-					})()
+					})
 				}
 			}
 		case "agent_settled":

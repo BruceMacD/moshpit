@@ -113,7 +113,7 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func localChat(c *session.Chat, previous *chat) chat {
 	current := chat(*c)
 	// A detached server may still be sending child completion alerts.
-	if current.ParentID != 0 && current.Approval == nil {
+	if current.ParentID != 0 && current.Approval == nil && current.Question == nil {
 		current.Unread = false
 	}
 	if previous == nil && current.Draft != "" {
@@ -152,6 +152,7 @@ func newModel(project string, initial session.Event, theme *theme) model {
 			m.selected = len(m.chats)
 		}
 		m.chats = append(m.chats, localChat(c, nil))
+		m.syncQuestion(c)
 	}
 	if len(m.chats) == 0 {
 		m.openForm()
@@ -301,6 +302,10 @@ func (m *model) apply(e session.Event) {
 			return
 		}
 		switch e.Failed.Kind {
+		case session.Respond:
+			if d := m.questions[e.Failed.ID]; d != nil && d.ID == e.Failed.QuestionID {
+				d.sent, d.notice = false, e.Notice
+			}
 		case session.SetModel:
 			if strings.Contains(e.Notice, "unknown command") {
 				m.notice = "Restart Moshpit server to change models"
@@ -360,6 +365,7 @@ func (m *model) apply(e session.Event) {
 			m.returnChatID = m.chat().ID
 		}
 		m.chats = append(m.chats, localChat(e.Chat, nil))
+		m.syncQuestion(e.Chat)
 		if e.Chat.PinNumber != 0 {
 			m.refreshPinCommands()
 		}
@@ -395,6 +401,7 @@ func (m *model) apply(e session.Event) {
 			// The first update to a skipped blank chat contains its whole transcript.
 			if !e.Chat.Empty() {
 				m.chats = append(m.chats, localChat(e.Chat, nil))
+				m.syncQuestion(e.Chat)
 				if e.Chat.PinNumber != 0 {
 					m.refreshPinCommands()
 				}
@@ -408,6 +415,7 @@ func (m *model) apply(e session.Event) {
 		c.Attachments = old.Attachments
 		c.Append(delta...)
 		m.chats[i] = localChat(c, &old)
+		m.syncQuestion(c)
 		if old.pinned() && c.PinNumber == 0 {
 			m.pinRemoved()
 			// An empty chat was only in history because it was pinned.

@@ -73,6 +73,10 @@ func codexApproval(method string, raw json.RawMessage) session.Approval {
 }
 
 func (w wire) nextCodex() (codexFrame, error) {
+	return w.nextCodexInTurn("", "")
+}
+
+func (w wire) nextCodexInTurn(thread, turn string) (codexFrame, error) {
 	for {
 		var f codexFrame
 		if err := w.Decode(&f); err != nil {
@@ -96,7 +100,23 @@ func (w wire) nextCodex() (codexFrame, error) {
 		case "item/permissions/requestApproval":
 			response["result"] = object{"permissions": object{}, "scope": "turn"}
 		case "item/tool/requestUserInput":
-			response["result"] = object{"answers": object{}}
+			if err := w.codexQuestion(f, thread, turn); err != nil {
+				return f, err
+			}
+			continue
+		case "mcpServer/elicitation/request":
+			var p struct {
+				elicitation
+				ThreadID, TurnID string
+			}
+			if json.Unmarshal(f.Params, &p) != nil || thread == "" || p.ThreadID != thread ||
+				(turn != "" && p.TurnID != "" && p.TurnID != turn) {
+				p.elicitation = elicitation{}
+			}
+			if err := w.elicit(f.ID, p.elicitation, func(reply object) error { return w.Encode(reply) }); err != nil {
+				return f, err
+			}
+			continue
 		default:
 			response["error"] = object{"code": -32601, "message": "Unsupported request: " + f.Method}
 		}
@@ -139,7 +159,7 @@ func withCodex(ctx context.Context, dir string, experimental bool, fn func(wire)
 }
 
 func runCodex(ctx context.Context, req Request, emit func(Event)) error {
-	return withCodex(ctx, req.Directory, req.Suggest != nil, func(w wire) error {
+	return withCodex(ctx, req.Directory, req.Suggest != nil || req.AskQuestions != nil, func(w wire) error {
 		w.approve = req.Approve
 		w.suggest = req.Suggest
 		w.live = &req
@@ -154,12 +174,20 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 		default:
 			params["approvalsReviewer"] = "user"
 		}
+		config := object{}
+		if req.AskQuestions != nil {
+			// Otherwise Codex only offers request_user_input in Plan mode.
+			config["features.default_mode_request_user_input"] = true
+		}
 		if req.MCP != nil {
-			config, err := req.MCP.config()
+			mcp, err := req.MCP.config()
 			if err != nil {
 				return err
 			}
-			params["config"] = object{"mcp_servers.moshpit": config}
+			config["mcp_servers.moshpit"] = mcp
+		}
+		if len(config) > 0 {
+			params["config"] = config
 		}
 		if req.Model != "" {
 			params["model"] = req.Model
@@ -251,7 +279,7 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 	steerID := 3 // IDs 0..3 are reserved for startup and suggestions.
 	var generated []string
 	for {
-		frame, err := w.nextCodex()
+		frame, err := w.nextCodexInTurn(thread, turnID)
 		if steerID > 3 && frame.Method == "" && string(frame.ID) == fmt.Sprint(steerID) {
 			var result struct{ TurnID string }
 			if err != nil {
@@ -269,6 +297,7 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 		var p struct {
 			ThreadID, TurnID, ItemID, Delta, TextDelta string
 			Turn                                       codexTurn
+			RequestID                                  json.RawMessage
 			Item                                       codexItem
 			WillRetry                                  bool
 			Error                                      struct{ Message string }
@@ -278,13 +307,13 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 				return err
 			}
 			turnID = p.Turn.ID
-			if turnID != "" && w.read == nil {
-				defer w.listen(emit, func(req Request) error {
+			if turnID != "" && w.steer == nil {
+				w.listen(emit, func(req Request) error {
 					steerID++
 					return w.Encode(object{"id": steerID, "method": "turn/steer", "params": object{
 						"threadId": thread, "expectedTurnId": turnID, "input": req.codexInput(),
 					}})
-				})()
+				})
 			}
 			continue
 		}
@@ -305,6 +334,8 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 		}
 		item := p.Item
 		switch frame.Method {
+		case "serverRequest/resolved":
+			w.withdraw(string(p.RequestID))
 		case "item/agentMessage/delta", "item/agentMessage/textDelta", "item/plan/delta":
 			pending.delta(p.ItemID, "text", p.Delta, emit)
 		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
@@ -371,7 +402,7 @@ func (w wire) codexTurn(thread string, emit func(Event)) error {
 				return errors.New(p.Error.Message)
 			}
 		case "turn/completed", "turn/failed", "turn/aborted":
-			w.read = nil
+			w.endTurn()
 			// Keep the saved path with the final reply, including after reconnect.
 			for _, path := range generated {
 				emit(Event{Kind: "text", Text: "\n\n![Generated image](" + path + ")"})

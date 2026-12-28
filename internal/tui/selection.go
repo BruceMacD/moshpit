@@ -136,14 +136,11 @@ func (m model) selectionWraps() map[int]softWrap {
 	}
 	margin, _ := m.conversationLayout()
 	x := m.conversationX() + margin
-	lines, scroll := m.transcriptLines(), m.scrollOffset()
+	lines, pos := m.transcriptLines(), m.scrollPosition()
 	wraps := make(map[int]softWrap)
 	top := m.transcriptTop()
-	for y := top + 1; y <= m.paneBottom(); y++ {
-		i := scroll + y - top
-		if i >= len(lines) {
-			break
-		}
+	for i := pos.offset + 1; i < pos.end; i++ {
+		y := top + i - pos.offset
 		if w := lines[i].wrap; w != nil && !menu.contains(x, y) && !menu.contains(x, y-1) {
 			wraps[y] = softWrap{space: w.space, indent: x + w.indent}
 		}

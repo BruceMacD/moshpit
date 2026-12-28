@@ -44,7 +44,7 @@ Use numeric Moshpit session IDs from `list_sessions`. A **receipt** is the pair 
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `whoami` | None | Your session ID, parent ID, current run, title, project, working directory, harness, model, status and approval state. |
+| `whoami` | None | Your session ID, parent ID, current run, title, project, working directory, harness, model, status, `approval_pending` and `question_pending`. |
 | `list_sessions` | None | Sessions in this project, including your own. |
 | `get_session` | `session_id` | The same fields as `whoami` for a visible session. A parent ID of zero means a top-level session. |
 | `read_session` | `session_id`, optional `limit` and `offset` | Prompts and assistant messages in chronological order. Skip `offset` newest messages first. Default 10, maximum 50. Each entry is clipped at 8 KiB. Check `has_more` for older pages. |
@@ -80,12 +80,13 @@ The result contains `status` and, when available, `reply` or a failure `notice`.
 - `wait` defaults to false. Set it to true on either sending tool to collect the result in the same call. A wait defaults to 30 seconds and accepts up to 300 seconds.
 - `timed_out` leaves the target running. Wait again with the same receipt. Sending the prompt again would request another turn.
 - `awaiting_approval` means the user needs to approve or decline in the target chat. Wait again after the decision.
+- `awaiting_input` means the user has a [question](../README.md#agent-questions) to answer or skip in the target chat. Keep the same receipt. Only the terminal can answer.
 - Final outcomes are `done`, `error`, `cancelled` or `interrupted`. An engine crash interrupts the active turn. On restart, Moshpit starts messages still in the queue. Explicit shutdown with `pit close` or `/quit-all` cancels them.
 - A prompt must be nonblank and at most 64 KiB. Self-sends fail. An old receipt cannot interrupt a newer run.
 
 ### Queue a follow-up or steer the active turn
 
-The default `mode` is `queue`. Omit `run_id`. An idle session starts immediately. A busy one returns `status: "queued"` and a new receipt. The `queued` field counts pending messages. The session processes them in order, including messages from the terminal. Only delivered prompts appear in `read_session`. Waiting on a queued receipt covers both time in the queue and the turn itself. An earlier turn may need approval before the queue can advance.
+The default `mode` is `queue`. Omit `run_id`. An idle session starts immediately. A busy one returns `status: "queued"` and a new receipt. The `queued` field counts pending messages. The session processes them in order, including messages from the terminal. Only delivered prompts appear in `read_session`. Waiting on a queued receipt covers both time in the queue and the turn itself. An earlier turn may need an answer or approval before the queue can advance.
 
 To correct an active turn you started, call `send_message` with its exact receipt.
 
@@ -93,7 +94,7 @@ To correct an active turn you started, call `send_message` with its exact receip
 {"session_id": 27, "run_id": 93, "mode": "steer", "text": "Include the new pagination fields."}
 ```
 
-The call waits for the harness to accept the input and returns `delivery: "steered"` with the same receipt. With `wait: true`, confirmation and the reply share the timeout. If confirmation times out, the result includes `delivery: "unconfirmed"`. Check the transcript before retrying. Moshpit never queues a failed correction. Check `live_steering` in `list_harnesses` before steering. ACP sessions support queued follow-ups. Steering requires an active turn with no pending approval or other correction awaiting confirmation.
+The call waits for the harness to accept the input and returns `delivery: "steered"` with the same receipt. With `wait: true`, confirmation and the reply share the timeout. If confirmation times out, the result includes `delivery: "unconfirmed"`. Check the transcript before retrying. Moshpit never queues a failed correction. Check `live_steering` in `list_harnesses` before steering. ACP sessions support queued follow-ups. Steering requires an active turn with no pending question, approval or unconfirmed correction.
 
 Moshpit uses [Omp steering](https://omp.sh/docs/rpc), [Codex turn steering](https://developers.openai.com/codex/app-server/#steer-an-active-turn), [Pi’s steer command](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#steer) and [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode) with [user message replay](https://code.claude.com/docs/en/cli-reference#cli-flags).
 
@@ -121,8 +122,8 @@ A top-level Codex session in a Git project could call `create_session` with thes
 
 The first turn of a new child reports back automatically. The parent can finish its current turn and show `waiting` while the child works. When a result arrives, the server starts a follow-up in the parent’s own session. The prompt identifies each child session, run and outcome and includes the same final reply or failure notice as `wait_for_turn`. The server leaves drafts, selection and scroll position intact. This works with every terminal detached.
 
-- A busy parent finishes its turn first, including any approval decision. Results ready together share a follow-up, with large batches split across turns. Each follow-up uses the parent’s current settings and may incur provider charges.
-- A terminal result returned by `wait: true` or `wait_for_turn` counts as collected. A timeout or pending approval leaves automatic delivery enabled. You can still look up a receipt after delivery.
+- A busy parent finishes its turn first, including any questions or approval decisions. Results ready together share a follow-up, with large batches split across turns. Each follow-up uses the parent’s current settings and may incur provider charges.
+- A terminal result returned by `wait: true` or `wait_for_turn` counts as collected. A timeout, pending question or approval leaves automatic delivery enabled. You can still look up a receipt after delivery.
 - `send_message` uses explicit waits, including for later messages to a child. The automatic follow-up creates no return receipt, so answering it cannot automatically wake the child.
 - Cancelling a parent turn, pressing `Esc` while waiting, or deleting the parent stops outstanding deliveries. A failed parent turn also stops them. Children can finish independently. Deleting a child discards its pending result. `/quit-all` cancels running turns and outstanding waits.
 - After a crash, Moshpit delivers uncollected results and reports interrupted child turns as `interrupted`. It never replays a saved prompt. If a follow-up had already started, its input remains in the parent transcript.
@@ -143,7 +144,7 @@ The [harness adapters](../internal/harness/mcp.go) supply a temporary Claude MCP
 
 The [server](../internal/server/mcp.go) binds the socket connection to a random grant valid for one live run. The engine derives the sender from this binding. The [read tools](../internal/server/mcp_read.go) use the project path for visibility. This is an application-level scope within one OS account. It does not sandbox other tools the CLI can run.
 
-The [turn tools](../internal/server/mcp_turn.go) reuse [session creation](../internal/server/session.go) and the [prompt handler](../internal/server/agent.go). The engine saves the prompt and receipt before launching the harness. A waiter listens for approval or completion outside the state loop. [SQLite](../internal/store/store.go) stores the parent link and each receipt's sender, run ID, status, transcript range and delivery flag. Replies come from that range, so later messages cannot replace an earlier result. [Delivery](../internal/server/delivery.go) clears the flag in the same transaction that saves the follow-up prompt, before launching the parent harness. Receipts from versions before automatic delivery stay inactive.
+The [turn tools](../internal/server/mcp_turn.go) reuse [session creation](../internal/server/session.go) and the [prompt handler](../internal/server/agent.go). The engine saves the prompt and receipt before launching the harness. A waiter listens for questions, approvals or completion outside the state loop. [SQLite](../internal/store/store.go) stores the parent link and each receipt's sender, run ID, status, transcript range and delivery flag. Replies come from that range, so later messages cannot replace an earlier result. [Delivery](../internal/server/delivery.go) clears the flag in the same transaction that saves the follow-up prompt, before launching the parent harness. Receipts from versions before automatic delivery stay inactive.
 
 Run `go test -race ./...` to exercise the real stdio bridge, local engine, Git worktrees, persistence and fixture harnesses without sending prompts to paid providers.
 

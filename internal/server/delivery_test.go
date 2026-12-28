@@ -25,7 +25,7 @@ func (c *terminal) awaitChat(id int, status string) *session.Chat {
 		if e.Kind == session.Failure || e.Kind == session.Stopped {
 			c.t.Fatalf("unexpected %s: %s", e.Kind, e.Notice)
 		}
-		if chat := e.Chat; chat != nil && chat.ParentID != 0 && chat.Approval == nil && (chat.Unread || e.Notice != "") {
+		if chat := e.Chat; chat != nil && chat.ParentID != 0 && chat.Approval == nil && chat.Question == nil && (chat.Unread || e.Notice != "") {
 			c.t.Fatalf("child %d (%s) sent an update: unread=%t notice=%q", chat.ID, chat.Status, chat.Unread, e.Notice)
 		}
 		if e.Chat != nil && e.Chat.ID == id && e.Chat.Status == status {
