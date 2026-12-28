@@ -47,6 +47,7 @@ type Command struct {
 	Path, Text, Model     string
 	Thinking              string       `json:",omitempty"`
 	Speed                 Speed        `json:",omitempty"`
+	RememberSpeed         bool         `json:",omitempty"`
 	ApprovalMode          ApprovalMode `json:",omitempty"`
 	WatchUpdates          bool         `json:",omitempty"`
 	UpdatePolicy          UpdatePolicy `json:",omitempty"`
@@ -84,6 +85,7 @@ const (
 	Changed       = "changed"
 	Deleted       = "deleted"
 	Catalog       = "catalog"
+	FastDefaults  = "fast-defaults"
 	Updates       = "harness-updates"
 	Failure       = "failure"
 	Stopped       = "stopped"
@@ -110,6 +112,7 @@ type Event struct {
 	Agent        int               `json:",omitempty"`
 	Models       []string          `json:",omitempty"`
 	FastModels   []string          `json:",omitempty"`
+	FastDefaults [AgentCount]bool  `json:",omitzero"`
 	ModelLabels  map[string]string `json:",omitempty"`
 	ModelAliases map[string]string `json:",omitempty"`
 	Path         string            `json:",omitempty"`

@@ -160,6 +160,9 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		} else {
 			c.Speed = session.Fast
 		}
+		if cmd.RememberSpeed {
+			s.rememberSpeed(c)
+		}
 		s.updateSettings(p, c)
 	case session.SetApprovalMode:
 		switch cmd.ApprovalMode {
@@ -323,6 +326,21 @@ func (s *server) updateSettings(p *peer, c *session.Chat) {
 	}
 }
 
+// Only an explicit user choice sets the default. Child sessions and a
+// model that forces standard speed must leave the user's choice alone.
+func (s *server) rememberSpeed(c *session.Chat) {
+	if c.ParentID != 0 || !session.SupportsFastMode(c.Agent) || c.Speed == "" {
+		return
+	}
+	fast := c.Speed == session.Fast
+	if s.state.FastDefaults[c.Agent] == fast {
+		return
+	}
+	s.state.FastDefaults[c.Agent] = fast
+	s.scheduleSave()
+	s.broadcast(session.Event{Kind: session.FastDefaults, FastDefaults: s.state.FastDefaults})
+}
+
 func (s *server) notifyOthers(p *peer, event session.Event) {
 	for client := range s.clients {
 		if client.attached && client != p {
@@ -368,6 +386,9 @@ func (s *server) create(p *peer, project session.Project, cmd session.Command) e
 			s.discard(p)
 		}
 		p.pending = c
+		if cmd.RememberSpeed {
+			s.rememberSpeed(c)
+		}
 		s.send(p, session.Event{Kind: session.Created, Chat: c, Self: true})
 	})
 }

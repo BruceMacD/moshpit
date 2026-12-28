@@ -253,6 +253,7 @@ type State struct {
 	SidebarWidth   int
 	LastChatID     int
 	LastRunID      int
+	FastDefaults   [AgentCount]bool
 	UpdatePolicies [AgentCount]UpdatePolicy `json:"-"`
 }
 

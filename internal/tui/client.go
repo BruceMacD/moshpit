@@ -131,7 +131,7 @@ func localChat(c *session.Chat, previous *chat) chat {
 
 func newModel(project string, initial session.Event, theme *theme) model {
 	state := initial.State
-	m := model{projects: state.Projects, installed: initial.Installed, updates: initial.Updates,
+	m := model{projects: state.Projects, installed: initial.Installed, updates: initial.Updates, fastDefaults: state.FastDefaults,
 		sidebarWidth: state.SidebarWidth, lines: &lineCache{}, spinnerTime: time.Now(), theme: theme,
 	}
 	for i, p := range m.projects {
@@ -242,6 +242,8 @@ func (m *model) apply(e session.Event) {
 	switch e.Kind {
 	case session.Updates:
 		m.receiveUpdates(e)
+	case session.FastDefaults:
+		m.fastDefaults = e.FastDefaults
 	case session.Directories:
 		m.receiveDirectories(e)
 	case session.Commands:
@@ -373,11 +375,8 @@ func (m *model) apply(e session.Event) {
 			m.catalog[e.Agent] = catalogReady
 		}
 		m.finishFastChecks(e.Agent)
-		if m.form.open && m.form.agent == e.Agent && m.form.previous == nil && !m.fastAvailable() {
-			m.form.fast = false
-			if m.form.field == fastField {
-				m.form.field = worktreeField
-			}
+		if m.form.open && m.form.agent == e.Agent && m.form.field == fastField && !m.fastAvailable() {
+			m.form.field = worktreeField
 		}
 	case session.Created:
 		if !e.Self && e.Chat.Empty() {

@@ -115,6 +115,42 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestFastDefaultsFromPriorChats(t *testing.T) {
+	s := openTestStore(t)
+	state := oneChat()
+	template := state.Chats[0]
+	state.Chats = nil
+	add := func(id, agent, parent int, speed session.Speed) {
+		c := template
+		c.ID, c.Agent, c.ParentID, c.Speed, c.Draft = id, agent, parent, speed, "saved"
+		state.Chats = append(state.Chats, c)
+	}
+	add(5, session.Claude, 0, session.Standard)
+	add(1, session.Claude, 0, session.Fast)
+	add(2, session.Codex, 0, session.Fast)
+	add(6, session.Codex, 0, "")
+	add(7, session.Claude, 2, session.Fast)
+	add(8, session.Codex, 1, session.Standard)
+	if err := s.Save(t.Context(), &state, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("DELETE FROM app_state WHERE key='fast_defaults'"); err != nil {
+		t.Fatal(err)
+	}
+	restored := loadState(t, s)
+	if restored.FastDefaults != [session.AgentCount]bool{session.Codex: true} {
+		t.Fatalf("expected the last explicit, top-level choice per harness, got %v", restored.FastDefaults)
+	}
+	// A later explicit opt-out must win even if all saved Codex chats used Fast.
+	restored.FastDefaults[session.Codex] = false
+	if err := s.Save(t.Context(), &restored, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadState(t, s).FastDefaults; got != restored.FastDefaults {
+		t.Fatalf("saved off setting lost on restart: %v", got)
+	}
+}
+
 func TestLastUseComesFromLatestPrompt(t *testing.T) {
 	s := openTestStore(t)
 	state := oneChat()

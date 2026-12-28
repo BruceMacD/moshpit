@@ -42,12 +42,14 @@ type sessionForm struct {
 	more   bool
 	// Fixed until the layout, catalog or full-picker selection changes.
 	modelItems []stripItem
+	// Copy the defaults when the form opens so other terminals can't change a selection.
+	fast           [session.AgentCount]bool
+	waitingForFast bool
 	// A non-nil snapshot means we're editing a one-session combo.
 	previous *combo
 	open     bool
 	field    int
 	project  int
-	fast     bool
 	worktree bool
 	creating bool
 	picking  bool
@@ -109,6 +111,7 @@ type model struct {
 	welcomeTicking  bool
 	models          [session.AgentCount][]string
 	fastModels      [session.AgentCount][]string
+	fastDefaults    [session.AgentCount]bool
 	pendingFast     map[int]bool // Chats waiting for /fast model discovery.
 	claudeAliases   map[string]string
 	claudeLabels    map[string]string
