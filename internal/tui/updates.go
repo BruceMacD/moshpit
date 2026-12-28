@@ -26,10 +26,16 @@ func (m *model) receiveUpdates(e session.Event) {
 	if picking {
 		choice = m.harnesses()[m.form.choice]
 	}
+	previous, installed := m.updates, m.installed
+	m.installed, m.updates = e.Installed, e.Updates
 	for agent, row := range e.Updates {
-		updated := row.Status == session.Updated && (m.updates == nil || m.updates[agent].Status != session.Updated)
-		if m.installed[agent] != e.Installed[agent] || updated {
+		updated := row.Status == session.Updated && (previous == nil || previous[agent].Status != session.Updated)
+		if installed[agent] != e.Installed[agent] || updated {
 			m.catalog[agent] = catalogIdle
+			m.fastModels[agent] = nil
+			if agent == m.form.agent {
+				m.requestFastModels()
+			}
 			for i := range m.chats {
 				if m.chats[i].Agent == agent {
 					delete(m.commands, m.chats[i].ID)
@@ -37,8 +43,6 @@ func (m *model) receiveUpdates(e session.Event) {
 			}
 		}
 	}
-	previous := m.updates
-	m.installed, m.updates = e.Installed, e.Updates
 	if picking {
 		m.form.choice = slices.Index(m.harnesses(), choice)
 	}
@@ -170,6 +174,7 @@ func (m *model) updateKey(key string) {
 			d.confirm = nil
 		} else {
 			m.updateDialog = nil
+			m.requestFastModels()
 		}
 		return
 	}

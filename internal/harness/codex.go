@@ -204,6 +204,13 @@ func runCodex(ctx context.Context, req Request, emit func(Event)) error {
 		if req.Thinking != "" {
 			turn["effort"] = req.Thinking
 		}
+		switch req.Speed {
+		case session.Fast:
+			params["serviceTier"] = "priority"
+		case session.Standard:
+			// Null clears the configured tier. Omitting it inherits the CLI's.
+			params["serviceTier"] = nil
+		}
 		return w.codexPrompt(method, params, turn, req.codexInput(), emit)
 	})
 }
@@ -462,50 +469,65 @@ func (w wire) codexSuggestion(thread, turn string) string {
 	}
 }
 
-func codexModels(ctx context.Context, dir string) ([]string, error) {
-	var models []string
+func codexModels(ctx context.Context, dir string) (ModelCatalog, error) {
+	var models ModelCatalog
 	err := withCodex(ctx, dir, false, func(w wire) error {
 		var err error
 		models, err = w.codexModels()
-		if err != nil || len(models) < 2 {
+		if err != nil || len(models.IDs) < 2 {
 			return err
 		}
 		// A project override takes precedence over model/list's recommendation.
 		var settings struct{ Config struct{ Model string } }
 		if w.codexCall(-1, "config/read", object{"cwd": dir}, &settings) == nil {
-			preferModel(models, settings.Config.Model)
+			preferModel(models.IDs, settings.Config.Model)
 		}
 		return nil
 	})
 	return models, err
 }
 
-func (w wire) codexModels() ([]string, error) {
-	var models []string
+type codexModel struct {
+	Model                string
+	Hidden, IsDefault    bool
+	ServiceTiers         []struct{ ID string }
+	AdditionalSpeedTiers []string
+}
+
+func (m codexModel) supportsFastMode() bool {
+	for _, tier := range m.ServiceTiers {
+		if tier.ID == "priority" {
+			return true
+		}
+	}
+	return slices.Contains(m.AdditionalSpeedTiers, "fast") // Older app-servers.
+}
+
+func (w wire) codexModels() (ModelCatalog, error) {
+	var models ModelCatalog
 	var preferred string
 	params := object{}
 	for id := 1; ; id++ {
 		var page struct {
-			Data []struct {
-				Model     string
-				Hidden    bool
-				IsDefault bool
-			}
+			Data       []codexModel
 			NextCursor string
 		}
 		if err := w.codexCall(id, "model/list", params, &page); err != nil {
-			return nil, err
+			return ModelCatalog{}, err
 		}
 		for _, entry := range page.Data {
 			if !entry.Hidden && entry.Model != "" {
-				models = append(models, entry.Model)
+				models.IDs = append(models.IDs, entry.Model)
+				if entry.supportsFastMode() {
+					models.FastModels = append(models.FastModels, entry.Model)
+				}
 				if entry.IsDefault {
 					preferred = entry.Model
 				}
 			}
 		}
 		if page.NextCursor == "" {
-			preferModel(models, preferred)
+			preferModel(models.IDs, preferred)
 			return models, nil
 		}
 		params["cursor"] = page.NextCursor

@@ -97,7 +97,7 @@ func (w wire) codexTitle(dir, input string, emit func(Event)) error {
 	if err != nil {
 		return err
 	}
-	model := smallModel(models)
+	model := smallModel(models.IDs)
 	if model == "" {
 		return errNoTitleModel
 	}

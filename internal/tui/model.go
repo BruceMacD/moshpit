@@ -47,6 +47,7 @@ type sessionForm struct {
 	open     bool
 	field    int
 	project  int
+	fast     bool
 	worktree bool
 	creating bool
 	picking  bool
@@ -106,6 +107,8 @@ type model struct {
 	welcomeFrame    int
 	welcomeTicking  bool
 	models          [session.AgentCount][]string
+	fastModels      [session.AgentCount][]string
+	pendingFast     map[int]bool // Chats waiting for /fast model discovery.
 	claudeAliases   map[string]string
 	claudeLabels    map[string]string
 	catalog         [session.AgentCount]catalogState
@@ -679,6 +682,9 @@ func (m *model) handleSlashCommand(before preferences) (bool, tea.Cmd) {
 		m.focus = focusSidebar
 	case "/model":
 		m.openChatModels()
+	case "/fast":
+		m.dismissReply()
+		m.toggleFast()
 	case "/usage":
 		c.Scroll = session.Latest
 		m.queue(session.Command{Kind: session.ReportUsage, ID: c.ID})
@@ -843,6 +849,10 @@ func (m *model) send(steer bool) {
 	if strings.TrimSpace(c.Draft) == "" {
 		return
 	}
+	if m.pendingFast[c.ID] && !steer {
+		// Keep the draft editable until we know which speed the turn will use.
+		return
+	}
 	cmd, err := c.prompt()
 	if err != nil {
 		m.notice = err.Error()
@@ -956,6 +966,7 @@ func (m *model) removeChat(index int) {
 	}
 	delete(m.typingTitles, m.chats[index].ID)
 	delete(m.commands, m.chats[index].ID)
+	delete(m.pendingFast, m.chats[index].ID)
 	delete(m.dismissedReplies, m.chats[index].ID)
 	position := slices.Index(m.visibleChats(), index)
 	m.chats = slices.Delete(m.chats, index, index+1)

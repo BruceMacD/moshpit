@@ -21,8 +21,12 @@ func (m model) mobileSessionHeader(c *canvas, title string) {
 func (m model) mobileWelcomeLayout(r rect, art int) welcomeLayout {
 	header := m.mobileHeaderHeight()
 	n := max(1, len(m.form.recent))
+	fastRows := 0
+	if m.form.reserveFastRow() {
+		fastRows = 1
+	}
 	available := m.statusY() - max(1, header) - art
-	height := min(available, 11+3*n)
+	height := min(available, 11+3*n+3*fastRows)
 	padding := max(0, (available-height)/2)
 	r.y = header + padding
 	top := max(1, header) + padding + art
@@ -34,7 +38,7 @@ func (m model) mobileWelcomeLayout(r rect, art int) welcomeLayout {
 
 	// Start with one line per control. Add the path, separation between
 	// controls, and a taller Start button as space becomes available.
-	extra := height - (4 + n)
+	extra := height - (4 + n + fastRows)
 	l.combo = l.project + 1
 	if height >= 7 {
 		l.combo++
@@ -50,7 +54,14 @@ func (m model) mobileWelcomeLayout(r rect, art int) welcomeLayout {
 		l.footer--
 		l.worktree = l.footer - 3
 	}
+	// Leave space for model names when the three recent choices share a
+	// row. On the shortest screens put both checkboxes on a single line.
 	room := l.worktree - l.combo - 1
+	l.fast = l.worktree
+	if fastRows != 0 && room > min(2, n) {
+		l.fast -= max(1, min(3, room-2*n-1))
+		room = l.fast - l.combo - 1
+	}
 	if room < n {
 		// On very short screens the three choices share two lines.
 		for i := range n {
@@ -59,7 +70,7 @@ func (m model) mobileWelcomeLayout(r rect, art int) welcomeLayout {
 		}
 	} else {
 		step := min(3, room/n)
-		start := l.combo + 1 + (room-step*n+1)/2
+		start := l.combo + 1 + (room-step*n)/2
 		for i := range n {
 			l.recent[i] = rect{r.x, start + i*step, r.width, step}
 		}
@@ -103,13 +114,19 @@ func (m *model) clickMobileWelcome(l welcomeLayout, x, y int) {
 	default:
 		// Include the screen margins in the outermost targets.
 		x = max(l.x, min(l.x+l.width-1, x))
-		for i, pair := range f.recent {
+		for i := range f.recent {
 			if l.recent[i].contains(x, y) {
-				f.field, f.combo = comboField, pair
+				f.field = comboField
+				m.selectRecent(i)
 				return
 			}
 		}
-		if y >= l.worktree-1 {
+		if session.SupportsFastMode(f.agent) && l.fastTarget(x, y) {
+			if m.fastAvailable() {
+				f.field = fastField
+				m.changeForm(1)
+			}
+		} else if y >= l.worktree-1 {
 			f.field = worktreeField
 			m.changeForm(1)
 		}

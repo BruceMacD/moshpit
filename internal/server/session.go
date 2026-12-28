@@ -75,7 +75,7 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 				catalog, err := harness.DiscoverModels(s.ctx, cmd.Agent, project.Path)
 				s.post(func() {
 					event := session.Event{Kind: session.Catalog, Agent: cmd.Agent, Models: catalog.IDs,
-						ModelLabels: catalog.Labels, ModelAliases: catalog.Aliases}
+						ModelLabels: catalog.Labels, ModelAliases: catalog.Aliases, FastModels: catalog.FastModels}
 					if err != nil {
 						event.Notice = err.Error()
 					}
@@ -142,6 +142,24 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		// Each run has its own request. Keep the session and apply the
 		// selection when the harness starts the next turn.
 		c.Model = cmd.Model
+		if c.Speed == session.Fast && cmd.Speed == session.Standard {
+			c.Speed = session.Standard
+		}
+		s.updateSettings(p, c)
+	case session.ToggleFast:
+		if !session.SupportsFastMode(c.Agent) {
+			return errors.New("Fast mode requires Claude or Codex")
+		}
+		// The client checked this model against its catalog. Another
+		// terminal may have switched models while discovery was running.
+		if cmd.Model != c.Model {
+			return errors.New("model changed, try /fast again")
+		}
+		if c.Speed == session.Fast {
+			c.Speed = session.Standard
+		} else {
+			c.Speed = session.Fast
+		}
 		s.updateSettings(p, c)
 	case session.SetApprovalMode:
 		switch cmd.ApprovalMode {
@@ -359,11 +377,14 @@ func (s *server) prepareChat(ctx context.Context, project session.Project, cmd s
 	if !slices.Contains(session.ThinkingLevels[cmd.Agent], cmd.Thinking) {
 		return errors.New("unsupported thinking level for this harness")
 	}
+	if cmd.Speed != "" && (!session.SupportsFastMode(cmd.Agent) || cmd.Speed != session.Standard && cmd.Speed != session.Fast) {
+		return errors.New("speed must be standard or fast and is only available for Claude and Codex")
+	}
 	s.state.LastChatID++
 	id := s.state.LastChatID
 	commit := func(worktree string) {
 		ready(&session.Chat{
-			ID: id, Agent: cmd.Agent, Model: cmd.Model, Thinking: cmd.Thinking,
+			ID: id, Agent: cmd.Agent, Model: cmd.Model, Thinking: cmd.Thinking, Speed: cmd.Speed,
 			ApprovalMode: session.NoApprovals,
 			Title:        "New chat", Status: "ready", Scroll: session.Latest,
 			Worktree: worktree, Project: project.Name, ProjectPath: project.Path,

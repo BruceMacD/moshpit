@@ -270,6 +270,7 @@ The CLI and the `pit mcp` stdio bridge use the same session permissions. An ordi
 | `/copy`, then `Enter` | Copy the latest agent reply as Markdown |
 | `/chats`, then `Enter` | Focus the chat list and leave the current run going |
 | `/model`, then `Enter` | Search the current harness’s models. Press `Enter` to select one for this chat’s next turn or `Esc` to keep the current model. |
+| `/fast`, then `Enter` | Toggle Fast mode for this chat on supported Claude and Codex models. |
 | `/usage`, then `Enter` | Show token counts, context usage and estimated cost for this chat when available |
 | `/loop 5m Check CI`, then `Enter` | Run a prompt now and repeat it every five minutes |
 | `/stop`, then `Enter` | Stop this chat’s loop and cancel its active turn |
@@ -345,7 +346,13 @@ Rex on iOS can open the keyboard on any terminal tap. To keep it closed across a
 
 Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. Press `Enter` or `Space` on **Project** to open **Choose project** in the same column. Use `↑` and `↓` to highlight a project. `Enter` selects it and returns to the form. `Esc` keeps the current project.
 
-**Harness** shows your three most recent distinct harness and model pairs, newest first. Each uses the thinking level from its latest chat. Click a pair or use `←` and `→` to select it. Press `Enter` to move to **Worktree**.
+**Harness** shows your three most recent distinct harness and model pairs, newest first. Each uses the thinking level from its latest chat. Click a pair or use `←` and `→` to select it. Press `Enter` to move to the next available setting.
+
+**Fast mode** appears above **Worktree** for Claude and Codex. Tap the row or press `Space` or `Enter` to toggle it. If the model doesn't support Fast, choose **More** and pick a compatible model. Both [Claude Fast mode](https://code.claude.com/docs/en/fast-mode) and [Codex Fast mode](https://developers.openai.com/codex/speed) can increase usage. Availability depends on your account.
+
+Each new chat starts with Fast unchecked. Leaving it unchecked requests standard speed, even if your CLI defaults to Fast. Changing the harness or model during setup clears the checkbox.
+
+In a Claude or Codex chat, type `/fast` and press `Enter` to turn Fast on or off. It takes effect on the next turn, including a queued prompt. The current run continues at its original speed. The chat keeps your choice across restarts. The header shows **Fast** or `↯` on small screens. Use `/model` to choose a compatible model. Switching to a model without Fast returns the chat to standard speed.
 
 Select **More** or press `+` to open **Moshpit / Harness**. Use `←` and `→` to change a selection. Press `Enter` to advance from **Harness** to **Model**, **Thinking**, then **Apply**. Press `Space` or click a row label to open the full list.
 

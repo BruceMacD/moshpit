@@ -21,7 +21,7 @@ func TestSlashCompletion(t *testing.T) {
 	}
 	l := m.completionLayout()
 	rows := plainRows(m)
-	commands := []string{"› /new", "/copy", "/chats", "/model", "/usage", "/loop", "/stop", "/exit", "/quit-all", "/1"}
+	commands := []string{"› /new", "/copy", "/chats", "/model", "/fast", "/usage", "/loop", "/stop", "/exit", "/quit-all", "/1"}
 	if l.rows != len(commands) || !strings.Contains(rows[l.y], "Start a new session") {
 		t.Fatalf("unexpected command menu:\n%s", strings.Join(rows, "\n"))
 	}
@@ -169,6 +169,7 @@ func TestHarnessSlashCompletion(t *testing.T) {
 		{Name: "loop", Description: "Repeat a prompt"},
 		{Name: "compact", Description: "Summarize history"},
 		{Name: "model", Description: "Shadow local command"},
+		{Name: "fast", Description: "Shadow Fast mode"},
 		{Name: "new"},
 	}})
 	s := m.completion
@@ -310,7 +311,7 @@ func TestLateSlashCompletion(t *testing.T) {
 	m.openSelectedChat()
 	press(&m, "/")
 	m.apply(session.Event{Kind: session.Failure, Failed: &session.Command{Kind: session.ListCommands, ID: m.chat().ID}, Notice: "unknown command"})
-	if m.completion == nil || len(m.completion.matches) != len(slashCommands)+1 || m.notice != "" {
+	if m.completion == nil || len(m.completion.matches) != len(m.chat().localCommands())+1 || m.notice != "" {
 		t.Fatal("a failed lookup should leave only local commands in the new chat")
 	}
 }

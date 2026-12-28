@@ -110,7 +110,7 @@ printf '%s' "$request" > request
 cat <<'EVENTS'
 {"type":"system","subtype":"init"}
 {"type":"control_response","response":{"request_id":"unrelated","subtype":"error","error":"skip this"}}
-{"type":"control_response","response":{"request_id":"moshpit-models","subtype":"success","response":{"models":[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5"},{"value":"default","resolvedModel":"claude-opus-5-5[1m]","displayName":"Default (recommended)"},{"value":"opus[1m]","resolvedModel":"claude-opus-5-5[1m]","displayName":"Opus 5.5 (1M)"},{"value":"vendor/custom"},{"value":""}]}}}
+{"type":"control_response","response":{"request_id":"moshpit-models","subtype":"success","response":{"models":[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5"},{"value":"default","resolvedModel":"claude-opus-5-5[1m]","displayName":"Default (recommended)","supportsFastMode":true},{"value":"opus[1m]","resolvedModel":"claude-opus-5-5[1m]","displayName":"Opus 5.5 (1M)","supportsFastMode":true},{"value":"vendor/custom"},{"value":""}]}}}
 EVENTS
 `)
 	got, err := DiscoverModels(t.Context(), session.Claude, dir)
@@ -119,7 +119,10 @@ EVENTS
 		t.Fatalf("catalog: %+v, err: %v", got, err)
 	}
 	args := readFixture(t, dir, "args")
-	for _, flag := range []string{"--no-session-persistence", "--strict-mcp-config", `{"disableAllHooks":true}`} {
+	if !slices.Equal(got.FastModels, []string{want[0]}) {
+		t.Fatalf("fast models = %q", got.FastModels)
+	}
+	for _, flag := range []string{"--no-session-persistence", "--strict-mcp-config", `{"disableAllHooks":true,"fastMode":true}`} {
 		if !strings.Contains(args, flag) {
 			t.Errorf("missing %q in %s", flag, args)
 		}
@@ -143,6 +146,26 @@ func TestClaudeCatalogFallback(t *testing.T) {
 		ids, err := Models(t.Context(), session.Claude, dir)
 		if err != nil || !slices.Equal(ids, []string{"Sonnet", "Opus", "Haiku"}) {
 			t.Fatalf("fallback: %q, %v", ids, err)
+		}
+	}
+}
+
+func TestClaudeSessionSpeed(t *testing.T) {
+	dir := fixtureCLI(t, "claude", `
+read -r prompt
+echo '{"type":"result","subtype":"success","result":"OK"}'
+`)
+	for _, id := range []string{"", "saved"} {
+		for speed, settings := range map[session.Speed]string{"": "", session.Fast: `{"fastMode":true}`, session.Standard: `{"fastMode":false}`} {
+			req := Request{Agent: session.Claude, Directory: dir, Prompt: "test", SessionID: id, Speed: speed, Thinking: "high"}
+			if err := (Local{}).Run(t.Context(), req, func(Event) {}); err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Split(readFixture(t, dir, "args"), "\n")
+			i := slices.Index(args, "--settings")
+			if (i >= 0) != (settings != "") || i >= 0 && args[i+1] != settings || !slices.Contains(args, "high") {
+				t.Errorf("session %q speed %q: %q", id, speed, args)
+			}
 		}
 	}
 }

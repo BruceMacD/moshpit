@@ -43,6 +43,7 @@ type Request struct {
 	Agent                               int
 	Prompt, Model, Directory, SessionID string
 	Thinking                            string
+	Speed                               session.Speed
 	// A supporting harness calls Suggest once after a successful turn.
 	// The caller can finish the turn before reading the optional prediction.
 	Suggest func(read func() string)
@@ -99,9 +100,10 @@ func Models(ctx context.Context, agent int, dir string) ([]string, error) {
 // IDs are the values passed to --model. Optional names are for presentation
 // and for resolving older shortcuts when composing a new chat.
 type ModelCatalog struct {
-	IDs     []string
-	Labels  map[string]string
-	Aliases map[string]string
+	IDs        []string
+	FastModels []string
+	Labels     map[string]string
+	Aliases    map[string]string
 }
 
 func DiscoverModels(ctx context.Context, agent int, dir string) (ModelCatalog, error) {
@@ -116,8 +118,7 @@ func DiscoverModels(ctx context.Context, agent int, dir string) (ModelCatalog, e
 	case session.Claude:
 		return claudeModels(ctx, dir), nil
 	case session.Codex:
-		ids, err := codexModels(ctx, dir)
-		return ModelCatalog{IDs: ids}, err
+		return codexModels(ctx, dir)
 	case session.Pi, session.OMP:
 		ids, err := piModels(ctx, dir, strings.ToLower(session.Agents[agent].Name))
 		return ModelCatalog{IDs: ids}, err

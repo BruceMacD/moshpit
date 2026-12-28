@@ -272,7 +272,8 @@ func TestModelChangeFollowsChatAcrossTurns(t *testing.T) {
 	})
 	s := start(t, dir, runner)
 	a := s.attach(t, dir)
-	c := a.create(session.Codex)
+	a.send(session.Command{Kind: session.Create, Agent: session.Codex, Path: dir, Model: "original", Speed: session.Fast})
+	c := a.expect(session.Created).Chat
 	set := session.Command{Kind: session.SetModel, ID: c.ID, Agent: c.Agent, Model: "first-model"}
 	a.send(set)
 	c = a.expect(session.Changed).Chat
@@ -289,6 +290,7 @@ func TestModelChangeFollowsChatAcrossTurns(t *testing.T) {
 	a.expect(session.Changed)
 	b.expect(session.Changed)
 	set.Model = "second-model"
+	set.Speed = session.Standard
 	b.send(set)
 	for _, client := range []*terminal{a, b} {
 		changed := client.expect(session.Changed).Chat
@@ -317,6 +319,83 @@ func TestModelChangeFollowsChatAcrossTurns(t *testing.T) {
 	if first.Model != "first-model" || second.Model != "second-model" || second.SessionID != "resume-id" {
 		t.Fatalf("unexpected run models %q and %q, resume ID %q", first.Model, second.Model, second.SessionID)
 	}
+	if first.Speed != session.Fast || second.Speed != session.Standard {
+		t.Fatalf("unexpected speeds: %q then %q", first.Speed, second.Speed)
+	}
+}
+
+func TestToggleFastFollowsChatAcrossTurns(t *testing.T) {
+	dir := t.TempDir()
+	requests := make(chan harness.Request, 2)
+	finish := make(chan struct{})
+	runner := testRunner(func(ctx context.Context, req harness.Request, emit func(harness.Event)) error {
+		requests <- req
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-finish:
+			return nil
+		}
+	})
+	s := start(t, dir, runner)
+	a := s.attach(t, dir)
+	a.send(session.Command{Kind: session.Create, Agent: session.Claude, Path: dir, Model: "Opus", Thinking: "high"})
+	c := a.expect(session.Created).Chat
+	toggle := session.Command{Kind: session.ToggleFast, ID: c.ID, Model: c.Model}
+	a.send(toggle)
+	if changed := a.expect(session.Changed).Chat; changed.Speed != session.Fast || !changed.Empty() {
+		t.Fatalf("unexpected blank chat after /fast: %+v", changed)
+	}
+	b := s.attach(t, dir)
+	if len(b.state.Chats) != 0 {
+		t.Fatal("/fast shared a blank composer")
+	}
+	a.send(prompt(c, "first"))
+	working := a.expect(session.Changed).Chat
+	b.expect(session.Created)
+	a.send(prompt(working, "second"))
+	a.expect(session.Changed)
+	b.expect(session.Changed)
+	b.send(toggle)
+	for _, client := range []*terminal{a, b} {
+		changed := client.expect(session.Changed).Chat
+		if changed.Speed != session.Standard || changed.RunID != working.RunID || changed.Status != "working" ||
+			changed.Model != c.Model || changed.Thinking != c.Thinking || changed.Mailbox == nil || changed.Mailbox.Count != 1 || len(changed.Messages) != 0 {
+			t.Fatalf("/fast disturbed the run or queue: %+v", changed)
+		}
+	}
+	close(finish)
+	for {
+		changed := a.expect(session.Changed).Chat
+		if changed.RunID != working.RunID && changed.Status == "done" {
+			break
+		}
+	}
+	first, second := <-requests, <-requests
+	if first.Speed != session.Fast || second.Speed != session.Standard || second.Prompt != "second" {
+		t.Fatalf("got speeds %q then %q with %q", first.Speed, second.Speed, second.Prompt)
+	}
+	a.send(session.Command{Kind: session.QuitAll})
+	a.expect(session.Stopped)
+	s.wait(t)
+	s = start(t, dir, runner)
+	if saved := s.attach(t, dir).state.Chats[0]; saved.ID != c.ID || saved.Speed != session.Standard {
+		t.Fatalf("lost speed on restart: %+v", saved)
+	}
+}
+
+func TestToggleFastRejectsWrongHarnessOrModel(t *testing.T) {
+	dir := t.TempDir()
+	s := start(t, dir, testRunner(nil))
+	a := s.attach(t, dir)
+	c := a.create(session.Pi)
+	a.send(session.Command{Kind: session.ToggleFast, ID: c.ID, Model: c.Model})
+	a.expect(session.Failure)
+	a.send(session.Command{Kind: session.Discard, ID: c.ID})
+	a.expect(session.Deleted)
+	c = a.create(session.Codex)
+	a.send(session.Command{Kind: session.ToggleFast, ID: c.ID, Model: "previous"})
+	a.expect(session.Failure)
 }
 
 func TestDetachApprovalResumeAndShutdown(t *testing.T) {
@@ -345,7 +424,11 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	}
 	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "Sonnet", Thinking: "off"})
 	a.expect(session.Failure)
-	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "Sonnet", Thinking: "high"})
+	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Pi, Model: "test", Speed: session.Fast})
+	a.expect(session.Failure)
+	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Codex, Model: "test", Speed: "unknown"})
+	a.expect(session.Failure)
+	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "Opus", Thinking: "high", Speed: session.Fast})
 	chat := a.expect(session.Created).Chat
 	if chat.ApprovalMode != session.NoApprovals {
 		t.Fatal("new Claude chats should start in No approvals")
@@ -433,6 +516,9 @@ func TestDetachApprovalResumeAndShutdown(t *testing.T) {
 	}
 	if first.Thinking != "high" || second.Thinking != "high" {
 		t.Fatalf("thinking level lost across restart: %q then %q", first.Thinking, second.Thinking)
+	}
+	if first.Speed != session.Fast || resumed.Speed != session.Fast || second.Speed != session.Fast {
+		t.Fatalf("fast mode lost across restart: %q, %q, %q", first.Speed, resumed.Speed, second.Speed)
 	}
 	if first.Directory != dir || second.SessionID != "claude-resume" || second.Prompt != "follow up" {
 		t.Fatalf("bad resume %+v", second)

@@ -20,6 +20,7 @@ func welcomeTick() tea.Cmd {
 const (
 	projectField = iota
 	comboField
+	fastField
 	worktreeField
 	startField
 
@@ -52,7 +53,7 @@ func (m *model) openForm() {
 		})
 	}
 	if len(f.recent) > 0 {
-		f.combo = f.recent[0]
+		m.selectRecent(0)
 		return
 	}
 	for i, installed := range m.installed {
@@ -101,6 +102,30 @@ func (f *sessionForm) pairIndex(pair combo) int {
 	})
 }
 
+// Keep the recent choices stationary when switching between harnesses.
+func (f *sessionForm) reserveFastRow() bool {
+	return slices.ContainsFunc(f.recent, func(c combo) bool { return session.SupportsFastMode(c.agent) })
+}
+
+func (m *model) fastAvailable() bool {
+	return m.modelSupportsFast(m.form.agent, m.selectedModel())
+}
+
+func (m *model) selectRecent(i int) {
+	f := &m.form
+	if f.pairIndex(f.combo) != i {
+		f.fast = false
+	}
+	f.combo = f.recent[i]
+	m.requestFastModels()
+}
+
+func (m *model) requestFastModels() {
+	if m.form.open && m.updateDialog == nil && session.SupportsFastMode(m.form.agent) {
+		m.requestModels(m.form.agent)
+	}
+}
+
 func (m *model) customize() {
 	f := &m.form
 	if f.previous != nil {
@@ -128,6 +153,9 @@ func (m *model) moveForm(direction int, wrap bool) {
 	} else {
 		f.field = min(last, max(first, f.field+direction))
 	}
+	if f.field == fastField && !m.fastAvailable() {
+		f.field += direction
+	}
 }
 
 // Models from chat history may be visible before the harness responds.
@@ -144,10 +172,10 @@ func (m *model) requestModels(agent int) {
 		return
 	}
 	var path string
-	if m.form.chatID != 0 {
-		path = m.chat().ProjectPath
-	} else {
+	if m.form.open {
 		path = m.projects[m.form.project].Path
+	} else {
+		path = m.chat().ProjectPath
 	}
 	m.catalog[agent] = catalogLoading
 	m.queue(session.Command{Kind: session.Discover, Agent: agent, Path: path})
@@ -199,7 +227,7 @@ func (m *model) changeForm(direction int) {
 	case comboField:
 		index := f.nextChoice(f.pairIndex(f.combo), len(f.recent), direction)
 		if !f.more {
-			f.combo = f.recent[index]
+			m.selectRecent(index)
 		}
 	case agentField:
 		agents := m.harnesses()
@@ -226,6 +254,10 @@ func (m *model) changeForm(direction int) {
 		}
 	case thinkingField:
 		f.thinking = wrapIndex(f.thinking+direction, len(session.ThinkingLevels[f.agent]))
+	case fastField:
+		if m.fastAvailable() {
+			f.fast = !f.fast
+		}
 	case worktreeField:
 		f.worktree = !f.worktree
 	}
@@ -242,6 +274,9 @@ func (m *model) confirmForm() {
 		return
 	}
 	if f.previous != nil {
+		if f.agent != f.previous.agent || f.model != f.previous.model {
+			f.fast = false
+		}
 		if i := f.pairIndex(f.combo); i >= 0 {
 			f.recent[i] = f.combo
 		} else {
@@ -251,8 +286,15 @@ func (m *model) confirmForm() {
 		return
 	}
 	f.creating = true
+	var speed session.Speed
+	if session.SupportsFastMode(f.agent) {
+		speed = session.Standard
+		if f.fast && m.fastAvailable() {
+			speed = session.Fast
+		}
+	}
 	m.queue(session.Command{
-		Kind: session.Create, Agent: f.agent, Model: name, Thinking: f.thinkingLevel(),
+		Kind: session.Create, Agent: f.agent, Model: name, Thinking: f.thinkingLevel(), Speed: speed,
 		Path: m.projects[f.project].Path, Worktree: f.worktree,
 	})
 }
@@ -312,7 +354,7 @@ func (m *model) handleWelcomeKey(key string) bool {
 			} else {
 				m.moveForm(1, false)
 			}
-		case worktreeField:
+		case fastField, worktreeField:
 			m.changeForm(1)
 		case startField, applyField:
 			m.confirmForm()
@@ -327,9 +369,9 @@ const welcomeWidth = 56
 // extra height goes to the project path, spacing and the mosh pit.
 type welcomeLayout struct {
 	rect
-	title, project, combo, worktree, footer int
-	harness, model, thinking                int
-	recent                                  [recentLimit]rect
+	title, project, combo, fast, worktree, footer int
+	harness, model, thinking                      int
+	recent                                        [recentLimit]rect
 }
 
 func (m model) welcomeLayout() welcomeLayout {
@@ -361,11 +403,17 @@ func (m model) welcomeLayout() welcomeLayout {
 	}
 	h := r.height - art
 	l := welcomeLayout{rect: r, title: r.y + art, footer: r.y + r.height - 1}
+	fastRows := 0
+	if m.form.reserveFastRow() && h >= 8 {
+		fastRows = 1
+		h--
+	}
 	l.worktree = l.footer - 1
 	if h >= 9 {
 		l.worktree--
 	}
-	l.combo = l.worktree - 2 // Harness name, then model.
+	l.fast = l.worktree - fastRows
+	l.combo = l.fast - 2 // Harness name, then model.
 	if h >= 10 {
 		l.combo--
 	}
@@ -550,11 +598,16 @@ func (m *model) clickWelcome(x, y int) {
 		}
 		for _, item := range m.choiceStrip(l, comboField) {
 			if x >= item.x && x < item.x+item.width {
-				f.combo = f.recent[item.index]
+				m.selectRecent(item.index)
 				return
 			}
 		}
 		return
+	case y == l.fast && session.SupportsFastMode(f.agent) && l.fastTarget(x, y):
+		if !m.fastAvailable() {
+			return
+		}
+		f.field, f.more = fastField, false
 	case y == l.worktree:
 		f.field, f.more = worktreeField, false
 	default:
@@ -651,11 +704,7 @@ func (m model) welcomeView(c *canvas) {
 		m.welcomeRecents(c, l)
 	}
 	if f.previous == nil && !f.choosingProject() {
-		check := "[ ] Create"
-		if f.worktree {
-			check = "[x] Create"
-		}
-		m.welcomeOption(c, l, l.worktree, worktreeField, "Worktree", check)
+		m.sessionOptions(c, l)
 		if !m.installed[f.agent] {
 			put(l.footer, "Add an agent to PATH.", "notice")
 			return
@@ -686,6 +735,82 @@ func (m model) welcomeView(c *canvas) {
 		}
 		c.put(l.footer, a.x, a.label, role, a.width, 0)
 	}
+}
+
+func checkbox(on bool) string {
+	if on {
+		return "[x]"
+	}
+	return "[ ]"
+}
+
+func (l welcomeLayout) checkboxSplit() int {
+	// Give Worktree room even in a 24-column terminal.
+	return max(0, min(l.width/2, l.width-len("[ ] Worktree")))
+}
+
+func (l welcomeLayout) fastTarget(x, y int) bool {
+	if l.fast == l.worktree {
+		return y >= l.worktree-1 && x < l.x+l.checkboxSplit()
+	}
+	return y >= l.fast-1 && y <= (l.fast+l.worktree)/2
+}
+
+func (m *model) fastHint(room int) string {
+	agent := m.form.agent
+	if m.catalog[agent] == catalogLoading {
+		return "Loading…"
+	}
+	ids := m.fastModels[agent]
+	hint := fittingHint(room, "Unavailable", "N/A")
+	if len(ids) == 0 {
+		return hint
+	}
+	first := m.modelLabel(agent, ids[0])
+	if len(ids) == 2 {
+		second := m.modelLabel(agent, ids[1])
+		if ansi.StringWidth(first) > ansi.StringWidth(second) {
+			first, second = second, first
+		}
+		return fittingHint(room, "Use "+first+" or "+second, "Use "+first, hint)
+	}
+	return fittingHint(room, "Use "+first, hint)
+}
+
+func (m *model) sessionOptions(c *canvas, l welcomeLayout) {
+	f := &m.form
+	showFast := m.installed[f.agent] && session.SupportsFastMode(f.agent)
+	if showFast && l.fast == l.worktree {
+		split := l.checkboxSplit()
+		put := func(x, width, field int, text string) {
+			role := "text"
+			if field == fastField && !m.fastAvailable() {
+				role = "disabled"
+			} else if m.welcomeFocus(field) {
+				role = "focus"
+			}
+			c.put(l.worktree, x, text, role, width, 0)
+		}
+		put(l.x, split, fastField, checkbox(f.fast && m.fastAvailable())+fittingHint(split-3, " Fast mode", " Fast"))
+		put(l.x+split, l.width-split, worktreeField, checkbox(f.worktree)+" Worktree")
+		return
+	}
+
+	m.welcomeOption(c, l, l.worktree, worktreeField, "Worktree", checkbox(f.worktree)+" Create")
+	if !showFast {
+		return
+	}
+	const label = "Fast mode"
+	room := l.width - len(label) - 3
+	if !m.fastAvailable() {
+		hint := m.fastHint(room)
+		w := ansi.StringWidth(hint)
+		c.put(l.fast, l.x+2, label, "disabled", len(label), 0)
+		c.put(l.fast, l.x+l.width-w, hint, "muted", w, 0)
+		return
+	}
+	check := checkbox(f.fast) + " Enable"
+	m.welcomeOption(c, l, l.fast, fastField, label, fittingHint(room, "Higher usage   "+check, check, checkbox(f.fast)))
 }
 
 const disabledApply = "[ Apply ]"
@@ -1054,7 +1179,7 @@ func (m model) welcomeOption(c *canvas, l welcomeLayout, y, field int, label, va
 		c.put(y, l.x, marker, "focus", l.width, 0)
 		labelRole, valueRole = "focus", "focus"
 	}
-	c.put(y, l.x+2, label, labelRole, 8, 0)
+	c.put(y, l.x+2, label, labelRole, len(label), 0)
 	right := l.x + l.width
 	available := max(0, l.width-3-len(label))
 	cycle := field == projectField && len(m.projects) > 1 && !m.narrow()

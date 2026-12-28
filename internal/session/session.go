@@ -45,6 +45,19 @@ var ThinkingLevels = [AgentCount][]string{
 	Antigravity: {"", "none", "low", "medium", "high", "xhigh", "max"},
 }
 
+// An unset speed preserves the CLI's configuration for existing sessions.
+// Standard explicitly opts out, even if the CLI defaults to Fast.
+type Speed string
+
+const (
+	Standard Speed = "standard"
+	Fast     Speed = "fast"
+)
+
+func SupportsFastMode(agent int) bool {
+	return agent == Claude || agent == Codex
+}
+
 type Project struct {
 	Name string
 	Path string
@@ -142,6 +155,7 @@ type Chat struct {
 	Agent        int
 	Model        string
 	Thinking     string `json:",omitempty"`
+	Speed        Speed  `json:",omitempty"`
 	Worktree     string
 	Status       string
 	Messages     []Message

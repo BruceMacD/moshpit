@@ -49,7 +49,7 @@ Use numeric Moshpit session IDs from `list_sessions`. A **receipt** is the pair 
 | `get_session` | `session_id` | The same fields as `whoami` for a visible session. A parent ID of zero means a top-level session. |
 | `read_session` | `session_id`, optional `limit` and `offset` | Prompts and assistant messages in chronological order. Skip `offset` newest messages first. Default 10, maximum 50. Each entry is clipped at 8 KiB. Check `has_more` for older pages. |
 | `list_harnesses` | None | Locally installed harnesses, thinking levels, steering support and whether the caller can create a child. Installation does not guarantee sign-in. |
-| `list_models` | `harness` | Model IDs from the selected CLI in the caller's directory. Claude Code falls back to Sonnet, Opus and Haiku aliases if discovery fails. |
+| `list_models` | `harness` | Model IDs from the selected CLI in the caller's directory. `fast_models` lists IDs that support Fast mode when available. Claude Code falls back to Sonnet, Opus and Haiku aliases if discovery fails. |
 | `send_message` | `session_id` and `text`, optional `mode`, `run_id`, `wait` and `timeout_secs` | Start a turn, queue a follow-up or steer a turn you started. Return session metadata and a receipt. |
 | `create_session` | `prompt` and optional settings below | Start a child. Return its metadata, directory and first receipt. Uncollected results resume the parent automatically. |
 | `wait_for_turn` | `session_id` and `run_id`, optional `timeout_secs` | Collect the status and final assistant message for a turn you sent. Replies are clipped at 64 KiB. |
@@ -114,6 +114,7 @@ A top-level Codex session in a Git project could call `create_session` with thes
 ```
 
 - `prompt` is required. `harness` defaults to the caller's harness. Choose `claude`, `codex` or `pi`. The same harness inherits the model by default. Supply a model when switching harnesses. Optional `thinking` uses a level from `list_harnesses`.
+- For Claude and Codex, set `speed` to `standard` or `fast`. Fast can increase usage. Choose a model from `fast_models` in `list_models`. Omitting `speed` leaves the CLI's speed settings alone.
 - `project` can be the current project's name or absolute path. `parent_id` defaults to the caller and must match it. Children cannot create further sessions.
 - By default the child shares the parent's checkout, including any worktree. With `worktree: true`, Moshpit creates a new worktree from the registered project's `HEAD`. The default branch is `moshpit/<worktree-name>`, for example `moshpit/silver-fox-a3f92c`. Set `branch` to choose a different new branch. The directory keeps its generated name. Moshpit leaves worktrees in place.
 - The child appears in the regular chat list. Closing the UI, ending the parent turn or interrupting a wait leaves accepted child work running. To stop a child turn, use its receipt or cancel it in the terminal. Global shutdown remains a user action.

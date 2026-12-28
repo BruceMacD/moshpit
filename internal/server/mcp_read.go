@@ -30,12 +30,16 @@ func info(c *session.Chat) result {
 	if c.Mailbox != nil {
 		queued = c.Mailbox.Count
 	}
-	return result{
+	chat := result{
 		"session_id": c.ID, "parent_id": c.ParentID, "run_id": c.RunID, "title": c.Title,
 		"harness": strings.ToLower(session.Agents[c.Agent].Name), "model": c.Model,
 		"project": c.ProjectPath, "directory": c.Directory(), "status": c.Status,
 		"approval_pending": c.Approval != nil, "question_pending": c.Question != nil, "queued": queued,
 	}
+	if c.Speed != "" {
+		chat["speed"] = c.Speed
+	}
+	return chat
 }
 
 // A saved draft can supply a chat's title. Keep draft-only chats private.
@@ -191,6 +195,10 @@ func (a *agentTools) listModels(ctx context.Context, in modelArgs) (result, erro
 	if err := lease.wait(ctx); err != nil {
 		return nil, err
 	}
-	models, err := harness.Models(ctx, agent, dir)
-	return result{"models": models}, err
+	catalog, err := harness.DiscoverModels(ctx, agent, dir)
+	out := result{"models": catalog.IDs}
+	if len(catalog.FastModels) > 0 {
+		out["fast_models"] = catalog.FastModels
+	}
+	return out, err
 }

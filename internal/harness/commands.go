@@ -15,7 +15,7 @@ func SlashCommands(ctx context.Context, agent int, dir string) ([]session.SlashC
 	var commands []session.SlashCommand
 	switch agent {
 	case session.Claude:
-		info, err := claudeInitialize(ctx, dir)
+		info, err := claudeInitialize(ctx, dir, `{"disableAllHooks":true}`)
 		if err != nil {
 			return nil, err
 		}
