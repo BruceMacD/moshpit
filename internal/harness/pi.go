@@ -203,11 +203,13 @@ func (f piFrame) output(pending partials, failure error, emit func(Event)) error
 	case "message_end":
 		var msg struct {
 			Role, StopReason, ErrorMessage string
+			Usage                          json.RawMessage
 			Content                        []struct{ Type, Text, Thinking string }
 		}
 		if json.Unmarshal(f.Message, &msg) != nil || msg.Role != "assistant" {
 			return failure
 		}
+		piUsage(msg.Usage).send(emit)
 		failure = nil
 		if msg.StopReason == "error" || msg.StopReason == "aborted" {
 			if msg.ErrorMessage == "" {

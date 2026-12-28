@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -532,6 +533,7 @@ type lineCache struct {
 type lineCacheKey struct {
 	approval                          *session.Approval
 	previewRows                       int
+	usageReports                      int
 	selected, agent, inner, codeWidth int
 	expanded                          bool
 	imageRows, cellWidth, cellHeight  int
@@ -555,6 +557,7 @@ func (m model) transcriptLines() []transcriptLine {
 	_, inner := m.conversationLayout()
 	_, codeWidth := m.codeBounds()
 	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, inner: inner, codeWidth: codeWidth, expanded: m.expanded}
+	key.usageReports = len(chat.UsageReports)
 	if m.images != nil && m.trueColor {
 		key.imageRows = m.imageRows()
 		key.cellWidth, key.cellHeight = m.images.cell.X, m.images.cell.Y
@@ -589,8 +592,7 @@ func (m model) transcriptLines() []transcriptLine {
 			lines = append(lines, transcriptLine{text: row, role: role})
 		}
 	}
-	for _, message := range chat.Messages[start:] {
-		cache.lastStart = len(lines)
+	render := func(message session.Message) {
 		switch message.Role {
 		case "user":
 			add("user", "")
@@ -615,7 +617,7 @@ func (m model) transcriptLines() []transcriptLine {
 			}
 		case "result":
 			if !m.expanded && !strings.HasPrefix(message.Text, "Failed:") {
-				continue
+				return
 			}
 			add("subtle", hanging("  ", "  ", message.Text, inner)...)
 		case "notice":
@@ -624,6 +626,26 @@ func (m model) transcriptLines() []transcriptLine {
 			lines = append(lines, m.messageLines(message.Text, "text", inner, blocks)...)
 		}
 		add("text", "")
+	}
+	reports := chat.UsageReports
+	renderReports := func(after int) {
+		for len(reports) > 0 && reports[0].After <= after {
+			report := reports[0]
+			reports = reports[1:]
+			if report.After == after {
+				render(session.Message{Role: "user", Text: "/usage"})
+				lines = append(lines, usageLines(report.Usage, min(inner, 50))...)
+				add("text", "")
+			}
+		}
+	}
+	if start == 0 {
+		renderReports(0)
+	}
+	for i, message := range chat.Messages[start:] {
+		cache.lastStart = len(lines)
+		render(message)
+		renderReports(start + i + 1)
 	}
 	cache.approval = nil
 	if chat.Approval != nil {
@@ -727,26 +749,48 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 		}
 	}
 	title := fit(m.displayTitle(&chat), titleWidth, true)
-	y := 2
+	// The registered name can be an absolute path when two projects
+	// share a name. A worktree still belongs to its original project.
+	var project string
+	if path := cmp.Or(chat.ProjectPath, chat.Project); path != "" {
+		project = cleanContent(filepath.Base(path))
+	}
+	modelX, modelY, modelWidth := x, 2, width
 	if m.narrow() {
 		titleY = m.mobileTitleY()
-		buttonWidth := m.mobileBackButton(c, titleY)
-		room := max(0, right-buttonWidth-2)
-		if markWidth+ansi.StringWidth(modelLabel) > room {
-			modelLabel = modelName
+		if project != "" {
+			// Use the padding below the title, then compact the back button
+			// on short screens without taking a row from the conversation.
+			titleY = min(titleY, m.mobileHeaderHeight()-2)
+			project = fit(project, width, true)
 		}
-		width = min(room, markWidth+ansi.StringWidth(modelLabel))
-		y = 1
+		buttonWidth := m.mobileBackButton(c, titleY)
+		modelWidth = max(0, right-buttonWidth-2)
+		modelY = min(panePadding, titleY-1)
+	} else if project != "" {
+		room := max(width/2, width-markWidth-ansi.StringWidth(modelName)-2)
+		project = fit(project, room, true)
+		modelWidth -= ansi.StringWidth(project) + 2
+	}
+	if markWidth+ansi.StringWidth(modelLabel) > modelWidth {
+		modelLabel = modelName
+	}
+	if m.narrow() {
+		modelWidth = min(modelWidth, markWidth+ansi.StringWidth(modelLabel))
+		modelX = right - modelWidth
 	}
 	c.put(titleY, x, title, "title", titleWidth, 0)
 	if age != "" {
 		c.put(titleY, right-len(age), age, "metadata", len(age), 0)
 	}
-	if width > markWidth {
-		x = right - width
-		c.put(y, x, agent.Mark, "agent", markWidth, chat.Agent)
-		c.agentIcon(y, x)
-		c.put(y, x+markWidth, fit(modelLabel, width-markWidth, true), "metadata", width-markWidth, 0)
+	if project != "" {
+		projectWidth := ansi.StringWidth(project)
+		c.put(titleY+1, right-projectWidth, project, "metadata", projectWidth, 0)
+	}
+	if modelWidth > markWidth {
+		c.put(modelY, modelX, agent.Mark, "agent", markWidth, chat.Agent)
+		c.agentIcon(modelY, modelX)
+		c.put(modelY, modelX+markWidth, fit(modelLabel, modelWidth-markWidth, true), "metadata", modelWidth-markWidth, 0)
 	}
 }
 
@@ -1418,6 +1462,7 @@ var helpEntries = []helpEntry{
 	{"/copy", "Copy the latest agent reply as Markdown"},
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
+	{"/usage", "Show token usage and cost for this chat"},
 	{"/loop 5m <prompt>", "Repeat a prompt every 5 minutes"},
 	{"/stop", "Stop the current run and loop"},
 	{"Ctrl+K", "Copy the last code block at or above the viewport"},

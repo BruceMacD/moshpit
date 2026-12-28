@@ -11,6 +11,7 @@ const (
 	ListDirs        = "list-dirs"
 	ListSkills      = "list-skills"
 	ListCommands    = "list-commands"
+	ReportUsage     = "report-usage"
 	AddProject      = "add-project"
 	Create          = "create"
 	Prompt          = "prompt"
@@ -71,18 +72,19 @@ type SlashCommand struct {
 }
 
 const (
-	Snapshot     = "snapshot"
-	Directories  = "directories"
-	Skills       = "skills"
-	Commands     = "commands"
-	ProjectAdded = "project-added"
-	Created      = "created"
-	Changed      = "changed"
-	Deleted      = "deleted"
-	Catalog      = "catalog"
-	Updates      = "harness-updates"
-	Failure      = "failure"
-	Stopped      = "stopped"
+	Snapshot      = "snapshot"
+	Directories   = "directories"
+	Skills        = "skills"
+	Commands      = "commands"
+	UsageReported = "usage-reported"
+	ProjectAdded  = "project-added"
+	Created       = "created"
+	Changed       = "changed"
+	Deleted       = "deleted"
+	Catalog       = "catalog"
+	Updates       = "harness-updates"
+	Failure       = "failure"
+	Stopped       = "stopped"
 )
 
 // ServerInfo is available without attaching a UI or loading chat history.
@@ -100,6 +102,7 @@ type Event struct {
 	Updates             *[AgentCount]HarnessUpdate `json:",omitempty"`
 	// Changed carries metadata plus only the new message fragments.
 	Chat         *Chat             `json:",omitempty"`
+	Report       *UsageReport      `json:",omitempty"`
 	ID           int               `json:",omitempty"`
 	Self         bool              `json:",omitempty"`
 	Agent        int               `json:",omitempty"`

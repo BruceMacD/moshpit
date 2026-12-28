@@ -246,6 +246,11 @@ func (m *model) apply(e session.Event) {
 		m.receiveDirectories(e)
 	case session.Commands:
 		m.receiveCommands(e)
+	case session.UsageReported:
+		if i := m.index(e.ID); i >= 0 && e.Report != nil {
+			c := &m.chats[i]
+			c.UsageReports = append(c.UsageReports, *e.Report)
+		}
 	case session.Skills:
 		if s := m.completion; s != nil && !s.slash && s.loading && s.id == e.ID {
 			s.loading, s.skills = false, e.Skills
@@ -413,6 +418,7 @@ func (m *model) apply(e session.Event) {
 		delta := c.Messages
 		c.Messages, c.Draft, c.Cursor, c.Scroll = old.Messages, old.Draft, old.Cursor, old.Scroll
 		c.Attachments = old.Attachments
+		c.UsageReports = old.UsageReports
 		c.Append(delta...)
 		m.chats[i] = localChat(c, &old)
 		m.syncQuestion(c)

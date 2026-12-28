@@ -223,9 +223,20 @@ func runACP(ctx context.Context, r Request, emit func(Event)) error {
 			blocks = append(blocks, object{"type": "image", "mimeType": img.MimeType, "data": img.Data})
 		}
 		c.emit, c.approve, c.live = emit, r.Approve, &r
-		var result struct{ StopReason string }
+		var result struct {
+			StopReason string
+			Usage      json.RawMessage
+		}
 		if err := c.call("session/prompt", object{"sessionId": c.sessionID, "prompt": blocks}, &result); err != nil {
 			return err
+		}
+		if tokens := acpTokens(result.Usage); tokens != nil {
+			// Hermes returns session counters in the v1 prompt response.
+			if r.Agent == session.Hermes {
+				UsageUpdate{Total: tokens}.send(emit)
+			} else {
+				UsageUpdate{Turn: tokens}.send(emit)
+			}
 		}
 		switch result.StopReason {
 		case "end_turn":
@@ -261,6 +272,7 @@ func (c *acpClient) configure(s *acpSession, opt *acpOption, value string) error
 type acpUpdate struct {
 	SessionUpdate, ToolCallID, Status, Title, Kind string
 	RawInput, Content                              json.RawMessage
+	Usage, CumulativeUsage, Used, Size, Cost       json.RawMessage
 }
 
 type acpParams struct {
@@ -430,6 +442,10 @@ func acpToolText(raw json.RawMessage) string {
 
 func (c *acpClient) update(u acpUpdate) {
 	switch u.SessionUpdate {
+	case "usage_update":
+		u.usageUpdate().send(c.emit)
+	case "token_usage":
+		UsageUpdate{Call: acpTokens(u.Usage)}.send(c.emit)
 	case "agent_message_chunk", "agent_thought_chunk":
 		var part struct{ Type, Text string }
 		if json.Unmarshal(u.Content, &part) != nil || part.Type != "text" || part.Text == "" {

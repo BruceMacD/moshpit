@@ -40,7 +40,7 @@ The welcome screen doubles as the **New session** screen. Choose a project, a ha
 
 The first nonblank line of your draft appears as a live title. For Claude Code, Codex and Pi, once the agent starts responding, Moshpit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. Omp and the ACP harnesses use the first seven words of your prompt for a title. If no lightweight model is available or generation fails, Moshpit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
-The chat header shows the harness, model, and how long ago the last prompt was sent. Sending a message hides the time until you leave the chat and return. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
+The chat header shows the harness, model, and how long ago the last prompt was sent. The project folder name appears below the time, even when the chat uses a worktree. Sending a message hides the time until you leave the chat and return. The spinner above the input shows the current step (for example, **Reading auth.go** or **Writing reply**) and the elapsed time for the whole run.
 
 In Rex, kitty, and Ghostty, the chat list, header, and harness picker show a star for Claude, the [OpenAI logo](https://github.com/openai/openai-agents-python/blob/main/docs/assets/logo.svg) for Codex, a blue π for Pi, a purple π for Omp, a square for OpenCode, a blue wing for Hermes and an arch for Antigravity. When inline graphics are unavailable, Moshpit uses `✳`, `✺`, `π`, `Π`, `▣`, `Ħ` and `Λ`.
 
@@ -270,6 +270,7 @@ The CLI and the `pit mcp` stdio bridge use the same session permissions. An ordi
 | `/copy`, then `Enter` | Copy the latest agent reply as Markdown |
 | `/chats`, then `Enter` | Focus the chat list and leave the current run going |
 | `/model`, then `Enter` | Search the current harness’s models. Press `Enter` to select one for this chat’s next turn or `Esc` to keep the current model. |
+| `/usage`, then `Enter` | Show token counts, context usage and estimated cost for this chat when available |
 | `/loop 5m Check CI`, then `Enter` | Run a prompt now and repeat it every five minutes |
 | `/stop`, then `Enter` | Stop this chat’s loop and cancel its active turn |
 | `Ctrl+K` | Copy the last code block at or above the visible conversation |
@@ -288,6 +289,12 @@ Type `/` at the start of the composer. Moshpit lists its own commands first, the
 Moshpit asks [Claude Code](https://code.claude.com/docs/en/agent-sdk/skills), [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#get_commands) or [Omp](https://omp.sh/docs/rpc) for commands in the chat’s working directory. The list is cached for one minute per chat. Codex’s app-server has no slash command catalog. Use `$` for Codex skills.
 
 Moshpit commands take priority. A slash followed only by digits stays local even when the number is unused. Other slash commands go to the harness as written, even if they don’t appear in the menu.
+
+### Chat usage
+
+Enter `/usage` to add a snapshot of the current or most recent turn and the chat total to the conversation. You can keep typing or scroll back to compare earlier reports. Moshpit handles the command locally, even during a run. It never sends the command or the report to the agent.
+
+Input includes cache reads and writes. Output includes reasoning. Context shows how much of the model’s window the latest request used. Cost is the harness’s estimate for the chat. Moshpit saves reported figures with the chat. Earlier turns count only when the harness restores them or Moshpit already recorded them.
 
 ### Recurring checks
 

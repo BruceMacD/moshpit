@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -54,6 +55,12 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	state.Chats[0].Unread = true
 	state.Chats[0].Status = "done"
 	state.Chats[0].SessionID = "claude-session-123"
+	state.Chats[0].Usage = &session.Usage{
+		Turn:    &session.Tokens{Input: new(int64(30)), Output: new(int64(2)), Total: 32},
+		Total:   &session.Tokens{Input: new(int64(350)), Output: new(int64(40)), Total: 390, CacheRead: new(int64(100)), CacheWrite: new(int64(14)), Reasoning: new(int64(5))},
+		Context: &session.ContextUsage{Used: 32, Size: 200000},
+		Cost:    &session.Cost{Amount: 0.0123, Currency: "USD"},
+	}
 	state.Chats[0].Model = "claude-opus-5-5[1m]"
 	state.Chats[0].Thinking = "high"
 	state.Chats[0].ApprovalMode = session.NoApprovals
@@ -78,6 +85,9 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 		t.Fatalf("wrong restored state: %+v", got)
 	}
 	chat := got.Chats[0]
+	if !reflect.DeepEqual(chat.Usage, state.Chats[0].Usage) {
+		t.Errorf("wrong usage after restart: %+v", chat.Usage)
+	}
 	if chat.ApprovalMode != session.NoApprovals {
 		t.Error("lost No approvals mode after reopening the chat")
 	}
@@ -156,8 +166,8 @@ func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 12 {
-		t.Fatalf("schema version = %d, want 12", version)
+	if version != 13 {
+		t.Fatalf("schema version = %d, want 13", version)
 	}
 	for _, table := range []string{"projects", "chats", "messages", "app_state", "receipts", "draft_attachments", "mailboxes"} {
 		var name string
@@ -220,8 +230,8 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 12 {
-		t.Fatalf("schema version = %d, want 12", version)
+	if version != 13 {
+		t.Fatalf("schema version = %d, want 13", version)
 	}
 	state := loadState(t, s)
 	if len(state.Chats) != 2 || len(state.Projects) != 1 || state.SelectedID != 3 ||

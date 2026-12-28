@@ -22,6 +22,7 @@ import (
 
 type Event struct {
 	Approval              *session.Approval
+	Usage                 *UsageUpdate
 	Kind, Text, SessionID string
 	ToolID, Step          string // Live activity only, not part of the transcript.
 }

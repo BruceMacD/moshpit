@@ -94,6 +94,15 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		return errors.New("chat no longer exists")
 	}
 	switch cmd.Kind {
+	case session.ReportUsage:
+		report := session.UsageReport{After: len(c.Messages), Usage: c.Usage}
+		c.UsageReports = append(c.UsageReports, report)
+		event := session.Event{Kind: session.UsageReported, ID: c.ID, Report: &report}
+		if c == p.pending {
+			s.send(p, event)
+		} else {
+			s.broadcast(event)
+		}
 	case session.ListCommands:
 		agent, dir := c.Agent, c.Directory()
 		s.harnessTask(agent, func() {

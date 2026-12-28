@@ -232,11 +232,13 @@ func (w wire) claudeStream(emit func(Event)) error {
 				Name    string `json:"tool_name"`
 				Input   json.RawMessage
 			}
-			Parent    string `json:"parent_tool_use_id"`
-			SessionID string `json:"session_id"`
-			IsError   bool   `json:"is_error"`
-			Errors    []string
-			Message   struct {
+			Parent            string `json:"parent_tool_use_id"`
+			SessionID         string `json:"session_id"`
+			IsError           bool   `json:"is_error"`
+			Usage, ModelUsage json.RawMessage
+			TotalCost         json.RawMessage `json:"total_cost_usd"`
+			Errors            []string
+			Message           struct {
 				Content json.RawMessage
 			}
 			Event struct {
@@ -349,6 +351,7 @@ func (w wire) claudeStream(emit func(Event)) error {
 				}
 			}
 		case "result":
+			claudeUsage(frame.Usage, frame.ModelUsage, frame.TotalCost).send(emit)
 			w.endTurn()
 			if frame.IsError || frame.Subtype != "success" {
 				detail := strings.Join(frame.Errors, "\n")
