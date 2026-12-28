@@ -51,6 +51,44 @@ func TestReadClaudeStreamReturnsResultError(t *testing.T) {
 	}
 }
 
+func TestClaudeLoginCommand(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // Signing in can't be done by the headless CLI.
+	req := Request{Agent: session.Claude, Prompt: " /login\n"}
+	err := (Local{}).Run(t.Context(), req, func(e Event) { t.Errorf("unexpected event: %+v", e) })
+	if err == nil || !strings.Contains(err.Error(), "claude auth login") || !strings.Contains(err.Error(), "terminal") {
+		t.Fatalf("login error = %v", err)
+	}
+}
+
+func TestClaudeSignedOut(t *testing.T) {
+	for _, stream := range []string{
+		`{"type":"system","subtype":"ui_invalidate","event":"ui.render"}
+{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"Not logged in · Please run /login"}]}}
+{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}`,
+		`{"type":"result","subtype":"error_during_execution","errors":["Not logged in · Please run /login"]}`,
+	} {
+		w := wire{Decoder: json.NewDecoder(strings.NewReader(stream))}
+		err := w.claudeStream(func(e Event) { t.Errorf("unexpected event: %+v", e) })
+		if err == nil || !strings.Contains(err.Error(), "claude auth login") || strings.Contains(err.Error(), "/login") {
+			t.Fatalf("sign-in error = %v", err)
+		}
+	}
+}
+
+func TestClaudeLoginMentionIsOrdinaryText(t *testing.T) {
+	dir := fixtureCLI(t, "claude", `
+read -r prompt
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Please run /login"}]}}'
+echo '{"type":"result","subtype":"success","result":"Please run /login"}'
+`)
+	req := Request{Agent: session.Claude, Directory: dir, Prompt: "What does /login mean?"}
+	var reply string
+	err := (Local{}).Run(t.Context(), req, func(e Event) { reply += e.Text })
+	if err != nil || reply != "Please run /login" {
+		t.Fatalf("reply = %q, error = %v", reply, err)
+	}
+}
+
 func TestClaudeModelAliases(t *testing.T) {
 	for name, want := range map[string]string{"Sonnet 4.6": "sonnet", "Opus 4.6": "opus", "Haiku 4.5": "haiku", "custom": "custom"} {
 		if got := claudeModel(name); got != want {
