@@ -137,7 +137,11 @@ func withACP(ctx context.Context, r Request, fn func(*acpClient, acpSession) err
 			ProtocolVersion   int
 			AgentCapabilities json.RawMessage
 		}
-		if err := c.call("initialize", object{"protocolVersion": 1, "clientCapabilities": object{}, "clientInfo": object{"name": "moshpit", "version": "1"}}, &init); err != nil {
+		caps := object{}
+		if r.AskQuestions != nil {
+			caps["elicitation"] = object{"form": object{}}
+		}
+		if err := c.call("initialize", object{"protocolVersion": 1, "clientCapabilities": caps, "clientInfo": object{"name": "moshpit", "version": "1"}}, &init); err != nil {
 			return err
 		}
 		if init.ProtocolVersion != 1 {
@@ -218,7 +222,7 @@ func runACP(ctx context.Context, r Request, emit func(Event)) error {
 		for _, img := range r.Images {
 			blocks = append(blocks, object{"type": "image", "mimeType": img.MimeType, "data": img.Data})
 		}
-		c.emit, c.approve = emit, r.Approve
+		c.emit, c.approve, c.live = emit, r.Approve, &r
 		var result struct{ StopReason string }
 		if err := c.call("session/prompt", object{"sessionId": c.sessionID, "prompt": blocks}, &result); err != nil {
 			return err
@@ -260,9 +264,10 @@ type acpUpdate struct {
 }
 
 type acpParams struct {
+	elicitation
 	SessionID        string
 	Update, ToolCall acpUpdate
-	Options          []struct{ OptionID, Kind string }
+	Options          []struct{ OptionID, Kind, Name string }
 }
 
 func (c *acpClient) send(frame object) error {
@@ -300,7 +305,23 @@ func (c *acpClient) call(method string, params object, out any) error {
 		if msg.Method != "" {
 			if len(msg.ID) > 0 {
 				reply := object{"jsonrpc": "2.0", "id": msg.ID}
+				if msg.Method == "elicitation/create" {
+					form := msg.Params.elicitation
+					if msg.Params.SessionID != c.sessionID || c.live == nil {
+						form = elicitation{}
+					}
+					if err := c.elicit(msg.ID, form, c.send); err != nil {
+						return err
+					}
+					continue
+				}
 				if msg.Method == "session/request_permission" {
+					if c.live != nil && c.live.Agent == session.Hermes && strings.HasPrefix(msg.Params.ToolCall.ToolCallID, "clarify-") {
+						if err := c.hermesQuestion(msg.ID, msg.Params); err != nil {
+							return err
+						}
+						continue
+					}
 					reply["result"] = object{"outcome": c.permission(msg.Params)}
 				} else {
 					reply["error"] = object{"code": -32601, "message": "Method not supported"}
@@ -324,6 +345,30 @@ func (c *acpClient) call(method string, params object, out any) error {
 		}
 		return json.Unmarshal(msg.Result, out)
 	}
+}
+
+// Hermes can fall back to a permission card for clarify. Its allow_once
+// entries are actual answers and must never go through automatic approval.
+func (c *acpClient) hermesQuestion(id json.RawMessage, p acpParams) error {
+	q := session.Question{Text: p.ToolCall.Title}
+	var ids []string
+	for _, o := range p.Options {
+		if o.Kind == "allow_once" && strings.HasPrefix(o.OptionID, "choice-") {
+			ids = append(ids, o.OptionID)
+			q.Options = append(q.Options, session.Option{Label: o.Name})
+		}
+	}
+	var questions []session.Question
+	if p.SessionID == c.sessionID && len(ids) > 0 {
+		questions = []session.Question{q}
+	}
+	return c.ask(string(id), 0, questions, func(a []session.Answer) error {
+		outcome := object{"outcome": "cancelled"}
+		if len(a) > 0 {
+			outcome = object{"outcome": "selected", "optionId": ids[a[0].Selected[0]]}
+		}
+		return c.send(object{"jsonrpc": "2.0", "id": id, "result": object{"outcome": outcome}})
+	})
 }
 
 func (c *acpClient) permission(p acpParams) object {

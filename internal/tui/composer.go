@@ -100,8 +100,7 @@ func (c *chat) wrapDraft(width int) []draftRow {
 	return append(rows, draftRow{start, c.Draft[start:], len(c.Draft)})
 }
 
-func (m *model) moveLine(up bool) {
-	c, rows := m.chat(), m.draftRows()
+func (c *chat) moveLine(rows []draftRow, up bool) {
 	current := c.cursorRow(rows)
 	target := current + 1
 	if up {

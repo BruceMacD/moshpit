@@ -42,6 +42,9 @@ func (m *MCP) ompPlugin() (string, error) {
 
 func runOMP(ctx context.Context, req Request, emit func(Event)) error {
 	args := []string{"--mode", "rpc"}
+	if req.AskQuestions != nil {
+		args[1] = "rpc-ui"
+	}
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
 	}
@@ -69,6 +72,13 @@ func runOMP(ctx context.Context, req Request, emit func(Event)) error {
 		w.approve, w.live = req.Approve, &req
 		if err := w.ompReady(); err != nil {
 			return err
+		}
+		if req.AskQuestions != nil {
+			// Extensions can send a whole questionnaire instead of reopening
+			// select for every checkbox. Older versions still use select.
+			if _, err := w.piCall(object{"type": "set_ask_dialog", "enabled": true}); err != nil && !strings.Contains(err.Error(), "Unknown command") {
+				return err
+			}
 		}
 		state, err := w.piCall(object{"type": "get_state"})
 		if err != nil {
@@ -104,9 +114,6 @@ func (w wire) ompReady() error {
 
 func (w wire) ompApproval(f piFrame) object {
 	response := object{"type": "extension_ui_response", "id": f.ID, "cancelled": true}
-	if !f.Approval {
-		return response
-	}
 	for _, option := range f.Options {
 		switch strings.ToLower(strings.TrimSpace(option)) {
 		case "approve", "allow once", "yes, allow once", "approve once":
@@ -154,7 +161,7 @@ func (w wire) ompTurn(file string, emit func(Event)) error {
 			if f.Data.AgentInvoked != nil && !*f.Data.AgentInvoked {
 				return nil
 			}
-			defer w.listen(emit, func(r Request) error { return w.piInput("steer", r.textPrompt(), r.Images) })()
+			w.listen(emit, func(r Request) error { return w.piInput("steer", r.textPrompt(), r.Images) })
 		case "prompt_result":
 			if f.ID != "prompt" {
 				continue

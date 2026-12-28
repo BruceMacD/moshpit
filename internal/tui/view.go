@@ -173,6 +173,10 @@ func (m model) dialogOpen() bool {
 	return m.updateDialog != nil || m.form.open || m.form.picking || m.showHelp || m.showNotifications || m.showQuit || m.showDelete || m.review != nil
 }
 
+func (m model) editingDraft() bool {
+	return m.focus == focusComposer && !m.dialogOpen() && m.activeQuestion() == nil
+}
+
 func (m model) renderCanvas() *canvas {
 	c := newCanvas(m.width, m.height, m.theme)
 	if m.images != nil && m.trueColor {
@@ -188,7 +192,6 @@ func (m model) renderCanvas() *canvas {
 		m.approvalView(c)
 	} else if m.showConversation() {
 		m.transcript(c)
-		m.composer(c)
 	}
 	if m.framed() {
 		c.frame(0, m.sidebarRight(), m.statusY())
@@ -239,7 +242,7 @@ func (m model) View() tea.View {
 	if m.focus == focusSearch && !dialogOpen {
 		search := m.sidebarHeader().search
 		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, search.width-2, 4+runewidth.StringWidth(m.searchQuery)), search.y)
-	} else if c.hasInput && (m.formInputFocused() || (m.focus == focusComposer && !dialogOpen)) {
+	} else if c.hasInput && (m.formInputFocused() || m.activeQuestion() != nil || (m.focus == focusComposer && !dialogOpen)) {
 		view.Cursor = tea.NewCursor(c.inputX, c.inputY)
 	}
 	return view
@@ -442,7 +445,9 @@ func (m model) sidebar(c *canvas) {
 		if chat.Loop != nil {
 			item.put(y, edge-5, "↻", "accent", 1, 0)
 		}
-		if filled {
+		if chat.Question != nil {
+			item.put(y, edge-3, "?", "notice", 1, 0)
+		} else if filled {
 			item.progress(y, edge-3, filledFrame)
 		} else if chat.Status == "working" {
 			item.progress(y, edge-3, m.spinner)
@@ -751,18 +756,20 @@ func (m model) transcript(c *canvas) {
 	m.transcriptHeader(c, x+margin, inner)
 	codeX, codeWidth := m.codeBounds()
 	lines := m.transcriptLines()
-	scroll := m.scrollOffset()
+	pos := m.scrollPosition()
+	scroll, end := pos.offset, pos.end
 	// An approval can reach the top edge on small screens. Keep it legible.
 	fadeUntil := len(lines)
 	if m.chat().Approval != nil {
 		fadeUntil -= min(len(m.lines.approval), m.lines.key.previewRows)
 	}
-	end := min(len(lines), scroll+m.transcriptHeight())
 	// Trailing padding or a hidden composer alone isn't more transcript.
 	more := !m.lowColor && slices.ContainsFunc(lines[end:], func(l transcriptLine) bool { return l.text != "" || l.image != nil })
 	edge := [...]uint8{100, 65, 30}
-	// On very short screens, keep at least one transcript row readable.
-	if end-scroll <= 2 {
+	// When only a few lines fit above a question, keep all of them legible.
+	if pos.question != nil && end-scroll <= 4 {
+		edge = [3]uint8{}
+	} else if end-scroll <= 2 {
 		edge[0] = 65
 	}
 	body := *c
@@ -788,6 +795,11 @@ func (m model) transcript(c *canvas) {
 		default:
 			body.put(y, x+margin, line.text, line.role, inner, 0, line.spans...)
 		}
+	}
+	if pos.question != nil {
+		m.questionView(c, m.activeQuestion(), pos.question)
+	} else {
+		m.composer(c)
 	}
 }
 
@@ -825,6 +837,9 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 		} else if chat.Approval.Title == "" {
 			c.put(y, x, fit("? Waiting for approval", width, true), "notice", width, 0)
 		}
+	case chat.Question != nil:
+		hint := fittingHint(width, "? Answer question   Ctrl+O", "? Answer   Ctrl+O", "? Answer")
+		c.put(y, x, hint, "notice", width, 0)
 	case chat.Status == "working":
 		elapsed := max(0, m.spinnerTime.Sub(chat.RunStartedAt))
 		timer := elapsed.Truncate(time.Second).String()
@@ -960,19 +975,37 @@ func (m model) maxScroll() int       { return m.scrollPosition().maximum }
 func (m model) scrollOffset() int    { return m.scrollPosition().offset }
 
 type chatScroll struct {
-	offset  int // Rows scrolled past before the draft.
-	first   int // First visible draft row.
-	inputY  int // Screen position of that row.
-	maximum int // Maximum combined scroll distance.
+	offset   int // Rows scrolled past before the draft.
+	end      int // Exclusive end of the visible transcript.
+	first    int // First visible draft row.
+	inputY   int // Screen position of that row.
+	maximum  int // Maximum combined scroll distance.
+	question *questionLayout
 }
 
-// The transcript and draft scroll together. Only start hiding draft rows
-// once the first line reaches the header or a pending approval.
+// Questions stay in place while the conversation scrolls above them.
+// Ordinary drafts scroll with the transcript until the first draft line
+// reaches the header or a pending approval.
 func (m model) scrollPosition() chatScroll {
-	c, rows := m.chat(), m.draftRows()
+	c, lines := m.chat(), m.transcriptLines()
+	if d := m.activeQuestion(); d != nil {
+		l := m.questionLayout(d)
+		height := l.top - m.transcriptTop()
+		// With the phone keyboard up, spend the last few rows on the
+		// reply itself instead of its trailing padding.
+		if height <= 4 {
+			for len(lines) > height && lines[len(lines)-1].text == "" && lines[len(lines)-1].image == nil {
+				lines = lines[:len(lines)-1]
+			}
+		}
+		maximum := max(0, len(lines)-height)
+		offset := max(0, min(c.Scroll, maximum))
+		return chatScroll{offset: offset, end: offset + height, maximum: maximum, inputY: l.y, question: &l}
+	}
+	rows := m.draftRows()
 	viewport := max(1, m.transcriptHeight())
 	leading := 2 + m.attachmentHeight() // Activity, cards and top padding.
-	start := len(m.transcriptLines()) + leading
+	start := len(lines) + leading
 	preview := 0
 	if c.Approval != nil {
 		preview = min(len(m.lines.approval), m.lines.key.previewRows)
@@ -999,7 +1032,10 @@ func (m model) scrollPosition() chatScroll {
 	if first > 0 && m.focus == focusComposer && c.Scroll == session.Latest {
 		first = min(first, max(0, c.cursorRow(rows)-(viewport-keep)/2))
 	}
-	return chatScroll{offset: offset, first: first, inputY: m.transcriptTop() + start - offset, maximum: maximum}
+	return chatScroll{
+		offset: offset, end: min(len(lines), offset+m.transcriptHeight()), maximum: maximum,
+		first: first, inputY: m.transcriptTop() + start - offset,
+	}
 }
 
 func reviewMode(mode session.ApprovalMode) string {
@@ -1039,6 +1075,18 @@ func (m model) statusBar(c *canvas) rect {
 	width := max(0, m.width-2*inset)
 	if c != nil {
 		c.put(y, 0, "", "text", m.width, 0)
+	}
+	if d := m.activeQuestion(); d != nil {
+		if c != nil {
+			hint, role := d.hint(width), "muted"
+			if d.notice != "" {
+				role = "notice"
+			} else if f := m.copyFeedback; f != nil && f.chatID == m.chat().ID && f.notice != "" {
+				hint, role = f.notice, "notice"
+			}
+			c.put(y, inset, fit(hint, width, true), role, width, 0)
+		}
+		return rect{}
 	}
 	if m.form.open || m.form.chatID != 0 {
 		if hint := m.sessionUpdateHint(); hint != "" && m.notice == "" {
@@ -1164,6 +1212,9 @@ func (m model) statusBar(c *canvas) rect {
 				hint = fittingHint(room, count+hint, hint)
 			}
 		}
+	} else if m.chat().Question != nil && (m.focus == focusComposer || m.focus == focusChat) {
+		hint = fittingHint(room, "Ctrl+O Answer question   Esc Cancel run   Tab Chats", "Ctrl+O Answer   Esc Cancel run", "Ctrl+O Answer")
+		mode = ""
 	}
 	if mode != "" {
 		hint = fittingHint(room, mode+" (Shift+Tab)   "+hint, mode+"  "+hint, hint)
@@ -1228,6 +1279,8 @@ func (m model) notificationsView(c *canvas) {
 		prefix := " ✓ Done  "
 		if chat.Approval != nil {
 			prefix = " ? Approval  "
+		} else if chat.Question != nil {
+			prefix = " ? Question  "
 		}
 		if chat.Status == "error" {
 			prefix = " × Failed  "
@@ -1357,6 +1410,8 @@ var helpEntries = []helpEntry{
 	{"Shift+Tab", "Switch approval mode for this chat"},
 	{"$ in composer", "Find skills, then Tab or Enter to insert"},
 	{"Ctrl+O", "Review the full approval request"},
+	{"Ctrl+O", "Open a pending question while writing a draft"},
+	{"Enter / Esc", "Send an answer or skip the question set"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
 	{"Cmd+C / Ctrl+C", "Copy selected text. Esc clears the selection."},

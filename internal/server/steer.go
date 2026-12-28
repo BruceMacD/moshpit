@@ -32,6 +32,9 @@ func (s *server) steer(c *session.Chat, p *peer, cmd session.Command, reply chan
 	if c.Approval != nil {
 		return errors.New("answer the pending approval before steering")
 	}
+	if c.Question != nil {
+		return errors.New("answer the pending question before steering")
+	}
 	if strings.TrimSpace(cmd.Text) == "" {
 		return errors.New("empty steering message")
 	}

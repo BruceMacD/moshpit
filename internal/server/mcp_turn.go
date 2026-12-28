@@ -283,6 +283,10 @@ func (a *agentTools) awaitTurn(ctx context.Context, in waitArgs, deadline <-chan
 					out["status"] = "awaiting_approval"
 					return nil
 				}
+				if c.Question != nil {
+					out["status"] = "awaiting_input"
+					return nil
+				}
 				active := a.s.runs[c.RunID]
 				if active == nil {
 					if r.Status == "queued" {
@@ -304,7 +308,7 @@ func (a *agentTools) awaitTurn(ctx context.Context, in waitArgs, deadline <-chan
 				out["notice"] = notice
 			}
 			// Only a terminal result consumes automatic delivery. A timeout
-			// or approval request leaves the delegation outstanding.
+			// or request for input leaves the delegation outstanding.
 			if r.PendingDelivery {
 				r.PendingDelivery = false
 				if err := a.s.save(0); err != nil {

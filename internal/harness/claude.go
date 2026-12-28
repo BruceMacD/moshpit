@@ -212,10 +212,10 @@ func claudeApproval(name string, input json.RawMessage) session.Approval {
 
 func (w wire) claudeStream(emit func(Event)) error {
 	var steerID string
-	defer w.listen(emit, func(req Request) error {
+	w.listen(emit, func(req Request) error {
 		steerID = uuid.NewString()
 		return w.claudeInput(steerID, req.textPrompt(), req.Images)
-	})()
+	})
 	session := ""
 	suggestion := ""
 	pending := partials{}
@@ -249,7 +249,11 @@ func (w wire) claudeStream(emit func(Event)) error {
 		if err := w.Decode(&frame); err != nil {
 			return err
 		}
-		if frame.Parent != "" {
+		if frame.Type == "control_cancel_request" {
+			w.withdraw(frame.RequestID)
+			continue
+		}
+		if frame.Parent != "" && !(frame.Type == "control_request" && frame.Request.Name == "AskUserQuestion") {
 			continue
 		}
 		if steerID != "" && (frame.Type == "user" && frame.UUID == steerID || slices.Contains(frame.UserMessages, steerID)) {
@@ -262,19 +266,24 @@ func (w wire) claudeStream(emit func(Event)) error {
 			}
 			continue
 		}
-		if frame.SessionID != "" && frame.SessionID != session {
+		if frame.Parent == "" && frame.SessionID != "" && frame.SessionID != session {
 			session = frame.SessionID
 			emit(Event{Kind: "session", SessionID: session})
 		}
 		switch frame.Type {
 		case "control_request":
 			r := frame.Request
-			decision := object{"behavior": "deny", "message": "Moshpit declined this request."}
-			if r.Subtype == "can_use_tool" && r.Name != "AskUserQuestion" && w.approve != nil && w.approve(claudeApproval(r.Name, r.Input)) {
-				decision = object{"behavior": "allow", "updatedInput": r.Input}
+			if r.Subtype == "can_use_tool" && r.Name == "AskUserQuestion" {
+				if err := w.claudeQuestion(frame.RequestID, r.Input); err != nil {
+					return err
+				}
+				continue
 			}
-			response := object{"subtype": "success", "request_id": frame.RequestID, "response": decision}
-			if err := w.Encode(object{"type": "control_response", "response": response}); err != nil {
+			var input any
+			if r.Subtype == "can_use_tool" && w.approve != nil && w.approve(claudeApproval(r.Name, r.Input)) {
+				input = r.Input
+			}
+			if err := w.claudeDecision(frame.RequestID, input); err != nil {
 				return err
 			}
 		case "stream_event":
@@ -340,7 +349,7 @@ func (w wire) claudeStream(emit func(Event)) error {
 				}
 			}
 		case "result":
-			w.read = nil
+			w.endTurn()
 			if frame.IsError || frame.Subtype != "success" {
 				detail := strings.Join(frame.Errors, "\n")
 				if detail == "" {

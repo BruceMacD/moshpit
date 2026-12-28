@@ -147,6 +147,8 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		// A pending composer stays private until it has a draft or prompt.
 		c.ApprovalMode = cmd.ApprovalMode
 		s.updateSettings(p, c)
+	case session.Respond:
+		return s.respond(c, cmd)
 	case session.Decide:
 		r := s.runs[c.RunID]
 		if r == nil || cmd.RunID != c.RunID {
@@ -156,7 +158,7 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 			return errors.New("this request has already been answered")
 		}
 		r.reply <- cmd.Enabled
-		c.Approval, c.Unread = nil, false
+		c.Approval, c.Unread = nil, c.Question != nil
 		answer := session.Message{Role: "notice", Text: "Request declined."}
 		if cmd.Enabled {
 			answer.Text = "Allowed once."

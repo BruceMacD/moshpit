@@ -20,6 +20,7 @@ type run struct {
 	changed    chan struct{}
 	cancel     context.CancelFunc
 	reply      chan bool
+	question   *pendingQuestion
 	input      chan harness.Input
 	steering   *pendingSteer
 	tools      []activeTool
@@ -218,6 +219,9 @@ func (s *server) runAgent(r *run, runID int, req harness.Request, suggestions bo
 			return false
 		}
 	}
+	req.AskQuestions = func(ctx context.Context, questions []session.Question) []session.Answer {
+		return s.askQuestions(ctx, r, runID, questions)
+	}
 	// Drain the final text before advertising completion. A native prediction
 	// can then use the same process while the chat is already available.
 	finished := false
@@ -334,12 +338,11 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 				persist = true
 			}
 		case "approval":
-			s.nextApproval++
+			s.nextRequest++
 			c.Approval = e.Approval
-			c.Approval.ID = s.nextApproval
+			c.Approval.ID = s.nextRequest
 			c.Unread = true
-			close(r.changed)
-			r.changed = make(chan struct{})
+			r.wakeWaiters()
 		case "text", "thinking", "tool", "result":
 			role := e.Kind
 			if role == "text" {
@@ -365,7 +368,7 @@ func (s *server) apply(c *session.Chat, events []harness.Event) {
 
 func (s *server) finish(c *session.Chat, err error) {
 	name := session.Agents[c.Agent].Name
-	c.Status, c.Approval = "done", nil
+	c.Status, c.Approval, c.Question = "done", nil, nil
 	c.RunStartedAt = time.Time{}
 	c.RunApprovalMode = session.Ask
 	c.RunStep = ""
@@ -410,7 +413,7 @@ func (s *server) finish(c *session.Chat, err error) {
 	}
 }
 
-// Deliver child results through their parent. Approvals still notify the
+// Deliver child results through their parent. Input requests still notify the
 // user immediately, but only a final top-level result gets a completion alert.
 func (s *server) reportCompletion(c *session.Chat, notice string, delta ...session.Message) {
 	c.Unread = c.ParentID == 0 && c.Status != "waiting" && c.Mailbox == nil

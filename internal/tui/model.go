@@ -83,6 +83,7 @@ type model struct {
 	waitingSlash      *completionMenu
 	commands          map[int]commandCatalog
 	review            *approvalReview
+	questions         map[int]*questionForm
 	showHelp          bool
 	helpScroll        int
 	showNotifications bool
@@ -283,6 +284,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.updateDialog != nil {
 			break
 		}
+		if d := m.activeQuestion(); d != nil {
+			d.paste(msg.Content)
+			m.selection = textSelection{}
+			break
+		}
 		m.form.browsing = false
 		if d := m.form.dir; d != nil {
 			if !d.saving {
@@ -295,7 +301,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else if text != "" {
 				m.openModelSearch(text)
 			}
-		} else if len(m.chats) > 0 && m.focus == focusComposer && !m.dialogOpen() {
+		} else if len(m.chats) > 0 && m.editingDraft() {
 			m.pasteComposer(msg.Content)
 		}
 		m.selection = textSelection{}
@@ -311,7 +317,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.copyCode()
 			return m, cmd
 		}
-		if msg.String() == "enter" && m.focus == focusComposer && !m.dialogOpen() && m.completion == nil {
+		if msg.String() == "enter" && m.editingDraft() && m.completion == nil {
 			if handled, cmd = m.handleSlashCommand(before); handled {
 				break
 			}
@@ -403,7 +409,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if len(m.chats) == 0 || m.chat().ID != m.hideLastUsed || !m.showConversation() {
 		m.hideLastUsed = 0
 	}
-	if m.focus != focusComposer || m.dialogOpen() || len(m.chats) == 0 || m.chat().ID != before.id {
+	if !m.editingDraft() || len(m.chats) == 0 || m.chat().ID != before.id {
 		m.completion, m.waitingSlash = nil, nil
 	}
 	leftComposer := m.focus == focusSidebar || m.focus == focusSearch || len(m.chats) == 0 || m.chat().ID != before.id
@@ -492,6 +498,13 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	}
 	if m.focus == focusSearch {
 		return m.handleSearchKey(key)
+	}
+	if d := m.activeQuestion(); d != nil {
+		return m.questionKey(d, key)
+	}
+	if (m.focus == focusComposer || m.focus == focusChat) && key.String() == "ctrl+o" && m.chat().Question != nil && m.chat().Approval == nil {
+		m.openQuestion()
+		return false
 	}
 	if (m.focus == focusComposer || m.focus == focusChat) && m.chat().Approval != nil && m.handleApprovalKey(key.String()) {
 		return false
@@ -613,7 +626,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 
 // The renderer and Right Arrow must agree on exactly what would be inserted.
 func (m model) replySuffix() string {
-	if m.focus != focusComposer || m.dialogOpen() || m.completion != nil {
+	if !m.editingDraft() || m.completion != nil {
 		return ""
 	}
 	c := m.chat()
@@ -713,8 +726,6 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 	}
 	chat.Scroll = session.Latest
 	switch key.String() {
-	case "shift+enter", "ctrl+j":
-		chat.insert("\n")
 	case "ctrl+x":
 		if q := chat.Mailbox; q != nil {
 			m.queue(session.Command{Kind: session.Unqueue, ID: chat.ID, QueuedID: q.LastID})
@@ -724,22 +735,35 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 		m.send(key.String() == "alt+enter")
 		m.completion = nil
 		return false
-	case "backspace":
-		chat.deleteBeforeCursor()
-	case "shift+backspace", "alt+backspace", "ctrl+backspace", "ctrl+w":
-		chat.deleteWordBeforeCursor()
-	case "delete":
-		chat.deleteAtCursor()
 	case "up", "down":
-		m.moveLine(key.Code == tea.KeyUp)
-	case "left":
-		chat.moveCursor(-1)
+		chat.moveLine(m.draftRows(), key.Code == tea.KeyUp)
 	case "right":
 		if suffix := m.replySuffix(); suffix != "" {
 			chat.insert(suffix)
 			m.dismissReply()
 			return false
 		}
+		fallthrough
+	default:
+		chat.editKey(key)
+	}
+	m.matchCompletions()
+	return false
+}
+
+func (chat *chat) editKey(key tea.KeyPressMsg) {
+	switch key.String() {
+	case "shift+enter", "ctrl+j":
+		chat.insert("\n")
+	case "backspace":
+		chat.deleteBeforeCursor()
+	case "shift+backspace", "alt+backspace", "ctrl+backspace", "ctrl+w":
+		chat.deleteWordBeforeCursor()
+	case "delete":
+		chat.deleteAtCursor()
+	case "left":
+		chat.moveCursor(-1)
+	case "right":
 		chat.moveCursor(1)
 	case "ctrl+a", "home":
 		chat.Cursor = 0
@@ -752,8 +776,6 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 			chat.insert(key.Text)
 		}
 	}
-	m.matchCompletions()
-	return false
 }
 
 func (m *model) handleSearchKey(key tea.KeyPressMsg) bool {
@@ -833,6 +855,9 @@ func (m *model) send(steer bool) {
 			return
 		case c.Approval != nil:
 			m.notice = "Answer the approval before steering"
+			return
+		case c.Question != nil:
+			m.notice = "Answer the question before steering"
 			return
 		case c.Steering:
 			m.notice = "Waiting for steering confirmation"
@@ -918,9 +943,11 @@ func (m *model) openSelectedChat() {
 	m.focus = focusComposer
 	m.chat().Unread = false
 	m.chat().Scroll = session.Latest
+	m.openQuestion()
 }
 
 func (m *model) removeChat(index int) {
+	delete(m.questions, m.chats[index].ID)
 	if m.form.chatID == m.chats[index].ID {
 		m.form.closePicker()
 	}
@@ -1250,6 +1277,16 @@ func (m *model) handleMouseClick(mouse tea.Mouse) tea.Cmd {
 		m.focus = focusSidebar
 		return nil
 	}
+	if d := m.activeQuestion(); d != nil && mouse.X >= m.conversationX() {
+		m.clickQuestion(d, mouse.X, mouse.Y)
+		return nil
+	}
+	if m.showConversation() && mouse.X >= m.conversationX() && m.chat().Question != nil && m.chat().Approval == nil &&
+		(mouse.Y == m.statusY() && (m.focus == focusComposer || m.focus == focusChat) ||
+			mouse.Y == m.composerScreenY()-1-m.attachmentHeight() && mouse.Y >= m.transcriptTop()) {
+		m.openQuestion()
+		return nil
+	}
 	if m.review != nil {
 		if mouse.X >= m.conversationX() {
 			return nil
@@ -1422,6 +1459,15 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 	}
 	if m.form.open && mouse.X >= m.conversationX() {
 		m.moveForm(direction, false)
+		return
+	}
+	if d := m.activeQuestion(); d != nil && mouse.X >= m.conversationX() {
+		l := m.questionLayout(d)
+		if mouse.Y >= l.top && mouse.Y < l.send.y+l.send.height {
+			l.scroll(d, direction*2)
+		} else {
+			m.scrollBy(direction * 2)
+		}
 		return
 	}
 	if m.completion != nil && m.completionLayout().contains(mouse.X, mouse.Y) {

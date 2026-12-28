@@ -33,7 +33,7 @@ type server struct {
 	loops        map[int]*loop
 	predictions  map[int]*run // A finished turn can still have a CLI returning a suggestion.
 	titles       map[int]titleJob
-	nextApproval int
+	nextRequest  int
 	ctx          context.Context
 	stop         context.CancelFunc
 	jobs         chan func()
@@ -132,7 +132,7 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 			if r := s.runs[c.RunID]; r != nil {
 				s.resolveSteer(c, r, errStale)
 			}
-			c.Status, c.Approval = "cancelled", nil
+			c.Status, c.Approval, c.Question = "cancelled", nil, nil
 			c.RunStartedAt = time.Time{}
 			c.RunStep = ""
 			c.Append(session.Message{Role: "notice", Text: "Run cancelled."})
@@ -246,7 +246,7 @@ func (s *server) send(to *peer, event session.Event) {
 func (s *server) broadcast(event session.Event) { s.send(nil, event) }
 
 func (s *server) fail(p *peer, cmd session.Command, err error) {
-	cmd.Images = nil
+	cmd.Images, cmd.Answers = nil, nil
 	s.send(p, session.Event{Kind: session.Failure, Failed: &cmd, Notice: err.Error()})
 }
 

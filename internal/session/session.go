@@ -161,8 +161,9 @@ type Chat struct {
 	RunStep      string    `json:",omitempty"`
 	SessionID    string
 	Approval     *Approval
-	Mailbox      *Mailbox `json:",omitempty"`
-	Steering     bool     `json:",omitempty"`
+	Question     *QuestionSet `json:",omitempty"`
+	Mailbox      *Mailbox     `json:",omitempty"`
+	Steering     bool         `json:",omitempty"`
 
 	// Original run while resuming a task after delegated work.
 	ContinuationOf int `json:",omitempty"`

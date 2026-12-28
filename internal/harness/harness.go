@@ -32,11 +32,13 @@ type Input struct {
 }
 
 type Request struct {
-	Steer                               <-chan Input
-	Images                              []session.Image
-	ApprovalMode                        session.ApprovalMode
-	MCP                                 *MCP
-	AskApproval                         func(session.Approval) bool
+	Steer        <-chan Input
+	Images       []session.Image
+	ApprovalMode session.ApprovalMode
+	MCP          *MCP
+	AskApproval  func(session.Approval) bool
+	// Questions always require a human answer, regardless of approval mode.
+	AskQuestions                        func(context.Context, []session.Question) []session.Answer
 	Agent                               int
 	Prompt, Model, Directory, SessionID string
 	Thinking                            string
@@ -168,54 +170,11 @@ type wire struct {
 	approve func(session.Approval) bool
 	suggest func(func() string)
 	live    *Request
-	read    func(any) error
+	steer   func(Input)
+	stream  *stream
 	stdin   io.Closer
 	*json.Encoder
 	*json.Decoder
-}
-
-func (w wire) Decode(v any) error {
-	if w.read != nil {
-		return w.read(v)
-	}
-	return w.Decoder.Decode(v)
-}
-
-// Only the protocol loop writes to stdin, including approvals. Move the
-// blocking read to one worker while steering is enabled. Request one frame
-// at a time so a suggestion or subsequent RPC never loses its first frame.
-func (w *wire) listen(emit func(Event), send func(Request) error) func() {
-	if w.live == nil || w.live.Steer == nil {
-		return func() {}
-	}
-	req := *w.live
-	in := req.Steer
-	read := make(chan any)
-	done := make(chan error)
-	go func() {
-		for dst := range read {
-			done <- w.Decoder.Decode(dst)
-		}
-	}()
-	w.read = func(dst any) error {
-		read <- dst
-		for {
-			select {
-			case err := <-done:
-				return err
-			case msg, ok := <-in:
-				if !ok {
-					in = nil
-					continue
-				}
-				req.Prompt, req.Images = msg.Text, msg.Images
-				if err := send(req); err != nil {
-					emit(Event{Kind: "steer_error", Text: err.Error()})
-				}
-			}
-		}
-	}
-	return func() { close(read) }
 }
 
 // A CLI owns its tools too. Kill the whole process group on cancellation,
@@ -240,7 +199,9 @@ func runCLI(ctx context.Context, dir, name string, args []string, talk func(wire
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", name, err)
 	}
-	err = talk(wire{stdin: in, Encoder: json.NewEncoder(in), Decoder: json.NewDecoder(out)})
+	stream := &stream{ctx: ctx, out: out}
+	err = talk(wire{stream: stream, stdin: in, Encoder: json.NewEncoder(in), Decoder: json.NewDecoder(out)})
+	stream.close()
 	// RPC processes listen for more turns until stdin closes. Give them time
 	// to flush their native session before reaping an unresponsive process.
 	in.Close()

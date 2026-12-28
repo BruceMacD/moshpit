@@ -92,7 +92,7 @@ Both `pit` and `moshpit` support the same commands.
 
 These commands use the server for your data directory. Clients connect through a private Unix socket accessible only to your OS user. The server uses the environment and CLI paths it started with.
 
-- Enter `/exit` in the composer or close the terminal to detach. The server and active runs keep going. Run `pit` again to see live output or answer pending approvals. Multiple terminals can follow the same chats.
+- Enter `/exit` in the composer or close the terminal to detach. The server and active runs keep going. Run `pit` again to see live output or answer pending questions and approvals. Multiple terminals can follow the same chats.
 - Enter `/quit-all` in a composer to cancel active runs and queued messages, stop the server and close every attached UI. Use this before upgrading or changing the server environment.
 - If the server crashes, relaunch Moshpit to restore the last checkpoint. The server starts queued messages in order using the saved native session ID when available. It skips the interrupted prompt and leaves any surviving child process alone.
 
@@ -101,7 +101,7 @@ These commands use the server for your data directory. Clients connect through a
 | [Claude Code](https://code.claude.com/docs/en/headless) | `claude --print` with streaming JSON input and output | Session ID |
 | [Codex](https://developers.openai.com/codex/app-server/) | `codex app-server` with JSON-RPC over stdio | Thread ID |
 | [Pi](https://pi.dev/docs/latest/rpc) | `pi --mode rpc` with newline-delimited JSON | Native session file |
-| [Omp](https://omp.sh/docs/rpc) | `omp --mode rpc` with newline-delimited JSON | Native session file |
+| [Omp](https://omp.sh/docs/rpc) | `omp --mode rpc-ui` with newline-delimited JSON | Native session file |
 | [OpenCode](https://opencode.ai/docs/cli/acp/) | `opencode acp` over stdio | ACP session ID |
 | [Hermes](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/features/acp.md) | `hermes acp` over stdio | ACP session ID |
 | [Antigravity](https://antigravity.google/docs/ide/extensions/acp/) | `agy acp` over stdio, falling back to `agy_acp_server` | ACP session ID |
@@ -130,7 +130,17 @@ During a run, `Shift+Tab` sets the mode for the next turn. For example, **Ask �
 
 Moshpit previews the requested action, the agent’s reason and the working directory when available. For a long command, press `Ctrl+O` to inspect the full request. Scroll with the arrow keys, Page Up, Page Down or the mouse wheel. `Esc` returns to your draft without answering.
 
-From either view, press `Ctrl+Y` to allow the action once or `Ctrl+N` to decline. Moshpit never applies a proposed rule for future commands. Other interactive questions are declined or cancelled.
+From either view, press `Ctrl+Y` to allow the action once or `Ctrl+N` to decline. Moshpit never applies a proposed rule for future commands.
+
+## Agent questions
+
+When an agent asks a structured question, open the chat marked `?`. The message input grows to fit the question and its choices. If they’re too long for the screen, you can scroll them separately from the conversation above. You can answer even in **No approvals** mode. If you’re already typing a message, Moshpit keeps your draft focused. Tap **Answer question** or press `Ctrl+O` to open the question.
+
+- Tap a choice, press its number or use `↑` and `↓`. For multiple selections, toggle each choice with `Space` or a tap. Pick **Other** to write your own answer when available.
+- Press `Enter` to send your answer or `Esc` to skip without answering. For a set of questions, `Enter` advances to the next question and sends all answers on the last one. `Esc` skips the entire set. Use **Back** or `Shift+Tab` to revise an earlier answer.
+- Your draft returns when you answer or skip. Press `Tab` to switch chats without losing a partial answer. A pending question survives detaching until the harness withdraws it or the run ends. Partial answers stay in the current terminal. The first submitted response wins.
+
+This works with [Claude Code questions](https://code.claude.com/docs/en/agent-sdk/user-input), [Codex user input](https://learn.chatgpt.com/docs/app-server), [Pi extension dialogs](https://docs.earendil.com/pi/latest/rpc-extension-ui), [Omp questions and forms](https://omp.sh/docs/rpc) and [ACP forms](https://agentclientprotocol.com/protocol/v1/elicitation). Questions written as ordinary chat text still take a normal reply. Moshpit declines fields marked secret and URL authentication requests. The harness may include your answers in its tool output.
 
 ## Rex alerts
 
@@ -154,7 +164,7 @@ In Recent, unread chats come first, followed by active top-level chats, running 
 
 Idle chats in Recent sort by the time of their latest prompt. A new chat gets its first timestamp when you enter a nonblank draft. Editing that draft or reopening the app keeps it in place until you send a prompt.
 
-Each sidebar row shows the harness icon and chat title. A dotted ring spins while the chat generates a reply. When a top-level chat finishes, the ring fills until you open the chat, or for about a second if you’re already reading it. Child chats alert you only when they need approval. Moshpit opens **New session** when there are no saved chats to show.
+Each sidebar row shows the harness icon and chat title. A dotted ring spins while the chat generates a reply. When a top-level chat finishes, the ring fills until you open the chat, or for about a second if you’re already reading it. A `?` marks a chat waiting for an answer. Child chats alert you only when they need your input or approval. Moshpit opens **New session** when there are no saved chats to show.
 
 Text fades at the top or bottom of the conversation when there’s more to scroll to. Long titles fade at the right edge of the sidebar. On terminals with fewer than 256 colors, titles use an ellipsis instead and the conversation stays at full brightness.
 
@@ -196,7 +206,7 @@ Press `Enter` to send. Moshpit expands text in place and sends images through th
 
 While a chat is working, press **Enter** to queue a separate turn. For example, queue “Run the integration tests” while the agent finishes a fix. Each chat processes its queue in order, even when you detach. The activity line shows the count and a preview of the latest queued message. **Ctrl+X** in the composer removes that message. **Esc** cancels the active run and lets the next queued turn start.
 
-Press **Alt+Enter** to correct the current run, for example “Use the existing parser in config.go.” Codex, Pi, Omp and Claude Code handle the input through their native interfaces. Answer any pending approval first. Moshpit adds the correction to the transcript when the harness confirms receipt. If confirmation fails, check the draft and the agent’s response before resending. Moshpit never automatically queues an unconfirmed correction.
+Press **Alt+Enter** to correct the current run, for example “Use the existing parser in config.go.” Codex, Pi, Omp and Claude Code handle the input through their native interfaces. Answer any pending question or approval first. Moshpit adds the correction to the transcript when the harness confirms receipt. If confirmation fails, check the draft and the agent’s response before resending. Moshpit never automatically queues an unconfirmed correction.
 
 OpenCode, Hermes and Antigravity support queued follow-ups over ACP. Press **Esc** to cancel a running turn.
 
@@ -253,7 +263,9 @@ The CLI and the `pit mcp` stdio bridge use the same session permissions. An ordi
 | `Esc` in the composer | Clear the draft and suggestion when idle. During a run or a wait for children, cancel the run or wait and keep the draft. |
 | `Esc` in the conversation | Cancel the active turn or stop waiting for child results. |
 | `Ctrl+O` during an approval | Review the full request. Press `Esc` to go back. |
-| `Ctrl+Y` / `Ctrl+N` | Allow once or decline a pending request |
+| `Ctrl+Y` / `Ctrl+N` during an approval | Allow once or decline the tool request |
+| `Ctrl+O` while writing a draft | Open a pending question |
+| `Enter` / `Esc` in a question | Send the answer or skip the entire set |
 | `/new`, then `Enter` | Open the welcome screen for a new session |
 | `/copy`, then `Enter` | Copy the latest agent reply as Markdown |
 | `/chats`, then `Enter` | Focus the chat list and leave the current run going |
@@ -287,7 +299,7 @@ You can ask the agent to [delegate work](docs/mcp.md) when a check finds a probl
 /loop 5m Check CI. If a test fails, ask Codex to investigate and fix it. First check whether another session is already working on that failure.
 ```
 
-The sidebar shows ↻ while a loop is active. If the chat is busy or waiting for approval, Moshpit skips that interval. You can send other messages between checks without changing the recurring prompt.
+The sidebar shows ↻ while a loop is active. If the chat is busy or waiting for your input, Moshpit skips that interval. You can send other messages between checks without changing the recurring prompt.
 
 - `/stop` ends the loop, even between checks, and cancels any active turn in this chat. Other chats keep running. Use `Esc` to cancel just the current turn.
 - `/exit` detaches the UI and leaves the loop running. The loop ends if the harness returns an error during a check, you delete the chat, or the server stops. Loops don’t resume after a server restart.

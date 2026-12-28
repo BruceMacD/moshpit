@@ -19,6 +19,7 @@ const (
 	StartLoop       = "start-loop"
 	Cancel          = "cancel"
 	Decide          = "decide"
+	Respond         = "respond"
 	SetApprovalMode = "set-approval-mode"
 	SetModel        = "set-model"
 	Delete          = "delete"
@@ -36,6 +37,8 @@ const (
 type Command struct {
 	Kind                  string
 	ID, RunID, ApprovalID int
+	QuestionID            int           `json:",omitempty"`
+	Answers               []Answer      `json:",omitempty"`
 	LoopID                int           `json:",omitempty"`
 	QueuedID              int           `json:",omitempty"`
 	Interval              time.Duration `json:",omitempty"`

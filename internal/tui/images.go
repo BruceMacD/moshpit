@@ -178,8 +178,8 @@ func (m *model) finishImage(msg imageLoaded) tea.Cmd {
 
 func (m model) visibleLines() []transcriptLine {
 	lines := m.transcriptLines()
-	start := min(len(lines), m.scrollOffset())
-	return lines[start:min(len(lines), start+m.transcriptHeight())]
+	pos := m.scrollPosition()
+	return lines[min(pos.end, pos.offset):pos.end]
 }
 
 func (m *model) loadVisibleImage() tea.Cmd {

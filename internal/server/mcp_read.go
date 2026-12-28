@@ -34,7 +34,7 @@ func info(c *session.Chat) result {
 		"session_id": c.ID, "parent_id": c.ParentID, "run_id": c.RunID, "title": c.Title,
 		"harness": strings.ToLower(session.Agents[c.Agent].Name), "model": c.Model,
 		"project": c.ProjectPath, "directory": c.Directory(), "status": c.Status,
-		"approval_pending": c.Approval != nil, "queued": queued,
+		"approval_pending": c.Approval != nil, "question_pending": c.Question != nil, "queued": queued,
 	}
 }
 

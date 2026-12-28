@@ -14,8 +14,7 @@ import (
 // Search back from the viewport bottom, never into later messages.
 func (m model) lastCode() string {
 	lines := m.transcriptLines()
-	bottom := m.scrollOffset() + m.transcriptHeight() - 1
-	for i := min(bottom, len(lines)-1); i >= 0; i-- {
+	for i := m.scrollPosition().end - 1; i >= 0; i-- {
 		if block := lines[i].code; block != nil && block.source != "" {
 			return block.source
 		}
