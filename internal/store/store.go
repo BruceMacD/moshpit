@@ -329,8 +329,13 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO app_state(key, value) VALUES ('sidebar_width', ?), ('last_chat_id', ?), ('update_policies', ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, state.SidebarWidth, max(state.LastChatID, deletedID), string(policies)); err != nil {
+	fast, err := json.Marshal(state.FastDefaults)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO app_state(key, value) VALUES
+		('sidebar_width', ?), ('last_chat_id', ?), ('update_policies', ?), ('fast_defaults', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, state.SidebarWidth, max(state.LastChatID, deletedID), string(policies), string(fast)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -541,6 +546,22 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	}
 	if width > 0 {
 		state.SidebarWidth = width
+	}
+	var fast string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM app_state WHERE key = 'fast_defaults'`).Scan(&fast)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Before per-harness defaults, only chats recorded the choice.
+		// Chats are loaded in ID order, so the newest explicit speed wins.
+		for i := range state.Chats {
+			c := &state.Chats[i]
+			if c.ParentID == 0 && session.SupportsFastMode(c.Agent) && c.Speed != "" {
+				state.FastDefaults[c.Agent] = c.Speed == session.Fast
+			}
+		}
+	} else if err != nil {
+		return err
+	} else if err := json.Unmarshal([]byte(fast), &state.FastDefaults); err != nil {
+		return fmt.Errorf("load Fast defaults: %w", err)
 	}
 	var policies string
 	err = tx.QueryRowContext(ctx, `SELECT value FROM app_state WHERE key = 'update_policies'`).Scan(&policies)

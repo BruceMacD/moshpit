@@ -7,7 +7,7 @@ import (
 )
 
 func (m *model) modelSupportsFast(agent int, name string) bool {
-	return session.SupportsFastMode(agent) && m.installed[agent] &&
+	return session.SupportsFastMode(agent) && m.installed[agent] && m.catalog[agent] == catalogReady &&
 		slices.Contains(m.fastModels[agent], m.recentModel(agent, name))
 }
 
@@ -35,8 +35,8 @@ func (m *model) toggleFast() {
 }
 
 func (m *model) applyFastToggle(c *chat) {
-	if c.Speed == session.Fast || m.catalog[c.Agent] == catalogReady && m.modelSupportsFast(c.Agent, c.Model) {
-		m.queue(session.Command{Kind: session.ToggleFast, ID: c.ID, Model: c.Model})
+	if c.Speed == session.Fast || m.modelSupportsFast(c.Agent, c.Model) {
+		m.queue(session.Command{Kind: session.ToggleFast, ID: c.ID, Model: c.Model, RememberSpeed: true})
 		return
 	}
 	if c.ID != m.chat().ID || !m.editingDraft() {
@@ -55,6 +55,10 @@ func (m *model) applyFastToggle(c *chat) {
 }
 
 func (m *model) finishFastChecks(agent int) {
+	if m.form.waitingForFast && m.form.agent == agent {
+		m.form.creating, m.form.waitingForFast = false, false
+		m.confirmForm()
+	}
 	for id := range m.pendingFast {
 		if i := m.index(id); i >= 0 && m.chats[i].Agent == agent {
 			delete(m.pendingFast, id)

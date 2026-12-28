@@ -33,7 +33,7 @@ const (
 const recentLimit = 3
 
 func (m *model) openForm() {
-	m.form = sessionForm{open: true, recent: make([]combo, 0, recentLimit)}
+	m.form = sessionForm{open: true, recent: make([]combo, 0, recentLimit), fast: m.fastDefaults}
 	m.notice = ""
 	// Snapshot once so updates from other terminals don't move the selection.
 	f := &m.form
@@ -111,11 +111,12 @@ func (m *model) fastAvailable() bool {
 	return m.modelSupportsFast(m.form.agent, m.selectedModel())
 }
 
+func (m *model) fastSelected() bool {
+	return m.form.fast[m.form.agent] && m.fastAvailable()
+}
+
 func (m *model) selectRecent(i int) {
 	f := &m.form
-	if f.pairIndex(f.combo) != i {
-		f.fast = false
-	}
 	f.combo = f.recent[i]
 	m.requestFastModels()
 }
@@ -256,7 +257,7 @@ func (m *model) changeForm(direction int) {
 		f.thinking = wrapIndex(f.thinking+direction, len(session.ThinkingLevels[f.agent]))
 	case fastField:
 		if m.fastAvailable() {
-			f.fast = !f.fast
+			f.fast[f.agent] = !f.fast[f.agent]
 		}
 	case worktreeField:
 		f.worktree = !f.worktree
@@ -274,9 +275,6 @@ func (m *model) confirmForm() {
 		return
 	}
 	if f.previous != nil {
-		if f.agent != f.previous.agent || f.model != f.previous.model {
-			f.fast = false
-		}
 		if i := f.pairIndex(f.combo); i >= 0 {
 			f.recent[i] = f.combo
 		} else {
@@ -286,16 +284,22 @@ func (m *model) confirmForm() {
 		return
 	}
 	f.creating = true
+	// A recent model can be selected before the CLI reports its capabilities.
+	// Don't silently start at standard speed while checking a saved Fast choice.
+	if f.fast[f.agent] && m.catalog[f.agent] == catalogLoading {
+		f.waitingForFast = true
+		return
+	}
 	var speed session.Speed
 	if session.SupportsFastMode(f.agent) {
 		speed = session.Standard
-		if f.fast && m.fastAvailable() {
+		if m.fastSelected() {
 			speed = session.Fast
 		}
 	}
 	m.queue(session.Command{
 		Kind: session.Create, Agent: f.agent, Model: name, Thinking: f.thinkingLevel(), Speed: speed,
-		Path: m.projects[f.project].Path, Worktree: f.worktree,
+		Path: m.projects[f.project].Path, Worktree: f.worktree, RememberSpeed: m.fastAvailable(),
 	})
 }
 
@@ -712,7 +716,9 @@ func (m model) welcomeView(c *canvas) {
 	}
 	if f.creating {
 		label := "Creating session…"
-		if f.worktree {
+		if f.waitingForFast {
+			label = "Checking Fast mode…"
+		} else if f.worktree {
 			label = "Creating worktree…"
 		}
 		put(l.footer, label, "accent")
@@ -791,7 +797,7 @@ func (m *model) sessionOptions(c *canvas, l welcomeLayout) {
 			}
 			c.put(l.worktree, x, text, role, width, 0)
 		}
-		put(l.x, split, fastField, checkbox(f.fast && m.fastAvailable())+fittingHint(split-3, " Fast mode", " Fast"))
+		put(l.x, split, fastField, checkbox(m.fastSelected())+fittingHint(split-3, " Fast mode", " Fast"))
 		put(l.x+split, l.width-split, worktreeField, checkbox(f.worktree)+" Worktree")
 		return
 	}
@@ -809,8 +815,8 @@ func (m *model) sessionOptions(c *canvas, l welcomeLayout) {
 		c.put(l.fast, l.x+l.width-w, hint, "muted", w, 0)
 		return
 	}
-	check := checkbox(f.fast) + " Enable"
-	m.welcomeOption(c, l, l.fast, fastField, label, fittingHint(room, "Higher usage   "+check, check, checkbox(f.fast)))
+	box := checkbox(f.fast[f.agent])
+	m.welcomeOption(c, l, l.fast, fastField, label, fittingHint(room, "Higher usage   "+box+" Enable", box+" Enable", box))
 }
 
 const disabledApply = "[ Apply ]"

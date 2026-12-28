@@ -19,7 +19,7 @@ var slashCommands = []completion{
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
 	{"/approval", "Choose the approval mode for this chat"},
-	{"/fast", "Toggle Fast mode for this chat"},
+	{"/fast", "Toggle Fast mode and remember the choice"},
 	{"/usage", "Show token usage and cost for this chat"},
 	{"/loop", "Repeat a prompt, e.g. /loop 5m Check CI"},
 	{"/stop", "Stop the current run and loop"},

@@ -324,6 +324,48 @@ func TestModelChangeFollowsChatAcrossTurns(t *testing.T) {
 	}
 }
 
+func TestRememberFastPerHarness(t *testing.T) {
+	dir := t.TempDir()
+	s := start(t, dir, testRunner(nil))
+	a, b := s.attach(t, dir), s.attach(t, dir)
+	check := func(codex, claude bool) {
+		t.Helper()
+		want := [session.AgentCount]bool{session.Codex: codex, session.Claude: claude}
+		for _, client := range []*terminal{a, b} {
+			if got := client.expect(session.FastDefaults).FastDefaults; got != want {
+				t.Fatalf("got Fast defaults %v, want %v", got, want)
+			}
+		}
+	}
+	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Codex, Model: "gpt", Speed: session.Fast, RememberSpeed: true})
+	check(true, false)
+	c := a.expect(session.Created).Chat
+	b.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "opus", Speed: session.Fast, RememberSpeed: true})
+	check(true, true)
+	b.expect(session.Created)
+	a.send(session.Command{Kind: session.ToggleFast, ID: c.ID, Model: c.Model, RememberSpeed: true})
+	check(false, true)
+	if changed := a.expect(session.Changed).Chat; changed.Speed != session.Standard {
+		t.Fatal("turning off the Codex default did not update the chat")
+	}
+	// A forced fallback for an incompatible model isn't an opt-out.
+	b.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "slow", Speed: session.Standard})
+	b.expect(session.Deleted)
+	b.expect(session.Created)
+	a.send(session.Command{Kind: session.QuitAll})
+	a.expect(session.Stopped)
+	s.wait(t)
+	s = start(t, dir, testRunner(nil))
+	a, b = s.attach(t, dir), s.attach(t, dir)
+	if len(a.state.Chats) != 0 || a.state.FastDefaults != [session.AgentCount]bool{session.Claude: true} {
+		t.Fatalf("blank composers should save only the Fast choice: %+v", a.state)
+	}
+	// Unchecking the last enabled harness must also reach other terminals.
+	a.send(session.Command{Kind: session.Create, Path: dir, Agent: session.Claude, Model: "opus", Speed: session.Standard, RememberSpeed: true})
+	check(false, false)
+	a.expect(session.Created)
+}
+
 func TestToggleFastFollowsChatAcrossTurns(t *testing.T) {
 	dir := t.TempDir()
 	requests := make(chan harness.Request, 2)
