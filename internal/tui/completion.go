@@ -18,6 +18,7 @@ var slashCommands = []completion{
 	{"/copy", "Copy the latest reply as Markdown"},
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
+	{"/approval", "Choose the approval mode for this chat"},
 	{"/fast", "Toggle Fast mode for this chat"},
 	{"/usage", "Show token usage and cost for this chat"},
 	{"/loop", "Repeat a prompt, e.g. /loop 5m Check CI"},
@@ -59,12 +60,15 @@ func loopArgs(draft string) (interval time.Duration, start int, err error) {
 	return interval, len(draft) - len(strings.TrimLeftFunc(args[end:], unicode.IsSpace)), nil
 }
 
-func (c *chat) slashCommand() string {
+func (c *chat) slashCommand() (command, arg string) {
 	draft := strings.TrimSpace(c.Draft)
-	if c.localCommand(draft) {
-		return draft
+	if rest, ok := strings.CutPrefix(draft, "/approval"); ok && strings.IndexFunc(rest, unicode.IsSpace) == 0 {
+		return "/approval", strings.TrimSpace(rest)
 	}
-	return ""
+	if c.localCommand(draft) {
+		return draft, ""
+	}
+	return "", ""
 }
 
 func (c *chat) localCommand(value string) bool {
@@ -101,6 +105,7 @@ type completionMenu struct {
 	matches              []completion
 	selected             int
 	slash                bool
+	approvals            []approvalOption
 	pinStart, localCount int
 
 	query           string
@@ -181,7 +186,7 @@ func (m *model) receiveCommands(e session.Event) {
 	if p := m.waitingSlash; p != nil && p.id == e.ID {
 		s, m.waitingSlash = p, nil
 	}
-	if s == nil || !s.slash || s.id != e.ID {
+	if s == nil || !s.slash || s.approvals != nil || s.id != e.ID {
 		return
 	}
 	c := m.chat()
@@ -252,7 +257,9 @@ func (m *model) handleCompletionKey(key string) bool {
 	case "down":
 		s.move(1)
 	case "tab", "enter":
-		if s.loading {
+		if key == "tab" && s.approvals != nil {
+			s.move(1)
+		} else if s.loading {
 			s.accept = true
 		} else {
 			m.insertCompletion(s.selected)
@@ -265,6 +272,11 @@ func (m *model) handleCompletionKey(key string) bool {
 
 func (m *model) insertCompletion(index int) {
 	s, c := m.completion, m.chat()
+	if s.approvals != nil {
+		m.setApprovalMode(s.approvals[index].mode)
+		m.completion = nil
+		return
+	}
 	after := c.Draft[s.end:]
 	value := s.matches[index].value
 	if !s.slash && after == "" {
@@ -291,7 +303,7 @@ func (m model) completionLayout() pickerLayout {
 	above, below := top-m.transcriptTop(), m.paneBottom()-bottom+1
 	rows := min(len(s.matches), max(0, above, below))
 	if s.slash {
-		rows = min(11, rows)
+		rows = min(len(slashCommands)+1, rows)
 	} else {
 		rows = min(6, rows)
 	}
@@ -310,10 +322,16 @@ func (m model) completionView(c *canvas) {
 	for _, item := range visible {
 		nameWidth = max(nameWidth, 2+ansi.StringWidth(item.value))
 	}
+	if s.approvals != nil {
+		nameWidth += 2 // Allow for the check mark on the current mode.
+	}
 	for i, item := range visible {
 		row, prefix, role := c.on(inputBG), "  ", "text"
 		if l.first+i == s.selected {
 			row, prefix, role = c.on(selectionBG), "› ", "accent"
+		}
+		if s.approvals != nil && s.approvals[l.first+i].mode == m.chat().ApprovalMode {
+			item.value += " ✓"
 		}
 		row.put(l.y+i, l.x, fit(prefix+item.value, l.width, true), role, l.width, 0)
 		x, w := l.x+nameWidth+2, l.width-nameWidth-2

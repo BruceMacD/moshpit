@@ -21,7 +21,7 @@ func TestSlashCompletion(t *testing.T) {
 	}
 	l := m.completionLayout()
 	rows := plainRows(m)
-	commands := []string{"› /new", "/copy", "/chats", "/model", "/fast", "/usage", "/loop", "/stop", "/exit", "/quit-all", "/1"}
+	commands := []string{"› /new", "/copy", "/chats", "/model", "/approval", "/fast", "/usage", "/loop", "/stop", "/exit", "/quit-all", "/1"}
 	if l.rows != len(commands) || !strings.Contains(rows[l.y], "Start a new session") {
 		t.Fatalf("unexpected command menu:\n%s", strings.Join(rows, "\n"))
 	}
@@ -119,7 +119,7 @@ func TestSlashCompletionClickAndDismiss(t *testing.T) {
 }
 
 func TestSlashCompletionLeavesPromptsAlone(t *testing.T) {
-	for _, draft := range []string{"see /new", "see\n/co", "/tmp/example.png", "/new/path", "/copy example", "/unknown", "/loop/path", "/loopback 5m", "/1/logs", "/1 note", "/1abc", "use /1"} {
+	for _, draft := range []string{"see /new", "see\n/co", "/tmp/example.png", "/new/path", "/copy example", "/unknown", "/loop/path", "/loopback 5m", "/approval/file", "see /approval ask", "/1/logs", "/1 note", "/1abc", "use /1"} {
 		m := testModel()
 		m.selected = 1
 		m.openSelectedChat()
@@ -170,6 +170,7 @@ func TestHarnessSlashCompletion(t *testing.T) {
 		{Name: "compact", Description: "Summarize history"},
 		{Name: "model", Description: "Shadow local command"},
 		{Name: "fast", Description: "Shadow Fast mode"},
+		{Name: "approval", Description: "Shadow approval mode"},
 		{Name: "new"},
 	}})
 	s := m.completion
