@@ -307,6 +307,10 @@ func (m *model) apply(e session.Event) {
 			return
 		}
 		switch e.Failed.Kind {
+		case session.SetApprovalMode:
+			if h := m.approvalHint; h != nil && h.chatID == e.Failed.ID && h.requested == e.Failed.ApprovalMode {
+				m.approvalHint = nil
+			}
 		case session.Respond:
 			if d := m.questions[e.Failed.ID]; d != nil && d.ID == e.Failed.QuestionID {
 				d.sent, d.notice = false, e.Notice
@@ -435,6 +439,9 @@ func (m *model) apply(e session.Event) {
 		c.Append(delta...)
 		m.chats[i] = localChat(c, &old)
 		m.syncQuestion(c)
+		if h := m.approvalHint; h != nil && h.chatID == c.ID && h.requested == c.ApprovalMode {
+			h.pending = false
+		}
 		if old.Model != c.Model || old.Speed != c.Speed {
 			delete(m.pendingFast, c.ID)
 		}

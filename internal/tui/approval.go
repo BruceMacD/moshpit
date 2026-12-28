@@ -9,6 +9,89 @@ import (
 	"moshpit/internal/session"
 )
 
+// Each Shift+Tab owns its timer. Several key presses may arrive before
+// the server confirms the first one, so cycle from the latest request.
+type approvalHint struct {
+	chatID    int
+	requested session.ApprovalMode
+	pending   bool
+}
+
+func (m model) selectedApprovalMode() session.ApprovalMode {
+	c := m.chat()
+	if h := m.approvalHint; h != nil && h.chatID == c.ID && h.pending {
+		return h.requested
+	}
+	return c.ApprovalMode
+}
+
+type approvalOption struct {
+	mode session.ApprovalMode
+	arg  string
+}
+
+func approvalOptions(agent int) []approvalOption {
+	options := []approvalOption{{session.NoApprovals, "none"}, {session.Ask, "ask"}}
+	if session.SupportsAutoReview(agent) {
+		options = append(options, approvalOption{session.AutoReview, "auto"})
+	}
+	return options
+}
+
+func (m *model) setApprovalMode(mode session.ApprovalMode) {
+	m.notice, m.approvalHint = "", nil
+	m.queue(session.Command{Kind: session.SetApprovalMode, ID: m.chat().ID, ApprovalMode: mode})
+}
+
+// /approval opens a local picker. An explicit mode skips the picker.
+func (m *model) chooseApproval(arg string) bool {
+	c := m.chat()
+	m.approvalHint = nil
+	m.dismissReply()
+	if arg != "" {
+		mode, ok := c.parseApprovalMode(arg)
+		if ok {
+			m.setApprovalMode(mode)
+		}
+		return ok
+	}
+	options := approvalOptions(c.Agent)
+	s := &completionMenu{id: c.ID, slash: true, approvals: options, localCount: len(options)}
+	for i, option := range options {
+		if option.mode == c.ApprovalMode {
+			s.selected = i
+		}
+		s.matches = append(s.matches, completion{reviewMode(option.mode), "/approval " + option.arg})
+	}
+	m.completion = s
+	return true
+}
+
+func (c *chat) parseApprovalMode(arg string) (session.ApprovalMode, bool) {
+	for _, option := range approvalOptions(c.Agent) {
+		if strings.EqualFold(arg, option.arg) {
+			return option.mode, true
+		}
+	}
+	return 0, false
+}
+
+func (c *chat) approvalCommandHint(arg string, width int) string {
+	if arg == "" {
+		return fittingHint(width, "Enter Choose approval mode", "Enter Approval mode", "↵ Approval")
+	}
+	if _, ok := c.parseApprovalMode(arg); ok {
+		if c.Status == "working" {
+			return fittingHint(width, "Enter Apply to next turn", "↵ Apply next turn", "↵ Apply")
+		}
+		return fittingHint(width, "Enter Apply approval mode", "Enter Apply", "↵ Apply")
+	}
+	if session.SupportsAutoReview(c.Agent) {
+		return fittingHint(width, "Use /approval ask, auto or none", "Use ask, auto or none", "ask / auto / none")
+	}
+	return fittingHint(width, "Use /approval ask or none", "Use ask or none", "ask / none")
+}
+
 // Keep the inspection position local to this client and this approval. It
 // must not move the shared transcript or replace the user's draft.
 type approvalReview struct {

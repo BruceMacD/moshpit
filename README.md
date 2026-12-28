@@ -120,13 +120,15 @@ Moshpit checks in the background about every six hours. It uses the Homebrew, np
 
 ## Tool approvals
 
-New chats on every harness start in **No approvals**, including child sessions created through MCP. Agents can run commands and edit files without asking you. Press `Shift+Tab` once before sending your first prompt to switch to **Ask**. The footer shows the mode, and each chat keeps its setting across terminals and restarts.
+New chats on every harness start in **No approvals**, including child sessions created through MCP. Agents can run commands and edit files without asking you. Press `Shift+Tab` once before sending your first prompt to switch to **Ask**. Each press cycles the mode and shows it in the footer for five seconds. Each chat keeps its setting across terminals and restarts.
+
+Type `/approval` and press `Enter` to see the available modes. A check mark shows the current choice. Tap a mode or use the arrow keys and `Enter` to apply it. Press `Esc` to cancel. You can also enter `/approval ask`, `/approval none` or, on Claude Code and Codex, `/approval auto`.
 
 - **No approvals** uses Claude Code’s `bypassPermissions`, Codex’s `never` approval policy, Omp’s `--auto-approve` and Antigravity’s `--dangerously-skip-permissions`. Codex keeps its configured sandbox, so restricted actions can still fail. Moshpit accepts Pi and Omp extension confirmations and grants one-time tool requests from OpenCode, Hermes and Antigravity.
 - **Ask** forwards the harness’s approval requests to you. Tools it already permits can run without a prompt. Omp keeps its configured [`tools.approvalMode`](https://github.com/can1357/oh-my-pi/blob/main/docs/approval-mode.md). With Omp’s default `yolo`, you may see no prompts at all.
 - **Auto** is available for [Claude Code](https://code.claude.com/docs/en/permission-modes) and [Codex](https://developers.openai.com/codex/agent-approvals-security/). Their automatic reviewers can allow an eligible request, deny it or ask you.
 
-During a run, `Shift+Tab` sets the mode for the next turn. For example, **Ask → Auto next** means the current turn still uses Ask. Changing modes leaves pending requests unanswered.
+During a run, both `Shift+Tab` and `/approval` set the mode for the next turn. For example, **Ask → Auto next** means the current turn still uses Ask. Changing modes leaves pending requests unanswered.
 
 Moshpit previews the requested action, the agent’s reason and the working directory when available. For a long command, press `Ctrl+O` to inspect the full request. Scroll with the arrow keys, Page Up, Page Down or the mouse wheel. `Esc` returns to your draft without answering.
 
@@ -270,6 +272,7 @@ The CLI and the `pit mcp` stdio bridge use the same session permissions. An ordi
 | `/copy`, then `Enter` | Copy the latest agent reply as Markdown |
 | `/chats`, then `Enter` | Focus the chat list and leave the current run going |
 | `/model`, then `Enter` | Search the current harness’s models. Press `Enter` to select one for this chat’s next turn or `Esc` to keep the current model. |
+| `/approval`, then `Enter` | View or change [tool approvals](#tool-approvals) for this chat. |
 | `/fast`, then `Enter` | Toggle Fast mode for this chat on supported Claude and Codex models. |
 | `/usage`, then `Enter` | Show token counts, context usage and estimated cost for this chat when available |
 | `/loop 5m Check CI`, then `Enter` | Run a prompt now and repeat it every five minutes |

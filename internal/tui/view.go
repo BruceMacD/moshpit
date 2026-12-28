@@ -1100,15 +1100,19 @@ func reviewMode(mode session.ApprovalMode) string {
 }
 
 func (m model) reviewLabel() string {
-	if (m.focus != focusComposer && m.focus != focusChat) || m.dialogOpen() {
+	if m.approvalHint == nil || (m.focus != focusComposer && m.focus != focusChat) || m.dialogOpen() {
 		return ""
 	}
 	if s := m.completion; s != nil && (s.loading || len(s.matches) > 0) {
 		return ""
 	}
 	c := m.chat()
-	mode := reviewMode(c.ApprovalMode)
-	if c.Status == "working" && c.RunApprovalMode != c.ApprovalMode {
+	if m.approvalHint.chatID != c.ID {
+		return ""
+	}
+	selected := m.selectedApprovalMode()
+	mode := reviewMode(selected)
+	if c.Status == "working" && c.RunApprovalMode != selected {
 		if m.narrow() {
 			return mode + " next"
 		}
@@ -1230,8 +1234,10 @@ func (m model) statusBar(c *canvas) rect {
 		if m.pendingFast[m.chat().ID] {
 			hint = "Checking Fast mode…"
 		}
-		if cmd := m.chat().slashCommand(); cmd == "/loop" {
+		if cmd, arg := m.chat().slashCommand(); cmd == "/loop" {
 			hint = fittingHint(available, loopUsage, "/loop 5m Check CI", "/loop 5m …")
+		} else if cmd == "/approval" {
+			hint = m.chat().approvalCommandHint(arg, available)
 		} else if cmd == "/fast" {
 			switch {
 			case m.pendingFast[m.chat().ID]:
@@ -1255,7 +1261,9 @@ func (m model) statusBar(c *canvas) rect {
 		hint = "Loading " + session.Agents[m.chat().Agent].Name + " commands…"
 	}
 	if s := m.completion; s != nil {
-		if s.loading {
+		if s.approvals != nil {
+			hint = fittingHint(width, "↑↓ Move   Enter Apply   Esc Cancel", "↵ Apply  Esc Cancel", "↵ Apply")
+		} else if s.loading {
 			hint = "Loading skills…"
 		} else if len(s.matches) > 0 {
 			count := fmt.Sprintf("%d/%d  ", s.selected+1, len(s.matches))
@@ -1280,7 +1288,11 @@ func (m model) statusBar(c *canvas) rect {
 		mode = ""
 	}
 	if mode != "" {
-		hint = fittingHint(room, mode+" (Shift+Tab)   "+hint, mode+"  "+hint, hint)
+		fallback := mode
+		if m.chat().Approval != nil {
+			fallback = hint
+		}
+		hint = fittingHint(room, mode+" (Shift+Tab)   "+hint, mode+"  "+hint, fallback)
 	}
 	hintWidth := min(width, runewidth.StringWidth(hint))
 	labelWidth := max(0, width-hintWidth-1)
@@ -1481,6 +1493,7 @@ var helpEntries = []helpEntry{
 	{"/copy", "Copy the latest agent reply as Markdown"},
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
+	{"/approval", "Choose the approval mode for this chat"},
 	{"/fast", "Toggle Fast mode for Claude or Codex"},
 	{"/usage", "Show token usage and cost for this chat"},
 	{"/loop 5m <prompt>", "Repeat a prompt every 5 minutes"},

@@ -84,6 +84,7 @@ type model struct {
 	waitingSlash      *completionMenu
 	commands          map[int]commandCatalog
 	review            *approvalReview
+	approvalHint      *approvalHint
 	questions         map[int]*questionForm
 	showHelp          bool
 	helpScroll        int
@@ -325,8 +326,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
+		previous := m.approvalHint
 		if m.handleKey(msg) {
 			return m, tea.Quit
+		}
+		if hint := m.approvalHint; hint != nil && hint != previous {
+			cmd = tea.Tick(5*time.Second, func(time.Time) tea.Msg { return hint })
+		}
+	case *approvalHint:
+		if m.approvalHint == msg {
+			m.approvalHint = nil
 		}
 	case glowTick:
 		if m.glow == msg.glow {
@@ -416,6 +425,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.completion, m.waitingSlash = nil, nil
 	}
 	leftComposer := m.focus == focusSidebar || m.focus == focusSearch || len(m.chats) == 0 || m.chat().ID != before.id
+	if leftComposer {
+		m.approvalHint = nil
+	}
 	if wasEditing && before.id != 0 && leftComposer {
 		if i := m.index(before.id); i >= 0 && m.hiddenChat(&m.chats[i]) {
 			m.queue(session.Command{Kind: session.Discard, ID: before.id})
@@ -528,8 +540,9 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	}
 	if (m.focus == focusComposer || m.focus == focusChat) && key.String() == "shift+tab" {
 		c := m.chat()
-		m.notice = ""
-		m.queue(session.Command{Kind: session.SetApprovalMode, ID: c.ID, ApprovalMode: c.ApprovalMode.Next(c.Agent)})
+		mode := m.selectedApprovalMode().Next(c.Agent)
+		m.setApprovalMode(mode)
+		m.approvalHint = &approvalHint{chatID: c.ID, requested: mode, pending: true}
 		return false
 	}
 	if m.focus == focusComposer {
@@ -654,9 +667,12 @@ func (m *model) dismissReply() {
 
 func (m *model) handleSlashCommand(before preferences) (bool, tea.Cmd) {
 	c := m.chat()
-	command := c.slashCommand()
+	command, arg := c.slashCommand()
 	if command == "" || command == "/loop" {
 		return false, nil
+	}
+	if command == "/approval" && !m.chooseApproval(arg) {
+		return true, nil // Leave an invalid mode in place for editing.
 	}
 	c.Draft, c.Cursor, c.Attachments = "", 0, nil
 	m.notice = ""
@@ -859,6 +875,7 @@ func (m *model) send(steer bool) {
 		return
 	}
 	if steer {
+		command, _ := c.slashCommand()
 		switch {
 		case c.Status != "working":
 			m.notice = "No active run to steer"
@@ -875,7 +892,7 @@ func (m *model) send(steer bool) {
 		case c.Steering:
 			m.notice = "Waiting for steering confirmation"
 			return
-		case cmd.Kind != session.Prompt || c.slashCommand() != "":
+		case cmd.Kind != session.Prompt || command != "":
 			m.notice = "Use Enter for commands"
 			return
 		}

@@ -328,8 +328,8 @@ func TestNoApprovalsShortcut(t *testing.T) {
 		for _, width := range []int{24, 49, 120} {
 			resizedModel := resized(m, width, 23)
 			row := plainRows(resizedModel)[resizedModel.statusY()]
-			if !strings.Contains(row, "No approvals") || !strings.Contains(row, "Tab") {
-				t.Fatalf("missing %s approval setting or shortcut at %d columns: %s", agent.Name, width, row)
+			if strings.Contains(row, "No approvals") || strings.Contains(row, "Shift+Tab") || !strings.Contains(row, "Tab") {
+				t.Fatalf("unexpected default %s footer at %d columns: %s", agent.Name, width, row)
 			}
 		}
 		press(&m, "shift+tab")
@@ -346,10 +346,13 @@ func TestShiftTabSwitchesReviewForOneChat(t *testing.T) {
 	c.Status = "ready"
 	c.insert("keep me")
 	footer := func() string { return plainRows(m)[m.statusY()] }
-	if !strings.Contains(footer(), "Ask (Shift+Tab)") {
-		t.Fatalf("missing Ask shortcut: %s", footer())
+	if strings.Contains(footer(), "Ask") || strings.Contains(footer(), "Shift+Tab") {
+		t.Fatalf("approval mode visible before Shift+Tab: %s", footer())
 	}
-	press(&m, "shift+tab")
+	if press(&m, "shift+tab") == nil || m.approvalHint == nil {
+		t.Fatal("missing approval hint or expiry timer")
+	}
+	first := m.approvalHint
 	if len(m.outbox) != 1 || !sent(m, session.SetApprovalMode, c.ID) || m.outbox[0].ApprovalMode != session.AutoReview {
 		t.Fatalf("expected Auto request, got %+v", m.outbox)
 	}
@@ -368,6 +371,21 @@ func TestShiftTabSwitchesReviewForOneChat(t *testing.T) {
 	press(&m, "shift+tab")
 	if len(m.outbox) != 2 || m.outbox[1].Kind != session.SetApprovalMode || m.outbox[1].ApprovalMode != session.NoApprovals {
 		t.Fatalf("expected No approvals request, got %+v", m.outbox)
+	}
+	second := m.approvalHint
+	changed = session.Chat(*c)
+	changed.ApprovalMode, changed.Messages = session.NoApprovals, nil
+	m.apply(session.Event{Kind: session.Changed, Chat: &changed})
+	next, _ := m.Update(first)
+	m = next.(model)
+	if !strings.Contains(footer(), "Ask → No approvals next") {
+		t.Fatalf("old timer hid a newer selection: %s", footer())
+	}
+	next, _ = m.Update(second)
+	m = next.(model)
+	if strings.Contains(footer(), "No approvals") || !strings.Contains(footer(), "Ctrl+N Deny") ||
+		c.ApprovalMode != session.NoApprovals || c.Approval == nil || len(m.outbox) != 2 {
+		t.Fatalf("expiry should only hide the mode: %s", footer())
 	}
 }
 
