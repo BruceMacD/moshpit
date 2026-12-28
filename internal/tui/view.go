@@ -772,9 +772,16 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 		project = fit(project, room, true)
 		modelWidth -= ansi.StringWidth(project) + 2
 	}
-	if markWidth+ansi.StringWidth(modelLabel) > modelWidth {
+	room := modelWidth - markWidth
+	speed := ""
+	if chat.Speed == session.Fast {
+		speed = fittingHint(room-ansi.StringWidth(modelName), " · Fast", " Fast", " ↯")
+		room -= ansi.StringWidth(speed)
+	}
+	if ansi.StringWidth(modelLabel) > room {
 		modelLabel = modelName
 	}
+	modelLabel = fit(modelLabel, room, true) + speed
 	if m.narrow() {
 		modelWidth = min(modelWidth, markWidth+ansi.StringWidth(modelLabel))
 		modelX = right - modelWidth
@@ -790,7 +797,7 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	if modelWidth > markWidth {
 		c.put(modelY, modelX, agent.Mark, "agent", markWidth, chat.Agent)
 		c.agentIcon(modelY, modelX)
-		c.put(modelY, modelX+markWidth, fit(modelLabel, modelWidth-markWidth, true), "metadata", modelWidth-markWidth, 0)
+		c.put(modelY, modelX+markWidth, modelLabel, "metadata", modelWidth-markWidth, 0)
 	}
 }
 
@@ -1220,8 +1227,20 @@ func (m model) statusBar(c *canvas) rect {
 		hint = fittingHint(available, "→ Accept   Esc Clear   Tab Chats", "→ Accept   Tab Chats", "→ Accept")
 	}
 	if m.focus == focusComposer && m.completion == nil {
+		if m.pendingFast[m.chat().ID] {
+			hint = "Checking Fast mode…"
+		}
 		if cmd := m.chat().slashCommand(); cmd == "/loop" {
 			hint = fittingHint(available, loopUsage, "/loop 5m Check CI", "/loop 5m …")
+		} else if cmd == "/fast" {
+			switch {
+			case m.pendingFast[m.chat().ID]:
+				hint = "Enter Cancel /fast"
+			case m.chat().Speed == session.Fast:
+				hint = fittingHint(available, "Enter Disable Fast mode", "Enter Fast off", "Fast off")
+			default:
+				hint = fittingHint(available, "Enter Enable Fast mode · Higher usage", "Enter Fast on", "Fast on")
+			}
 		} else if isPinCommand(cmd) {
 			if i := m.pinIndex(cmd[1:]); i >= 0 {
 				hint = fit("Enter Open "+m.chats[i].Title, available, true)
@@ -1436,7 +1455,7 @@ var helpEntries = []helpEntry{
 	{"n (sidebar)", "New chat"}, {"N", "Unread chats"}, {"u", "Harness updates"},
 	{"Tab (new chat)", "Next setting"}, {"← / →", "Change setting"},
 	{"Enter (row)", "Next setting, then Apply or Start"},
-	{"Space (setting)", "Open choices or toggle worktree"}, {"Enter (Start)", "Start session"},
+	{"Space (setting)", "Open choices or toggle Fast / Worktree"}, {"Enter (Start)", "Start session"},
 	{"+ (new chat)", "Set harness, model and thinking level"},
 	{"Type or /", "Search models in Moshpit / Harness"},
 	{"Esc (new chat)", "Back to chats"},
@@ -1462,6 +1481,7 @@ var helpEntries = []helpEntry{
 	{"/copy", "Copy the latest agent reply as Markdown"},
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
+	{"/fast", "Toggle Fast mode for Claude or Codex"},
 	{"/usage", "Show token usage and cost for this chat"},
 	{"/loop 5m <prompt>", "Repeat a prompt every 5 minutes"},
 	{"/stop", "Stop the current run and loop"},

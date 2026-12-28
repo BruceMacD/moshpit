@@ -154,7 +154,11 @@ func (m *model) choose(index int) {
 		if m.form.chatID != 0 {
 			name := m.selectedModel()
 			if name != m.chat().Model {
-				m.queue(session.Command{Kind: session.SetModel, ID: m.form.chatID, Agent: m.form.agent, Model: name})
+				cmd := session.Command{Kind: session.SetModel, ID: m.form.chatID, Agent: m.form.agent, Model: name}
+				if m.chat().Speed == session.Fast && !m.fastAvailable() {
+					cmd.Speed = session.Standard
+				}
+				m.queue(cmd)
 			}
 		} else if m.form.picking {
 			m.fitModels()
@@ -456,6 +460,9 @@ func (m model) pickerView(c *canvas) {
 			}
 			if f.chatID != 0 && id == m.recentModel(f.agent, m.chat().Model) && ansi.StringWidth(label)+12 <= width {
 				label += " (current)"
+			}
+			if slices.Contains(m.fastModels[f.agent], id) && len(m.fastModels[f.agent]) < len(m.models[f.agent]) {
+				label += fittingHint(width-2-ansi.StringWidth(label), " · Fast available", " · Fast", "")
 			}
 		}
 		prefix, role := "  ", "text"

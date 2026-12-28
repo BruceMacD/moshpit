@@ -186,6 +186,8 @@ func (s *Store) migrate(ctx context.Context) error {
 		ALTER TABLE chats RENAME COLUMN auto_review TO approval_mode;
 	`, `
 		ALTER TABLE chats ADD COLUMN usage BLOB;
+	`, `
+		ALTER TABLE chats ADD COLUMN speed TEXT NOT NULL DEFAULT '';
 	`}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -250,15 +252,15 @@ func (s *Store) Save(ctx context.Context, state *session.State, deletedID int) e
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chats(
 			id, title, agent, model, worktree, status, draft, cursor, scroll, project, project_path,
-			pinned, unread, run_id, session_id, thinking, parent_id, approval_mode, updated_at, last_used_ns, usage
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pinned, unread, run_id, session_id, thinking, speed, parent_id, approval_mode, updated_at, last_used_ns, usage
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent=excluded.agent, model=excluded.model,
 			worktree=excluded.worktree, status=excluded.status, draft=excluded.draft, cursor=excluded.cursor,
 			scroll=excluded.scroll, pinned=excluded.pinned, unread=excluded.unread, run_id=excluded.run_id,
-			session_id=excluded.session_id, thinking=excluded.thinking, approval_mode=excluded.approval_mode,
+			session_id=excluded.session_id, thinking=excluded.thinking, speed=excluded.speed, approval_mode=excluded.approval_mode,
 			updated_at=excluded.updated_at, last_used_ns=excluded.last_used_ns, usage=excluded.usage`,
 			c.ID, c.Title, c.Agent, c.Model, c.Worktree, c.Status, c.Draft, c.Cursor, c.Scroll, c.Project, c.ProjectPath,
-			c.PinNumber, c.Unread, c.RunID, c.SessionID, c.Thinking, c.ParentID, c.ApprovalMode, now, lastUsed, usage); err != nil {
+			c.PinNumber, c.Unread, c.RunID, c.SessionID, c.Thinking, c.Speed, c.ParentID, c.ApprovalMode, now, lastUsed, usage); err != nil {
 			return fmt.Errorf("save chat %q: %w", c.Title, err)
 		}
 		saved := s.saved[c.ID]
@@ -403,7 +405,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 	// Older versions changed updated_at on every checkpoint. For those
 	// chats, use the latest prompt or the creation time of an unsent draft.
 	rows, err := tx.QueryContext(ctx, `SELECT id, title, agent, model, worktree,
-		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, parent_id, approval_mode, a.content, q.content, chats.usage,
+		status, draft, cursor, scroll, project, project_path, pinned, unread, run_id, session_id, thinking, speed, parent_id, approval_mode, a.content, q.content, chats.usage,
 		COALESCE(last_used_ns,
 			(SELECT unixepoch(created_at) * 1000000000 FROM messages WHERE chat_id = chats.id AND role = 'user' ORDER BY position DESC LIMIT 1),
 			CASE WHEN run_id = 0 AND session_id = '' AND trim(draft) != '' THEN unixepoch(chats.created_at) * 1000000000 END)
@@ -419,7 +421,7 @@ func load(ctx context.Context, tx *sql.Tx, state *session.State) error {
 		var lastUsed sql.NullInt64
 		if err := rows.Scan(&chat.ID, &chat.Title, &chat.Agent, &chat.Model, &chat.Worktree,
 			&chat.Status, &chat.Draft, &chat.Cursor, &chat.Scroll,
-			&chat.Project, &chat.ProjectPath, &chat.PinNumber, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.ParentID, &chat.ApprovalMode, &attachments, &mailbox, &usage, &lastUsed); err != nil {
+			&chat.Project, &chat.ProjectPath, &chat.PinNumber, &chat.Unread, &chat.RunID, &chat.SessionID, &chat.Thinking, &chat.Speed, &chat.ParentID, &chat.ApprovalMode, &attachments, &mailbox, &usage, &lastUsed); err != nil {
 			return err
 		}
 		if usage != nil {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -17,11 +18,24 @@ var slashCommands = []completion{
 	{"/copy", "Copy the latest reply as Markdown"},
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
+	{"/fast", "Toggle Fast mode for this chat"},
 	{"/usage", "Show token usage and cost for this chat"},
 	{"/loop", "Repeat a prompt, e.g. /loop 5m Check CI"},
 	{"/stop", "Stop the current run and loop"},
 	{"/exit", "Detach this UI and keep agents running"},
 	{"/quit-all", "Stop all agents and close Moshpit"},
+}
+
+// Leave a harness's own /fast command available outside Claude and Codex.
+var slashCommandsWithoutFast = slices.DeleteFunc(slices.Clone(slashCommands), func(cmd completion) bool {
+	return cmd.value == "/fast"
+})
+
+func (c *chat) localCommands() []completion {
+	if session.SupportsFastMode(c.Agent) {
+		return slashCommands
+	}
+	return slashCommandsWithoutFast
 }
 
 const loopUsage = "/loop <interval> <prompt>  ·  /loop 5m Check CI"
@@ -47,17 +61,17 @@ func loopArgs(draft string) (interval time.Duration, start int, err error) {
 
 func (c *chat) slashCommand() string {
 	draft := strings.TrimSpace(c.Draft)
-	if localCommand(draft) {
+	if c.localCommand(draft) {
 		return draft
 	}
 	return ""
 }
 
-func localCommand(value string) bool {
+func (c *chat) localCommand(value string) bool {
 	if isPinCommand(value) {
 		return true
 	}
-	for _, cmd := range slashCommands {
+	for _, cmd := range c.localCommands() {
 		if value == cmd.value {
 			return true
 		}
@@ -83,11 +97,11 @@ func (m *model) chatCommands(id int) commandCatalog {
 }
 
 type completionMenu struct {
-	id, start, end int
-	matches        []completion
-	selected       int
-	slash          bool
-	localCount     int
+	id, start, end       int
+	matches              []completion
+	selected             int
+	slash                bool
+	pinStart, localCount int
 
 	query           string
 	loading, accept bool
@@ -107,10 +121,11 @@ func (m *model) slashMenu() *completionMenu {
 		return nil
 	}
 	s := &completionMenu{id: c.ID, start: c.Cursor - len(q), end: c.Cursor, slash: true, query: q}
-	if !s.matchCommands(slashCommands) {
+	if !s.matchCommands(c.localCommands()) {
 		return nil
 	}
 	if q == "/" {
+		s.pinStart = len(s.matches)
 		s.matches = append(s.matches, m.pinCommands()...)
 	}
 	s.localCount = len(s.matches)
@@ -147,11 +162,12 @@ func (s *completionMenu) matchCommands(commands []completion) bool {
 
 func (m *model) receiveCommands(e session.Event) {
 	catalog, ok := m.commands[e.ID]
-	if !ok || !catalog.expires.IsZero() {
+	i := m.index(e.ID)
+	if !ok || !catalog.expires.IsZero() || i < 0 {
 		return
 	}
 	for _, cmd := range e.Commands {
-		if value := "/" + cmd.Name; !localCommand(value) {
+		if value := "/" + cmd.Name; !m.chats[i].localCommand(value) {
 			catalog.entries = append(catalog.entries, completion{value, cmd.Description})
 		}
 	}
@@ -275,7 +291,7 @@ func (m model) completionLayout() pickerLayout {
 	above, below := top-m.transcriptTop(), m.paneBottom()-bottom+1
 	rows := min(len(s.matches), max(0, above, below))
 	if s.slash {
-		rows = min(10, rows)
+		rows = min(11, rows)
 	} else {
 		rows = min(6, rows)
 	}

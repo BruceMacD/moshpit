@@ -72,7 +72,11 @@ func invoke(t *testing.T, client *mcp.ClientSession, tool string, args result, w
 func TestSessionTools(t *testing.T) {
 	dir := t.TempDir()
 	// No provider login or API call is needed.
-	if err := os.Symlink("/usr/bin/true", filepath.Join(dir, "claude")); err != nil {
+	const models = `#!/bin/sh
+read -r init
+echo '{"type":"control_response","response":{"request_id":"moshpit-models","subtype":"success","response":{"models":[{"value":"Sonnet"},{"value":"Opus","supportsFastMode":true}]}}}'
+`
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(models), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -80,6 +84,9 @@ func TestSessionTools(t *testing.T) {
 	runner := testRunner(func(ctx context.Context, r harness.Request, emit func(harness.Event)) error {
 		switch {
 		case strings.HasSuffix(r.Prompt, "host"):
+			if r.Agent == session.Claude && r.Speed != session.Fast {
+				t.Errorf("child speed = %q, want fast", r.Speed)
+			}
 			if r.ApprovalMode != session.NoApprovals || !r.Approve(session.Approval{Text: "Edit"}) {
 				t.Errorf("expected No approvals on the first turn of the %s session", session.Agents[r.Agent].Name)
 			}
@@ -141,7 +148,7 @@ func TestSessionTools(t *testing.T) {
 	if got := call("list_harnesses", result{}); len(got["harnesses"].([]any)) == 0 {
 		t.Fatal(got)
 	}
-	if got := call("list_models", result{"harness": "claude"}); got["models"].([]any)[0] != "Sonnet" {
+	if got := call("list_models", result{"harness": "claude"}); got["models"].([]any)[0] != "Sonnet" || got["fast_models"].([]any)[0] != "Opus" {
 		t.Fatal(got)
 	}
 	invoke(t, client, "send_message", result{"session_id": parent.ID, "text": "loop"}, "your own")
@@ -179,8 +186,9 @@ func TestSessionTools(t *testing.T) {
 	if got := call("wait_for_turn", active); got["status"] != "cancelled" {
 		t.Fatal(got)
 	}
-	child := call("create_session", result{"harness": "claude", "model": "Sonnet", "prompt": "host"})
-	if child["parent_id"] != float64(parent.ID) || child["harness"] != "claude" {
+	invoke(t, client, "create_session", result{"speed": "invalid", "prompt": "test"}, "speed")
+	child := call("create_session", result{"harness": "claude", "model": "Opus", "speed": "fast", "prompt": "host"})
+	if child["parent_id"] != float64(parent.ID) || child["harness"] != "claude" || child["speed"] != "fast" {
 		t.Fatal(child)
 	}
 	var other *mcp.ClientSession

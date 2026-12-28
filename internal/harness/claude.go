@@ -48,6 +48,12 @@ func runClaude(ctx context.Context, req Request, emit func(Event)) error {
 	if req.Thinking != "" {
 		args = append(args, "--effort", req.Thinking)
 	}
+	switch req.Speed {
+	case session.Fast:
+		args = append(args, "--settings", `{"fastMode":true}`)
+	case session.Standard:
+		args = append(args, "--settings", `{"fastMode":false}`)
+	}
 	if req.SessionID != "" {
 		args = append(args, "--resume", req.SessionID)
 	}
@@ -109,7 +115,9 @@ var claudeAliases = []string{"Sonnet", "Opus", "Haiku"}
 // claudeModels asks the CLI which models it offers. Each alias resolves to a
 // concrete ID such as claude-opus-5-5, and the CLI's default comes first.
 func claudeModels(ctx context.Context, dir string) ModelCatalog {
-	info, err := claudeInitialize(ctx, dir)
+	// Some supported models only appear when the client opts into Fast.
+	// This session is discovery-only and never sends a user prompt.
+	info, err := claudeInitialize(ctx, dir, `{"disableAllHooks":true,"fastMode":true}`)
 	catalog := claudeCatalog(info.Models)
 	if err != nil || len(catalog.IDs) == 0 {
 		return ModelCatalog{IDs: slices.Clone(claudeAliases)}
@@ -126,9 +134,9 @@ type claudeInfo struct {
 	}
 }
 
-func claudeInitialize(ctx context.Context, dir string) (claudeInfo, error) {
+func claudeInitialize(ctx context.Context, dir, settings string) (claudeInfo, error) {
 	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--verbose", "--strict-mcp-config", "--no-session-persistence", "--settings", `{"disableAllHooks":true}`}
+		"--verbose", "--strict-mcp-config", "--no-session-persistence", "--settings", settings}
 	var info claudeInfo
 	err := runCLI(ctx, dir, "claude", args, func(w wire) error {
 		var err error
@@ -140,6 +148,7 @@ func claudeInitialize(ctx context.Context, dir string) (claudeInfo, error) {
 
 type claudeModelEntry struct {
 	Value, ResolvedModel, DisplayName string
+	SupportsFastMode                  bool
 }
 
 func (w wire) claudeInitialize() (claudeInfo, error) {
@@ -180,6 +189,9 @@ func claudeCatalog(entries []claudeModelEntry) ModelCatalog {
 		}
 		if !slices.Contains(c.IDs, id) {
 			c.IDs = append(c.IDs, id)
+		}
+		if entry.SupportsFastMode && !slices.Contains(c.FastModels, id) {
+			c.FastModels = append(c.FastModels, id)
 		}
 		if value == "default" {
 			preferred = id

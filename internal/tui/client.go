@@ -315,8 +315,13 @@ func (m *model) apply(e session.Event) {
 			if strings.Contains(e.Notice, "unknown command") {
 				m.notice = "Restart Moshpit server to change models"
 			}
+		case session.ToggleFast:
+			if strings.Contains(e.Notice, "unknown command") {
+				m.notice = "Restart Moshpit server to use /fast"
+			}
 		case session.Discover:
 			m.catalog[e.Failed.Agent] = catalogIdle
+			m.finishFastChecks(e.Failed.Agent)
 		case session.Create:
 			m.form.creating = false
 		case session.Prompt, session.StartLoop, session.Steer:
@@ -335,6 +340,7 @@ func (m *model) apply(e session.Event) {
 			}
 		}
 	case session.Catalog:
+		m.fastModels[e.Agent] = e.FastModels
 		start := len(m.models[e.Agent])
 		if e.Agent == session.Claude && (len(e.ModelAliases) > 0 || len(e.ModelLabels) > 0) {
 			m.applyClaudeCatalog(e)
@@ -361,6 +367,13 @@ func (m *model) apply(e session.Event) {
 		m.catalog[e.Agent] = catalogIdle
 		if e.Notice == "" && slices.ContainsFunc(e.Models, namedModel) {
 			m.catalog[e.Agent] = catalogReady
+		}
+		m.finishFastChecks(e.Agent)
+		if m.form.open && m.form.agent == e.Agent && m.form.previous == nil && !m.fastAvailable() {
+			m.form.fast = false
+			if m.form.field == fastField {
+				m.form.field = worktreeField
+			}
 		}
 	case session.Created:
 		if !e.Self && e.Chat.Empty() {
@@ -422,6 +435,19 @@ func (m *model) apply(e session.Event) {
 		c.Append(delta...)
 		m.chats[i] = localChat(c, &old)
 		m.syncQuestion(c)
+		if old.Model != c.Model || old.Speed != c.Speed {
+			delete(m.pendingFast, c.ID)
+		}
+		if i == m.selected && old.Speed != c.Speed && m.editingDraft() {
+			state := "off"
+			if c.Speed == session.Fast {
+				state = "on"
+			}
+			m.notice = "Fast mode " + state
+			if m.chats[i].active() {
+				m.notice = "Fast " + state + " next turn"
+			}
+		}
 		if old.pinned() && c.PinNumber == 0 {
 			m.pinRemoved()
 			// An empty chat was only in history because it was pinned.

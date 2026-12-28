@@ -81,6 +81,24 @@ echo '{"type":"response","id":"get_commands","success":true,"data":{"commands":[
 	}
 }
 
+func TestCodexFastModels(t *testing.T) {
+	dir := fixtureCLI(t, "codex", `
+read -r init
+echo '{"id":0,"result":{}}'
+read -r initialized
+read -r models
+echo '{"id":1,"result":{"data":[{"model":"legacy","additionalSpeedTiers":["fast"]},{"model":"hidden","hidden":true,"serviceTiers":[{"id":"priority"}]}],"nextCursor":"next"}}'
+read -r models
+echo '{"id":2,"result":{"data":[{"model":"standard"},{"model":"modern","serviceTiers":[{"id":"priority"},{"id":"ultrafast"}]},{"model":"other","serviceTiers":[{"id":"ultrafast"}]}]}}'
+read -r config
+echo '{"id":-1,"result":{"config":{"model":"modern"}}}'
+`)
+	got, err := DiscoverModels(t.Context(), session.Codex, dir)
+	if err != nil || !slices.Equal(got.IDs, []string{"modern", "legacy", "standard", "other"}) || !slices.Equal(got.FastModels, []string{"legacy", "modern"}) {
+		t.Fatalf("catalog: %+v, err: %v", got, err)
+	}
+}
+
 func TestThinkingArgs(t *testing.T) {
 	for _, tc := range []struct {
 		agent                     int
@@ -154,16 +172,18 @@ EVENTS
 		mode         session.ApprovalMode
 		policy       string
 		reviewer     any
+		speed        session.Speed
 	}{
-		{"", "", session.Ask, "on-request", "user"},
-		{"", "high", session.AutoReview, "on-request", "auto_review"},
-		{"thread1", "", session.AutoReview, "on-request", "auto_review"},
-		{"thread1", "xhigh", session.Ask, "on-request", "user"},
-		{"", "", session.NoApprovals, "never", nil},
-		{"thread1", "high", session.NoApprovals, "never", nil},
+		{"", "", session.Ask, "on-request", "user", ""},
+		{"", "high", session.AutoReview, "on-request", "auto_review", session.Fast},
+		{"thread1", "", session.AutoReview, "on-request", "auto_review", session.Standard},
+		{"thread1", "xhigh", session.Ask, "on-request", "user", session.Fast},
+		{"", "", session.NoApprovals, "never", nil, session.Standard},
+		{"thread1", "high", session.NoApprovals, "never", nil, ""},
 	} {
 		var got []string
 		req := Request{Agent: session.Codex, Prompt: "-test\n界", Directory: dir, SessionID: tc.id, Model: "example", Thinking: tc.thinking}
+		req.Speed = tc.speed
 		req.ApprovalMode = tc.mode
 		req.MCP = &MCP{Socket: "test-socket", Token: "test-grant"}
 		err := (Local{}).Run(t.Context(), req, func(e Event) {
@@ -197,6 +217,10 @@ EVENTS
 		var thread struct{ Params object }
 		if err := json.Unmarshal([]byte(readFixture(t, dir, "thread")), &thread); err != nil {
 			t.Fatal(err)
+		}
+		tier, present := thread.Params["serviceTier"]
+		if present != (tc.speed != "") || tc.speed == session.Fast && tier != "priority" || tc.speed == session.Standard && tier != nil {
+			t.Errorf("%s, speed %q: thread params = %v", method, tc.speed, thread.Params)
 		}
 		if thread.Params["approvalsReviewer"] != tc.reviewer || thread.Params["approvalPolicy"] != tc.policy || thread.Params["sandbox"] != nil {
 			t.Fatalf("wrong approval settings on %s: %v", method, thread.Params)

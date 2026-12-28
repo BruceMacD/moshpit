@@ -177,7 +177,7 @@ func (s *server) startTurn(p *peer, c *session.Chat, input session.QueuedPrompt,
 	}
 	s.runs[runID] = r
 	req := harness.Request{
-		Agent: c.Agent, Prompt: text, Images: input.Images, Model: c.Model, Thinking: c.Thinking,
+		Agent: c.Agent, Prompt: text, Images: input.Images, Model: c.Model, Thinking: c.Thinking, Speed: c.Speed,
 		Directory: c.Directory(), SessionID: c.SessionID, ApprovalMode: c.RunApprovalMode,
 		MCP: &harness.MCP{Socket: s.socket, Token: r.token}, Steer: r.input,
 	}

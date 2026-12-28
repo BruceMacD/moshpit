@@ -23,6 +23,7 @@ const (
 	Respond         = "respond"
 	SetApprovalMode = "set-approval-mode"
 	SetModel        = "set-model"
+	ToggleFast      = "toggle-fast"
 	Delete          = "delete"
 	Discard         = "discard"
 	Pin             = "pin"
@@ -45,6 +46,7 @@ type Command struct {
 	Interval              time.Duration `json:",omitempty"`
 	Path, Text, Model     string
 	Thinking              string       `json:",omitempty"`
+	Speed                 Speed        `json:",omitempty"`
 	ApprovalMode          ApprovalMode `json:",omitempty"`
 	WatchUpdates          bool         `json:",omitempty"`
 	UpdatePolicy          UpdatePolicy `json:",omitempty"`
@@ -107,6 +109,7 @@ type Event struct {
 	Self         bool              `json:",omitempty"`
 	Agent        int               `json:",omitempty"`
 	Models       []string          `json:",omitempty"`
+	FastModels   []string          `json:",omitempty"`
 	ModelLabels  map[string]string `json:",omitempty"`
 	ModelAliases map[string]string `json:",omitempty"`
 	Path         string            `json:",omitempty"`

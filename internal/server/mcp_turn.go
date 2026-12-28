@@ -19,16 +19,17 @@ type sendArgs struct {
 }
 
 type createArgs struct {
-	Prompt   string `json:"prompt" jsonschema:"Explicit task for the new child"`
-	Project  string `json:"project,omitempty" jsonschema:"Current project name or absolute path"`
-	Parent   int    `json:"parent_id,omitempty" jsonschema:"Must match your session ID, which is the default"`
-	Harness  string `json:"harness,omitempty" jsonschema:"Installed harness name, defaults to yours"`
-	Model    string `json:"model,omitempty" jsonschema:"Model ID from list_models. Required when changing harnesses."`
-	Thinking string `json:"thinking,omitempty"`
-	Worktree bool   `json:"worktree,omitempty" jsonschema:"Create a separate Git worktree from HEAD"`
-	Branch   string `json:"branch,omitempty" jsonschema:"New branch name for a separate worktree"`
-	Wait     bool   `json:"wait,omitempty" jsonschema:"Collect the result now. Otherwise it is delivered when your session is idle."`
-	Timeout  int    `json:"timeout_secs,omitempty"`
+	Prompt   string        `json:"prompt" jsonschema:"Explicit task for the new child"`
+	Project  string        `json:"project,omitempty" jsonschema:"Current project name or absolute path"`
+	Parent   int           `json:"parent_id,omitempty" jsonschema:"Must match your session ID, which is the default"`
+	Harness  string        `json:"harness,omitempty" jsonschema:"Installed harness name, defaults to yours"`
+	Model    string        `json:"model,omitempty" jsonschema:"Model ID from list_models. Required when changing harnesses."`
+	Thinking string        `json:"thinking,omitempty"`
+	Speed    session.Speed `json:"speed,omitempty" jsonschema:"Claude or Codex only. Use standard or fast. Fast can increase usage and requires a model in list_models.fast_models."`
+	Worktree bool          `json:"worktree,omitempty" jsonschema:"Create a separate Git worktree from HEAD"`
+	Branch   string        `json:"branch,omitempty" jsonschema:"New branch name for a separate worktree"`
+	Wait     bool          `json:"wait,omitempty" jsonschema:"Collect the result now. Otherwise it is delivered when your session is idle."`
+	Timeout  int           `json:"timeout_secs,omitempty"`
 }
 
 type turnArgs struct {
@@ -148,7 +149,7 @@ func (a *agentTools) createSession(ctx context.Context, in createArgs) (result, 
 		if strings.TrimSpace(in.Model) == "" {
 			return errors.New("choose a model with list_models")
 		}
-		cmd := session.Command{Agent: agent, Model: in.Model, Worktree: in.Worktree, Thinking: in.Thinking}
+		cmd := session.Command{Agent: agent, Model: in.Model, Worktree: in.Worktree, Thinking: in.Thinking, Speed: in.Speed}
 		parent, worktree := from.ID, from.Worktree
 		return a.s.prepareChat(ctx, project, cmd, in.Branch, func(c *session.Chat, err error) {
 			// Git may have finished after the initiating turn was cancelled.

@@ -63,6 +63,7 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	}
 	state.Chats[0].Model = "claude-opus-5-5[1m]"
 	state.Chats[0].Thinking = "high"
+	state.Chats[0].Speed = session.Fast
 	state.Chats[0].ApprovalMode = session.NoApprovals
 	state.Chats[0].Draft = "unfinished résumé"
 	state.Chats[0].Cursor = len(state.Chats[0].Draft)
@@ -96,6 +97,9 @@ func TestSQLitePersistsSessionsAcrossRestart(t *testing.T) {
 	}
 	if chat.Thinking != "high" {
 		t.Errorf("restored thinking = %q, want high", chat.Thinking)
+	}
+	if chat.Speed != session.Fast {
+		t.Errorf("restored speed = %q, want fast", chat.Speed)
 	}
 	if chat.Model != state.Chats[0].Model {
 		t.Errorf("restored model = %q", chat.Model)
@@ -166,8 +170,8 @@ func TestSQLiteMigrationsAreIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 13 {
-		t.Fatalf("schema version = %d, want 13", version)
+	if version != 14 {
+		t.Fatalf("schema version = %d, want 14", version)
 	}
 	for _, table := range []string{"projects", "chats", "messages", "app_state", "receipts", "draft_attachments", "mailboxes"} {
 		var name string
@@ -230,8 +234,8 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 13 {
-		t.Fatalf("schema version = %d, want 13", version)
+	if version != 14 {
+		t.Fatalf("schema version = %d, want 14", version)
 	}
 	state := loadState(t, s)
 	if len(state.Chats) != 2 || len(state.Projects) != 1 || state.SelectedID != 3 ||
@@ -244,6 +248,9 @@ func TestSQLiteAddsProviderSessionIDToExistingDatabase(t *testing.T) {
 	}
 	if c.Thinking != "" {
 		t.Fatalf("migrated thinking = %q, want Auto", c.Thinking)
+	}
+	if c.Speed != "" {
+		t.Fatalf("migration changed existing chat speed to %q", c.Speed)
 	}
 	c.Thinking = "medium"
 	if c.ApprovalMode != session.Ask {

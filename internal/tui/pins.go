@@ -76,7 +76,7 @@ func (m *model) refreshPinCommands() {
 	}
 	selected := s.matches[s.selected].value
 	pins := m.pinCommands()
-	s.matches = slices.Replace(s.matches, len(slashCommands), s.localCount, pins...)
-	s.localCount = len(slashCommands) + len(pins)
+	s.matches = slices.Replace(s.matches, s.pinStart, s.localCount, pins...)
+	s.localCount = s.pinStart + len(pins)
 	s.selected = max(0, slices.IndexFunc(s.matches, func(c completion) bool { return c.value == selected }))
 }
