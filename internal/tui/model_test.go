@@ -1442,12 +1442,18 @@ func TestChatLastUse(t *testing.T) {
 	c.LastUsedAt = time.Now().Add(-5 * time.Minute)
 	for _, w := range []int{120, 80, 42, 26} {
 		m = resized(m, w, 30)
-		row := panePadding
+		rows := plainRows(m)
+		margin, width := m.conversationLayout()
 		if m.narrow() {
-			row = 3
+			if !strings.HasSuffix(rows[2], " 5m ago"+strings.Repeat(" ", margin)) || strings.Contains(rows[2], "·") {
+				t.Fatalf("misaligned last use without a project at %d: %q", w, rows[2])
+			}
+			if strings.TrimSpace(rows[3]) != fit(c.Title, width, true) {
+				t.Fatalf("timestamp shortened the mobile title: %q", rows[3])
+			}
+			continue
 		}
-		line := plainRows(m)[row]
-		margin, _ := m.conversationLayout()
+		line := rows[panePadding]
 		if !strings.Contains(line, "long") || !strings.HasSuffix(strings.TrimRight(line, " │"), "5 minutes ago") ||
 			ansi.StringWidth(strings.TrimRight(line, " │")) != w-margin {
 			t.Fatalf("misaligned last use at %d: %q", w, line)
@@ -1488,7 +1494,7 @@ func TestChatProjectHeader(t *testing.T) {
 	c.Title, c.Model = "Auth", "gpt-5.5"
 	c.LastUsedAt = time.Now().Add(-5 * time.Minute)
 	c.Messages = []session.Message{{Role: "agent", Text: "First reply"}}
-	for _, size := range [][2]int{{120, 30}, {70, 24}, {42, 22}, {28, 12}, {24, 10}, {32, 28}} {
+	for _, size := range [][2]int{{120, 30}, {70, 24}} {
 		m = resized(m, size[0], size[1])
 		rows := plainRows(m)
 		_, y := position(t, m, "5 minutes ago")
@@ -1507,8 +1513,77 @@ func TestChatProjectHeader(t *testing.T) {
 		}
 	}
 	m.hideLastUsed = c.ID
-	if row := plainRows(m)[m.mobileTitleY()+1]; !strings.Contains(row, "端末 tools") {
+	if row := plainRows(m)[panePadding+1]; !strings.Contains(row, "端末 tools") {
 		t.Fatalf("hiding the timestamp also hid the project: %q", row)
+	}
+}
+
+func TestMobileChatDetails(t *testing.T) {
+	now := time.Now()
+	const day = 24 * time.Hour
+	for _, tc := range []struct {
+		project string
+		age     time.Duration
+		width   int
+		want    string
+	}{
+		{"repo", 0, 15, "repo · just now"},
+		{"repo", 0, 10, "repo · now"},
+		{"端末", 2 * time.Hour, 13, "端末 · 2h ago"},
+		{"端末", 3 * day, 9, "端末 · 3d"},
+		{"端末", 3 * day, 8, "端末"},
+		{"端末 tools", 3 * day, 5, "端末…"},
+		{"", 30 * day, 3, "1mo"},
+		{"", 365 * day, 6, "1y ago"},
+	} {
+		if got := mobileChatDetails(tc.project, now.Add(-tc.age), tc.width); got != tc.want {
+			t.Errorf("project %q at width %d: got %q, want %q", tc.project, tc.width, got, tc.want)
+		}
+	}
+}
+
+func TestMobileChatProjectHeader(t *testing.T) {
+	m := testModel()
+	m.openSelectedChat()
+	c := m.chat()
+	c.ProjectPath, c.Project = "/src/moshpit/", "/src/moshpit"
+	c.Worktree = "/src/.worktrees/silver-fox"
+	c.Title, c.Model = "Fix mobile keyboard handling", "gpt-5.5"
+	c.LastUsedAt = time.Now().Add(-5 * time.Minute)
+	c.Messages = []session.Message{{Role: "agent", Text: "First reply"}}
+	for _, size := range []struct {
+		width, height, modelY int
+		details               string
+	}{
+		{42, 22, 1, "moshpit · 5m ago"},
+		{35, 13, 1, "moshpit · 5m ago"},
+		{34, 12, 1, "moshpit · 5m"},
+		{31, 11, 0, "moshpit · 5m"},
+		{30, 11, 0, "moshpit"},
+		{28, 12, 1, "moshpit"},
+		{24, 10, 0, "moshpit"},
+		{32, 28, 1, "moshpit · 5m"},
+	} {
+		m = resized(m, size.width, size.height)
+		rows := plainRows(m)
+		margin, width := m.conversationLayout()
+		titleY := m.mobileTitleY()
+		header := strings.Join(rows[:m.transcriptTop()], "\n")
+		if !strings.HasSuffix(strings.TrimRight(rows[size.modelY], " "), c.Model) ||
+			!strings.HasSuffix(rows[size.modelY+1], " "+size.details+strings.Repeat(" ", margin)) ||
+			strings.TrimSpace(rows[titleY]) != fit(c.Title, width, true) ||
+			strings.Contains(header, "/src") || strings.Contains(header, "silver-fox") ||
+			!strings.Contains(rows[m.transcriptTop()], "First reply") {
+			t.Fatalf("misplaced header at %dx%d:\n%s", m.width, m.height, header)
+		}
+		if (titleY == 3 && !strings.Contains(rows[2], "╰─────────────╯")) ||
+			(m.transcriptTop() == 5 && strings.TrimSpace(rows[4]) != "") {
+			t.Fatalf("lost mobile button or padding at %dx%d:\n%s", m.width, m.height, header)
+		}
+	}
+	m.hideLastUsed = c.ID
+	if row := plainRows(m)[2]; !strings.HasSuffix(strings.TrimSpace(row), "moshpit") || strings.Contains(row, "·") {
+		t.Fatalf("hiding timestamp left stray metadata: %q", row)
 	}
 }
 

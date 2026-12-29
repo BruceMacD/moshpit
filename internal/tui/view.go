@@ -710,23 +710,50 @@ func (m model) mobileBackButton(c *canvas, titleY int) int {
 	return width
 }
 
-func timeAgo(elapsed time.Duration) string {
+func ageUnit(elapsed time.Duration) (count int, name, short string) {
 	const day = 24 * time.Hour
 	for _, unit := range []struct {
-		size time.Duration
-		name string
+		size        time.Duration
+		name, short string
 	}{
-		{365 * day, "year"}, {30 * day, "month"}, {day, "day"},
-		{time.Hour, "hour"}, {time.Minute, "minute"},
+		{365 * day, "year", "y"}, {30 * day, "month", "mo"}, {day, "day", "d"},
+		{time.Hour, "hour", "h"}, {time.Minute, "minute", "m"},
 	} {
 		if count := elapsed / unit.size; count > 0 {
-			if count == 1 {
-				return "1 " + unit.name + " ago"
-			}
-			return fmt.Sprintf("%d %ss ago", count, unit.name)
+			return int(count), unit.name, unit.short
 		}
 	}
-	return "just now"
+	return 0, "", ""
+}
+
+func timeAgo(elapsed time.Duration) string {
+	count, unit, _ := ageUnit(elapsed)
+	switch count {
+	case 0:
+		return "just now"
+	case 1:
+		return "1 " + unit + " ago"
+	default:
+		return fmt.Sprintf("%d %ss ago", count, unit)
+	}
+}
+
+func mobileChatDetails(project string, lastUsed time.Time, width int) string {
+	if !lastUsed.IsZero() {
+		prefix := project
+		if prefix != "" {
+			prefix += " · "
+		}
+		long, short := "just now", "now"
+		if count, _, unit := ageUnit(time.Since(lastUsed)); count > 0 {
+			short = fmt.Sprintf("%d%s", count, unit)
+			long = short + " ago"
+		}
+		if age := fittingHint(width-ansi.StringWidth(prefix), long, short, ""); age != "" {
+			return prefix + age
+		}
+	}
+	return fit(project, width, true)
 }
 
 func (m model) transcriptHeader(c *canvas, x, width int) {
@@ -741,14 +768,10 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	}
 	markWidth := ansi.StringWidth(agent.Mark) + 1
 	titleWidth, titleY, right := width, panePadding, x+width
-	var age string
-	if !chat.LastUsedAt.IsZero() && chat.ID != m.hideLastUsed {
-		label := timeAgo(time.Since(chat.LastUsedAt))
-		if room := width - len(label) - 2; room >= 4 {
-			titleWidth, age = room, label
-		}
+	lastUsed := chat.LastUsedAt
+	if chat.ID == m.hideLastUsed {
+		lastUsed = time.Time{}
 	}
-	title := fit(m.displayTitle(&chat), titleWidth, true)
 	// The registered name can be an absolute path when two projects
 	// share a name. A worktree still belongs to its original project.
 	var project string
@@ -758,20 +781,33 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	modelX, modelY, modelWidth := x, 2, width
 	if m.narrow() {
 		titleY = m.mobileTitleY()
-		if project != "" {
-			// Use the padding below the title, then compact the back button
-			// on short screens without taking a row from the conversation.
-			titleY = min(titleY, m.mobileHeaderHeight()-2)
-			project = fit(project, width, true)
-		}
 		buttonWidth := m.mobileBackButton(c, titleY)
 		modelWidth = max(0, right-buttonWidth-2)
 		modelY = min(panePadding, titleY-1)
-	} else if project != "" {
-		room := max(width/2, width-markWidth-ansi.StringWidth(modelName)-2)
-		project = fit(project, room, true)
-		modelWidth -= ansi.StringWidth(project) + 2
+		if details := mobileChatDetails(project, lastUsed, modelWidth); details != "" {
+			// On a three-row header, move the model up to keep the title full width.
+			modelY = min(modelY, titleY-2)
+			w := ansi.StringWidth(details)
+			c.put(modelY+1, right-w, details, "metadata", w, 0)
+		}
+	} else {
+		if !lastUsed.IsZero() {
+			age := timeAgo(time.Since(lastUsed))
+			if room := width - len(age) - 2; room >= 4 {
+				titleWidth = room
+				c.put(titleY, right-len(age), age, "metadata", len(age), 0)
+			}
+		}
+		if project != "" {
+			room := max(width/2, width-markWidth-ansi.StringWidth(modelName)-2)
+			project = fit(project, room, true)
+			w := ansi.StringWidth(project)
+			modelWidth -= w + 2
+			c.put(titleY+1, right-w, project, "metadata", w, 0)
+		}
 	}
+	title := fit(m.displayTitle(&chat), titleWidth, true)
+	c.put(titleY, x, title, "title", titleWidth, 0)
 	room := modelWidth - markWidth
 	speed := ""
 	if chat.Speed == session.Fast {
@@ -785,14 +821,6 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	if m.narrow() {
 		modelWidth = min(modelWidth, markWidth+ansi.StringWidth(modelLabel))
 		modelX = right - modelWidth
-	}
-	c.put(titleY, x, title, "title", titleWidth, 0)
-	if age != "" {
-		c.put(titleY, right-len(age), age, "metadata", len(age), 0)
-	}
-	if project != "" {
-		projectWidth := ansi.StringWidth(project)
-		c.put(titleY+1, right-projectWidth, project, "metadata", projectWidth, 0)
 	}
 	if modelWidth > markWidth {
 		c.put(modelY, modelX, agent.Mark, "agent", markWidth, chat.Agent)
