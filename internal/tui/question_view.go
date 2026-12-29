@@ -314,7 +314,7 @@ func (m *model) clickQuestion(d *questionForm, x, y int) {
 	}
 }
 
-func (d *questionForm) hint(width int) string {
+func (d *questionForm) hint(width int, mobile bool) string {
 	if d.notice != "" {
 		return d.notice
 	}
@@ -330,7 +330,15 @@ func (d *questionForm) hint(width int) string {
 	if d.page > 0 {
 		back = "   Shift+Tab Back"
 	}
+	chats := "   Tab Chats"
+	if mobile && action == "Send" {
+		// The answer buttons already carry their own shortcuts.
+		return fittingHint(width, mode+"   Esc Skip"+back, mode+"   Esc Skip", "Esc Skip")
+	}
+	if mobile {
+		chats = ""
+	}
 	actions := "Enter " + action + "   Esc Skip"
-	return fittingHint(width, mode+"   "+actions+back+"   Tab Chats",
+	return fittingHint(width, mode+"   "+actions+back+chats,
 		mode+"   "+actions+back, mode+"   "+actions, actions, "↵ "+action+"  Esc Skip")
 }

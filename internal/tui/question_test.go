@@ -174,8 +174,8 @@ func TestQuestionGrowsToFitContent(t *testing.T) {
 		position(t, m, "Latest reply")
 		position(t, m, "Which region?")
 		hint := plainRows(m)[m.statusY()]
-		if !strings.Contains(hint, "Enter Send") || !strings.Contains(hint, "Esc Skip") {
-			t.Fatalf("missing question shortcuts at %v: %s", size, hint)
+		if !strings.Contains(hint, "Esc Skip") || strings.Contains(hint, "Enter Send") != (size[0] >= narrowWidth) || m.narrow() && strings.Contains(hint, "Tab Chats") {
+			t.Fatalf("unexpected question shortcuts at %v: %s", size, hint)
 		}
 		press(&m, "enter")
 		if len(m.outbox) != 1 || m.outbox[0].Kind != session.Respond || !reflect.DeepEqual(m.outbox[0].Answers, []session.Answer{{Text: "x"}}) {
