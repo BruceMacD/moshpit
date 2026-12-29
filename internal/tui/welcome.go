@@ -332,9 +332,9 @@ func (m *model) handleWelcomeKey(key string) bool {
 		if m.form.previous == nil {
 			m.form.field, m.form.more = projectField, false
 		}
-	case "tab", "j", "down":
+	case "j", "down":
 		m.moveForm(1, true)
-	case "shift+tab", "k", "up":
+	case "k", "up":
 		m.moveForm(-1, true)
 	case "left":
 		m.changeForm(-1)

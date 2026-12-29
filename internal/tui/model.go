@@ -313,7 +313,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.selection = textSelection{}
 	case tea.KeyPressMsg:
-		m.form.browsing = false
+		if msg.Code != tea.KeyTab {
+			m.form.browsing = false
+		}
 		var handled bool
 		if m.selection.down || m.selection.active() {
 			if handled, cmd = m.handleSelectionKey(msg); handled {
@@ -496,6 +498,15 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 			m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll)-1)
 		case "ctrl+c":
 			return true
+		}
+		return false
+	}
+	// Handle New session before its pickers. The path editor above owns
+	// completion, and the standalone /model picker keeps its own shortcuts.
+	if m.form.open && key.Code == tea.KeyTab {
+		if key.String() == "tab" && len(m.chats) > 0 {
+			m.form, m.notice = sessionForm{}, ""
+			m.focus = focusSidebar
 		}
 		return false
 	}

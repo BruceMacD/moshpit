@@ -88,7 +88,7 @@ func pressStart(m *model) {
 		if m.form.field == startField {
 			break
 		}
-		press(m, "tab")
+		press(m, "down")
 	}
 	press(m, "enter")
 }
@@ -98,7 +98,7 @@ func pressApply(m *model) {
 		if m.form.field == applyField {
 			break
 		}
-		press(m, "tab")
+		press(m, "down")
 	}
 	press(m, "enter")
 }
@@ -1097,7 +1097,7 @@ func TestNewFormCreatesPiSessionWithoutWorktree(t *testing.T) {
 func TestDirectCreateStartsClaudeComposer(t *testing.T) {
 	m := testModel()
 	m.openForm()
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "right")
 	pressStart(&m)
 	acceptCreation(t, &m, session.Claude, "Sonnet", "/repo")

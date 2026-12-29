@@ -339,7 +339,9 @@ Moshpit keeps `$name` in chat history. It uses native skill references when avai
 
 ### New session
 
-When you have chats, **New session** opens beside the chat list. On narrow screens, tap the header to return to the list or to the chat where you entered `/new`.
+When you have chats, **New session** opens beside the chat list. Press `Tab` from the form or any of its pickers to return directly to the list without starting a session. In the **Add project** path field, `Tab` completes the directory name. If you have no chats yet, `Tab` only works in that field.
+
+Press `Esc` to go back one level. On narrow screens, tapping the header does the same. If you opened **New session** with `/new`, backing out of the form returns you to that chat.
 
 On a phone, tap a recent harness and model pair to select it. A check mark shows your choice. Tap **More** to change the harness, model, or thinking level. Tap anywhere on a setting’s row to see its options.
 
@@ -347,7 +349,7 @@ Tap **Project** to switch projects or **+ Add project** to browse folders. Swipe
 
 Rex on iOS can open the keyboard on any terminal tap. To keep it closed across all Rex terminals on that device, turn on [Settings → Keyboard → Open Keyboard Manually](https://www.superlogical.com/rex/docs/reference/ios-settings#keyboard). Tap Rex’s keyboard button to type.
 
-Use `Tab`, `Shift+Tab`, `↑`, `↓` or the mouse wheel to move between fields. Press `Enter` or `Space` on **Project** to open **Choose project** in the same column. Use `↑` and `↓` to highlight a project. `Enter` selects it and returns to the form. `Esc` keeps the current project.
+Use `↑`, `↓` or the mouse wheel to move between fields. Press `Enter` or `Space` on **Project** to open **Choose project** in the same column. Use `↑` and `↓` to highlight a project. `Enter` selects it and returns to the form. `Esc` keeps the current project.
 
 **Harness** shows your three most recent distinct harness and model pairs, newest first. Each uses the thinking level from its latest chat. Click a pair or use `←` and `→` to select it. Press `Enter` to move to the next available setting.
 

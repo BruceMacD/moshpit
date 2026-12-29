@@ -24,7 +24,7 @@ func TestNewSessionFastMode(t *testing.T) {
 			if !strings.Contains(row, "Fast mode") || !strings.Contains(row, "[x]") || !m.fastSelected() {
 				t.Fatalf("missing saved Fast choice: %q", row)
 			}
-			press(&m, "tab")
+			press(&m, "down")
 			press(&m, "enter")
 			if m.form.field != fastField {
 				t.Fatal("expected Fast mode after Harness")
@@ -172,13 +172,13 @@ func TestFastModeOnlyForSupportedModels(t *testing.T) {
 	if strings.Contains(plainRows(m)[l.fast], "Fast") {
 		t.Fatal("Pi offered Fast mode")
 	}
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "right")
 	if row := plainRows(m)[l.fast]; !strings.Contains(row, "Use Opus") {
 		t.Fatalf("missing supported model hint: %q", row)
 	}
 	click(&m, l.x+2, l.fast)
-	press(&m, "tab")
+	press(&m, "down")
 	if m.fastSelected() || m.form.field != worktreeField {
 		t.Fatal("unavailable Fast mode should be skipped")
 	}

@@ -33,7 +33,7 @@ func TestEmptyWorkspaceAndModelChoices(t *testing.T) {
 	press(&m, "c")
 	press(&m, "right")
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"c/d", "a/b", "a/b"}})
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "right")
 	m.apply(session.Event{Kind: session.Catalog, Agent: session.Pi, Models: []string{"c/d", "e/f"}})
 	pressApply(&m)
@@ -47,7 +47,7 @@ func TestEmptyWorkspaceAndModelChoices(t *testing.T) {
 func TestUnnamedModelsCannotStartAChat(t *testing.T) {
 	m := resized(loadingWelcome("/repo"), 80, 24)
 	press(&m, "+")
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "right")
 	press(&m, "space")
 	pressApply(&m)
