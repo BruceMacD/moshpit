@@ -501,7 +501,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		}
 		return false
 	}
-	// Handle New session before its pickers. The path editor above owns
+	// Handle New chat before its pickers. The path editor above owns
 	// completion, and the standalone /model picker keeps its own shortcuts.
 	if m.form.open && key.Code == tea.KeyTab {
 		if key.String() == "tab" && len(m.chats) > 0 {

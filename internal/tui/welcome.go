@@ -391,9 +391,26 @@ func (m model) welcomeLayout() welcomeLayout {
 	}
 	width := max(0, min(welcomeWidth, room-2*inset))
 	r := rect{x: left + (room-width)/2, width: width}
+	var l welcomeLayout
+	top := 0
 	if m.narrow() {
-		return m.mobileWelcomeLayout(r, art)
+		l = m.mobileWelcomeLayout(r, art)
+		top = m.mobileHeaderHeight()
+	} else {
+		l = m.desktopWelcomeLayout(r, art)
+		if m.framed() {
+			top = 1
+		}
 	}
+	// Borrow a row above the animation without moving the form controls.
+	if art > 0 && l.y > top {
+		l.y--
+		l.height++
+	}
+	return l
+}
+
+func (m model) desktopWelcomeLayout(r rect, art int) welcomeLayout {
 	available := m.height
 	if m.showSidebar() {
 		available-- // The footer spans both panes.
@@ -644,7 +661,7 @@ func (m model) welcomeView(c *canvas) {
 		m.welcomeMosh(c, l.rect)
 	}
 	f := m.form
-	title := "New session"
+	title := "New chat"
 	if f.choosingProject() {
 		title = "Choose project"
 		if f.dir != nil {
@@ -715,7 +732,7 @@ func (m model) welcomeView(c *canvas) {
 		}
 	}
 	if f.creating {
-		label := "Creating session…"
+		label := "Creating chat…"
 		if f.waitingForFast {
 			label = "Checking Fast mode…"
 		} else if f.worktree {

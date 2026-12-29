@@ -35,7 +35,7 @@ func TestStartupUsesNonemptyHistory(t *testing.T) {
 	}
 	m := open()
 	screen := strings.Join(plainRows(m), "\n")
-	if !strings.Contains(screen, "New session") || strings.Contains(screen, "Esc Back") || m.Init() == nil || len(m.chats) != 0 {
+	if !strings.Contains(screen, "New chat") || strings.Contains(screen, "Esc Back") || m.Init() == nil || len(m.chats) != 0 {
 		t.Fatalf("blank history should open the welcome screen:\n%s", screen)
 	}
 	m.apply(session.Event{Kind: session.Deleted, ID: 1})
@@ -88,7 +88,7 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			}
 		}
 		position := -1
-		for _, label := range []string{"New session", "Project", "Harness", "gpt-test", "Worktree", "Start"} {
+		for _, label := range []string{"New chat", "Project", "Harness", "gpt-test", "Worktree", "Start"} {
 			if next := strings.Index(screen, label); next <= position {
 				t.Fatalf("%q missing or out of order at %v\n%s", label, size, screen)
 			} else {
@@ -526,8 +526,8 @@ func TestWelcomeMosh(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(rows[r.y+8], "Moshpit") {
-		t.Fatalf("title should follow the visualization\n%s", first)
+	if r.title != r.y+9 || strings.TrimSpace(rows[r.title-1]) != "" || !strings.Contains(rows[r.title], "New chat") {
+		t.Fatalf("expected a gap between the animation and New chat\n%s", first)
 	}
 	if m.Init() == nil {
 		t.Fatal("welcome animation did not start")
@@ -589,9 +589,31 @@ func TestWelcomeVisualBounds(t *testing.T) {
 					t.Fatalf("visual crossed the welcome bounds at %d columns, frame %d: %q", width, frame, row)
 				}
 			}
-			if !strings.Contains(rows[r.y+8], "Moshpit") {
+			if !strings.Contains(rows[r.title], "New chat") {
 				t.Fatalf("visual covered the title at %d columns, frame %d", width, frame)
 			}
+		}
+	}
+}
+
+func TestWelcomeAnimationSpacing(t *testing.T) {
+	for _, size := range []struct {
+		width, height, top, title, project int
+	}{
+		{120, 37, 7, 16, 17}, // Desktop with room above the animation.
+		{80, 24, 1, 9, 11},   // Keep the top border clear.
+		{40, 44, 7, 3, 16},   // The mobile title stays above the animation.
+		{40, 30, 5, 3, 13},   // Keep the entire back target clear.
+	} {
+		m := resized(testModel(), size.width, size.height)
+		m.openForm()
+		l := m.welcomeLayout()
+		if l.y != size.top || l.title != size.title || l.project != size.project {
+			t.Fatalf("wrong animation or form position at %dx%d: %+v", size.width, size.height, l)
+		}
+		rows := plainRows(m)
+		if !strings.Contains(rows[l.title], "New chat") || !strings.Contains(rows[l.project], "Project") {
+			t.Fatalf("animation covered the form at %dx%d:\n%s", size.width, size.height, strings.Join(rows, "\n"))
 		}
 	}
 }
@@ -632,7 +654,7 @@ func TestNewSessionSidebar(t *testing.T) {
 	press(&m, "n")
 	rows := plainRows(m)
 	if !strings.Contains(rows[m.sidebarRows()[0].y], m.chat().Title) || m.welcomeLayout().x <= m.sidebarWidth {
-		t.Fatalf("new session did not fit beside the chat list:\n%s", strings.Join(rows, "\n"))
+		t.Fatalf("new chat did not fit beside the chat list:\n%s", strings.Join(rows, "\n"))
 	}
 	mouseDown(&m, m.sidebarWidth-1, 2)
 	updated, _ := m.Update(tea.MouseMotionMsg{X: 43, Y: 2, Button: tea.MouseLeft})
@@ -654,7 +676,7 @@ func TestNewSessionSidebar(t *testing.T) {
 	press(&m, "n")
 	click(&m, 5, m.sidebarSearchY())
 	if cursor := m.View().Cursor; m.form.open || m.focus != focusSearch || cursor == nil || cursor.Y != m.sidebarSearchY() {
-		t.Fatal("search was not accessible from the new session sidebar")
+		t.Fatal("search was not accessible from the new chat sidebar")
 	}
 }
 
@@ -678,7 +700,7 @@ func TestNewSessionTabReturnsToSidebar(t *testing.T) {
 				press(&m, key)
 			}
 			if !m.form.open {
-				t.Fatalf("expected New session after %v", keys)
+				t.Fatalf("expected New chat after %v", keys)
 			}
 			before, draft := m.form, m.chat().Draft
 			m.outbox = nil
@@ -753,7 +775,7 @@ func TestNewSessionMobileBack(t *testing.T) {
 		press(&m, "n")
 		l := m.welcomeLayout()
 		rows := plainRows(m)
-		if !strings.Contains(rows[l.title], "New session") || !strings.Contains(rows[l.project], "Project") ||
+		if !strings.Contains(rows[l.title], "New chat") || !strings.Contains(rows[l.project], "Project") ||
 			!strings.Contains(rows[l.footer], "Start") || l.footer >= m.statusY() {
 			t.Fatalf("header crowded the form at %v:\n%s", size, strings.Join(rows, "\n"))
 		}
@@ -1088,8 +1110,8 @@ func TestProjectStepsUseWelcomeColumn(t *testing.T) {
 		click(&m, l.x+1, l.footer)
 		check("Choose project", m.pickerLayout().itemY(0))
 		click(&m, l.x+1, l.footer)
-		if !m.form.open || m.form.picking || m.form.project != 0 || !strings.Contains(plainRows(m)[l.title], "New session") {
-			t.Fatal("Back should return to New session without changing the project")
+		if !m.form.open || m.form.picking || m.form.project != 0 || !strings.Contains(plainRows(m)[l.title], "New chat") {
+			t.Fatal("Back should return to New chat without changing the project")
 		}
 	}
 }

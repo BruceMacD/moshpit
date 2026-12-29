@@ -36,7 +36,7 @@ Quit the UI to stop watching and leave the server running. To watch only the for
 
 ### Start a chat
 
-The welcome screen doubles as the **New session** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. While a response streams, you can switch chats, queue a follow-up or steer the current run.
+The welcome screen doubles as the **New chat** screen. Choose a project, a harness and model, and an optional worktree, then select `Start`. While a response streams, you can switch chats, queue a follow-up or steer the current run.
 
 The first nonblank line of your draft appears as a live title. For Claude Code, Codex and Pi, once the agent starts responding, Moshpit asks a lightweight model through the same CLI to summarize the first prompt. For Pi, it uses the provider that handled the prompt. This separate request can count toward your usage. It runs in a temporary directory, doesn't resume your chat, and sends only the first 8 KiB of the prompt, not the conversation or project files. Omp and the ACP harnesses use the first seven words of your prompt for a title. If no lightweight model is available or generation fails, Moshpit uses up to seven words from the first line. Follow-ups don't rename the chat.
 
@@ -112,7 +112,7 @@ The [Agent Client Protocol](https://agentclientprotocol.com/protocol/session-set
 
 ## Harness updates
 
-Press `u` in the chat list, conversation navigation or **New session**. An **↑** beside a harness means an update is available, queued or installing. Select that harness to see the version or progress in the footer. Tap the footer to open **Harness updates** without losing your session settings.
+Press `u` in the chat list, conversation navigation or **New chat**. An **↑** beside a harness means an update is available, queued or installing. Select that harness to see the version or progress in the footer. Tap the footer to open **Harness updates** without losing your session settings.
 
 The list shows only harnesses with pending updates. Press `r` to recheck. Use the arrows and `Enter` to review one update, or press `a` to review all updates Moshpit can install. Press `Enter` to confirm or `Esc` to go back. If a harness needs a manual upgrade, use its original installer.
 
@@ -166,7 +166,7 @@ In Recent, unread chats come first, followed by active top-level chats, running 
 
 Idle chats in Recent sort by the time of their latest prompt. A new chat gets its first timestamp when you enter a nonblank draft. Editing that draft or reopening the app keeps it in place until you send a prompt.
 
-Each sidebar row shows the harness icon and chat title. A dotted ring spins while the chat generates a reply. When a top-level chat finishes, the ring fills until you open the chat, or for about a second if you’re already reading it. A `?` marks a chat waiting for an answer. Child chats alert you only when they need your input or approval. Moshpit opens **New session** when there are no saved chats to show.
+Each sidebar row shows the harness icon and chat title. A dotted ring spins while the chat generates a reply. When a top-level chat finishes, the ring fills until you open the chat, or for about a second if you’re already reading it. A `?` marks a chat waiting for an answer. Child chats alert you only when they need your input or approval. Moshpit opens **New chat** when there are no saved chats to show.
 
 Text fades at the top or bottom of the conversation when there’s more to scroll to. Long titles fade at the right edge of the sidebar. On terminals with fewer than 256 colors, titles use an ellipsis instead and the conversation stays at full brightness.
 
@@ -240,7 +240,7 @@ The CLI and the `pit mcp` stdio bridge use the same session permissions. An ordi
 | `p` | Pin or unpin the selected chat |
 | `/1`, `/2`, … then `Enter` | Open a pinned chat by number from the chat list or composer |
 | `d` or `Delete` in the sidebar | Delete the selected chat. Press `y` to confirm or `Esc` to cancel. |
-| `n` in the sidebar | Open the welcome screen for a new session |
+| `n` in the sidebar | Open **New chat** |
 | `u` | Open harness updates |
 | `N` in navigation, `n` in conversation navigation, or the unread count | Open unread chats |
 | `Tab` | Return to the chat list without cancelling the current turn. From the list, focus the selected chat’s message input. |
@@ -268,7 +268,7 @@ The CLI and the `pit mcp` stdio bridge use the same session permissions. An ordi
 | `Ctrl+Y` / `Ctrl+N` during an approval | Allow once or decline the tool request |
 | `Ctrl+O` while writing a draft | Open a pending question |
 | `Enter` / `Esc` in a question | Send the answer or skip the entire set |
-| `/new`, then `Enter` | Open the welcome screen for a new session |
+| `/new`, then `Enter` | Open **New chat** |
 | `/copy`, then `Enter` | Copy the latest agent reply as Markdown |
 | `/chats`, then `Enter` | Focus the chat list and leave the current run going |
 | `/model`, then `Enter` | Search the current harness’s models. Press `Enter` to select one for this chat’s next turn or `Esc` to keep the current model. |
@@ -337,11 +337,11 @@ Moshpit looks for `SKILL.md` files in the project or worktree and in your user d
 
 Moshpit keeps `$name` in chat history. It uses native skill references when available and gives the agent the matching file path for skills from another tool. You can use Omp skills in any chat.
 
-### New session
+### New chat
 
-When you have chats, **New session** opens beside the chat list. Press `Tab` from the form or any of its pickers to return directly to the list without starting a session. In the **Add project** path field, `Tab` completes the directory name. If you have no chats yet, `Tab` only works in that field.
+When you have chats, **New chat** opens beside the chat list. Press `Tab` from the form or any of its pickers to return directly to the list without starting a chat. In the **Add project** path field, `Tab` completes the directory name. If you have no chats yet, `Tab` only works in that field.
 
-Press `Esc` to go back one level. On narrow screens, tapping the header does the same. If you opened **New session** with `/new`, backing out of the form returns you to that chat.
+Press `Esc` to go back one level. On narrow screens, tapping the header does the same. If you opened **New chat** with `/new`, backing out of the form returns you to that chat.
 
 On a phone, tap a recent harness and model pair to select it. A check mark shows your choice. Tap **More** to change the harness, model, or thinking level. Tap anywhere on a setting’s row to see its options.
 

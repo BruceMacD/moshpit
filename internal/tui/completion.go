@@ -14,7 +14,7 @@ import (
 type completion struct{ value, description string }
 
 var slashCommands = []completion{
-	{"/new", "Start a new session"},
+	{"/new", "Start a new chat"},
 	{"/copy", "Copy the latest reply as Markdown"},
 	{"/chats", "Focus the chat list"},
 	{"/model", "Choose a model for the next turn"},
