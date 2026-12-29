@@ -1297,7 +1297,7 @@ func (m model) statusBar(c *canvas) rect {
 	}
 	if d := m.activeQuestion(); d != nil {
 		if c != nil {
-			hint, role := d.hint(width), "muted"
+			hint, role := d.hint(width, m.narrow()), "muted"
 			if d.notice != "" {
 				role = "notice"
 			} else if f := m.copyFeedback; f != nil && f.chatID == m.chat().ID && f.notice != "" {
@@ -1329,26 +1329,31 @@ func (m model) statusBar(c *canvas) rect {
 	mode := m.reviewLabel()
 	label := ""
 	link := m.updatesLink()
+	// The mobile header already provides a touch target for All chats.
+	send, chats := "Enter Send", "   Tab Chats"
+	if m.narrow() {
+		send, chats = "", ""
+	}
 	hint := "/ Search   p Pin   d Delete   " + link + "   ? Help"
 	switch m.focus {
 	case focusChat:
-		hint = "Enter Write   Tab Chats   ? Help"
+		hint = "Enter Write" + chats + "   ? Help"
 	case focusComposer:
-		hint = "Enter Send   Tab Chats"
+		hint = send + chats
 		if m.chat().Status == "working" {
-			hint = "Esc Cancel   Tab Chats"
+			hint = "Esc Cancel" + chats
 			if m.chat().Draft != "" {
 				hint = "Enter Queue   Esc Cancel"
 				if session.SupportsSteering(m.chat().Agent) {
 					hint = "Enter Queue   Alt+Enter Steer   Esc Cancel"
 				}
 			} else if m.chat().Mailbox != nil {
-				hint = "Ctrl+X Drop last   Esc Cancel run   Tab Chats"
+				hint = "Ctrl+X Drop last   Esc Cancel run" + chats
 			}
 		} else if m.chat().Status == "waiting" {
-			hint = "Esc Stop waiting   Tab Chats"
+			hint = "Esc Stop waiting" + chats
 		} else if m.chat().Draft != "" {
-			hint = "Enter Send   Esc Clear   Tab Chats"
+			hint = strings.TrimSpace(send + "   Esc Clear" + chats)
 		}
 	case focusSearch:
 		hint = "Enter Open   Esc Cancel"
@@ -1365,11 +1370,11 @@ func (m model) statusBar(c *canvas) rect {
 		hints := []string{hint, "/ Search   d Delete   " + link + "   ? Help", "d Delete   " + link + "   ? Help", link + "   ? Help", link, "? Help"}
 		switch m.focus {
 		case focusChat:
-			hints = []string{"Enter Write   Tab Chats   ? Help", "Enter Write   Tab Chats", "Tab Chats", "Tab"}
+			hints = []string{hint, "Enter Write", "↵ Write"}
 		case focusComposer:
-			hints = []string{hint, "Tab Chats", "Tab"}
+			hints = []string{hint, ""}
 			if m.chat().Status == "waiting" {
-				hints = []string{hint, "Esc Stop waiting", "Esc Stop"}
+				hints = []string{hint, "Esc Stop"}
 			} else if m.chat().Status == "working" && m.chat().Draft != "" {
 				hints = []string{hint, "↵ Queue"}
 				if session.SupportsSteering(m.chat().Agent) {
@@ -1377,8 +1382,8 @@ func (m model) statusBar(c *canvas) rect {
 				}
 			} else if m.chat().Mailbox != nil {
 				hints = []string{hint, "Ctrl+X Drop last", "^X Drop"}
-			} else if m.chat().Status != "working" {
-				hints = []string{hint, "↵ Send   Tab Chats", "Tab Chats", "Tab"}
+			} else if m.chat().Status == "working" {
+				hints = []string{hint, "Esc"}
 			}
 		case focusSearch:
 			hints = []string{"Enter Open   Esc Cancel", "↵ Open   Esc Cancel"}
@@ -1392,7 +1397,7 @@ func (m model) statusBar(c *canvas) rect {
 		hint = m.notice
 	}
 	if m.replySuffix() != "" {
-		hint = fittingHint(available, "→ Accept   Esc Clear   Tab Chats", "→ Accept   Tab Chats", "→ Accept")
+		hint = fittingHint(available, "→ Accept   Esc Clear"+chats, "→ Accept"+chats, "→ Accept")
 	}
 	bar := m.layout().StatusBar
 	if !bar.Hints && m.notice == "" && m.focus != focusSearch {
@@ -1422,7 +1427,7 @@ func (m model) statusBar(c *canvas) rect {
 				hint = "No chat pinned to " + cmd
 			}
 		} else if cmd != "" {
-			hint = fittingHint(available, "Enter Run "+cmd+"   Tab Chats", "Enter Run "+cmd, "Enter Run")
+			hint = fittingHint(available, "Enter Run "+cmd+chats, "Enter Run "+cmd, "Enter Run")
 		}
 	}
 	if m.waitingSlash != nil {
@@ -1452,7 +1457,7 @@ func (m model) statusBar(c *canvas) rect {
 			}
 		}
 	} else if m.chat().Question != nil && (m.focus == focusComposer || m.focus == focusChat) {
-		hint = fittingHint(room, "Ctrl+O Answer question   Esc Cancel run   Tab Chats", "Ctrl+O Answer   Esc Cancel run", "Ctrl+O Answer")
+		hint = fittingHint(room, "Ctrl+O Answer question   Esc Cancel run"+chats, "Ctrl+O Answer   Esc Cancel run", "Ctrl+O Answer")
 		mode = ""
 	}
 	if mode != "" {

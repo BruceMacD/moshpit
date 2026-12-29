@@ -300,8 +300,13 @@ func TestTabCyclesBetweenChatListAndInput(t *testing.T) {
 func TestTabReturnsToChatsDuringTurn(t *testing.T) {
 	for _, width := range []int{24, 120} {
 		m := resized(testModel(), width, 24)
+		m.chats[1].Unread = false
+		running, idle := "Esc Cancel", ""
+		if !m.narrow() {
+			running, idle = "Esc Cancel   Tab Chats", "Enter Send   Tab Chats"
+		}
 		press(&m, "enter")
-		if footer := plainRows(m)[m.statusY()]; !strings.Contains(footer, "Tab Chats") || strings.Contains(footer, "Send") {
+		if footer := plainRows(m)[m.statusY()]; !strings.HasSuffix(strings.TrimSpace(footer), running) || strings.Contains(footer, "Send") {
 			t.Fatalf("unexpected running footer at width %d: %q", width, footer)
 		}
 		press(&m, "tab")
@@ -313,9 +318,44 @@ func TestTabReturnsToChatsDuringTurn(t *testing.T) {
 		if m.focus != focusComposer || m.View().Cursor == nil {
 			t.Fatalf("Tab should resume typing after the turn finishes at width %d", width)
 		}
-		if footer := plainRows(m)[m.statusY()]; !strings.Contains(footer, "Tab Chats") || strings.Contains(footer, "Esc") {
+		footer := strings.TrimSpace(plainRows(m)[m.statusY()])
+		if m.narrow() && footer != "" || !strings.HasSuffix(footer, idle) || strings.Contains(footer, "Esc") {
 			t.Fatalf("unexpected idle footer at width %d: %q", width, footer)
 		}
+	}
+}
+
+func TestMobileChatFooter(t *testing.T) {
+	m := testModel()
+	m.focus = focusComposer
+	m.chat().Status = "done"
+	m.chats[1].Unread = false
+	for _, width := range []int{20, 40, narrowWidth - 1} {
+		m = resized(m, width, 24)
+		check := func(want string) {
+			t.Helper()
+			footer := strings.TrimSpace(plainRows(m)[m.statusY()])
+			if strings.Contains(footer, "Tab") || strings.Contains(footer, "Send") || !strings.Contains(footer, want) || want == "" && footer != "" {
+				t.Fatalf("unexpected mobile footer at %d columns: got %q, want %q", width, footer, want)
+			}
+		}
+		check("")
+		m.chat().insert("draft")
+		check("Esc Clear")
+		press(&m, "esc")
+		m.chat().Suggestion = "Run the tests"
+		check("→ Accept")
+		m.chat().Suggestion = ""
+		m.chat().insert("/usage")
+		check("Enter Run")
+		press(&m, "esc")
+		m.focus = focusChat
+		check("Write")
+		m.focus = focusComposer
+	}
+	m = resized(m, narrowWidth, 24)
+	if footer := plainRows(m)[m.statusY()]; !strings.Contains(footer, "Enter Send   Tab Chats") {
+		t.Fatalf("desktop footer did not return on resize: %q", footer)
 	}
 }
 
@@ -328,7 +368,7 @@ func TestNoApprovalsShortcut(t *testing.T) {
 		for _, width := range []int{24, 49, 120} {
 			resizedModel := resized(m, width, 23)
 			row := plainRows(resizedModel)[resizedModel.statusY()]
-			if strings.Contains(row, "No approvals") || strings.Contains(row, "Shift+Tab") || !strings.Contains(row, "Tab") {
+			if strings.Contains(row, "No approvals") || strings.Contains(row, "Shift+Tab") {
 				t.Fatalf("unexpected default %s footer at %d columns: %s", agent.Name, width, row)
 			}
 		}
