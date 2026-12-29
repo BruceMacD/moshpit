@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v2"
 	"moshpit/internal/session"
+	"moshpit/internal/uiconfig"
 )
 
 type surface uint8
@@ -27,6 +28,7 @@ type styleKey struct {
 	glow     uint8
 	fade     uint8
 	markdown markdownStyle
+	custom   *uiconfig.Style
 }
 
 // Each client owns its style IDs. Transcript spans and canvas cells share the
@@ -34,6 +36,8 @@ type styleKey struct {
 type theme struct {
 	colors           palette
 	colorfulMarkdown bool
+	background       color.Color
+	userStyle        *uiconfig.Style
 	ids              map[styleKey]int
 	styles           []ansiStyle
 }
@@ -70,6 +74,7 @@ func (t *theme) faded(id int, percent uint8) int {
 // A terminal can reply after the first frame. Preserve the style IDs already
 // stored in wrapped Markdown and syntax-highlighted code.
 func (t *theme) setBackground(bg color.Color) {
+	t.background = bg
 	r, g, b, _ := bg.RGBA()
 	p := &t.colors.Pane
 	p.R, p.G, p.B = byte(r>>8), byte(g>>8), byte(b>>8)
@@ -89,6 +94,13 @@ func (t *theme) render(key styleKey) ansiStyle {
 		return ansiStyle{key, prefix, "\x1b[0m"}
 	}
 	style := t.colors.style(key)
+	custom := key.custom
+	if key.role == "user" || key.role == "userMuted" {
+		custom = t.userStyle
+	}
+	if custom != nil {
+		style = applyUIStyle(custom, style)
+	}
 	if key.markdown != 0 {
 		style = key.markdown.apply(style, &t.colors, t.colorfulMarkdown)
 	}
@@ -101,7 +113,7 @@ func (t *theme) render(key styleKey) ansiStyle {
 			bg = t.colors.Pane
 		}
 		fg := style.GetForeground().(ink)
-		style = style.Foreground(fg.blend(bg, key.fade))
+		style = style.Foreground(fg.Blend(bg, key.fade))
 	}
 	rendered := style.Render("X")
 	marker := strings.IndexByte(rendered, 'X')
@@ -125,22 +137,19 @@ func (p *palette) imageBackground(k styleKey) (ink, bool) {
 	return bg, ok
 }
 
-func (base ink) blend(target ink, percent uint8) ink {
-	mix := func(a, b byte) byte { return byte(int(a) + (int(b)-int(a))*int(percent)/100) }
-	base.R, base.G, base.B = mix(base.R, target.R), mix(base.G, target.G), mix(base.B, target.B)
-	return base
-}
-
 func (p *palette) style(k styleKey) lipgloss.Style {
 	base := lipgloss.NewStyle()
 	if k.bg != terminalBG || k.glow != 0 {
 		bg := [...]ink{terminalBG: p.Pane, inputBG: p.Input, selectionBG: p.Selection}[k.bg]
 		if k.glow != 0 {
-			bg = bg.blend(p.Accent, k.glow)
+			bg = bg.Blend(p.Accent, k.glow)
 		}
 		base = base.Background(bg)
 	}
 	switch k.role {
+	case "uiAction":
+		// Use the terminal's own contrast even for a nearly invisible palette.
+		return base.Reverse(true).Bold(true)
 	case "border":
 		return base.Foreground(p.Border)
 	case "muted":
@@ -172,7 +181,7 @@ func (p *palette) style(k styleKey) lipgloss.Style {
 		if k.role == "userMuted" {
 			fg = p.Placeholder
 		}
-		return base.Foreground(fg).Background(p.Pane.blend(white, 4))
+		return base.Foreground(fg).Background(p.Pane.Blend(white, 4))
 	case "input":
 		return base.Foreground(p.InputText).Background(p.Input)
 	case "inputMuted":

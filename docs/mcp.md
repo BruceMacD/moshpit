@@ -1,6 +1,6 @@
-# Session messaging and delegation over MCP
+# Session messaging, delegation and UI previews over MCP
 
-Moshpit connects Claude Code, Codex, Pi, Omp, OpenCode, Hermes and Antigravity to ten local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, and collect replies. Each session keeps its own conversation and provider resume state.
+Moshpit connects Claude Code, Codex, Pi, Omp, OpenCode, Hermes and Antigravity to local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, collect replies and preview interface changes. Each session keeps its own conversation and provider resume state.
 
 ## Try it
 
@@ -54,6 +54,18 @@ Use numeric Moshpit session IDs from `list_sessions`. A **receipt** is the pair 
 | `create_session` | `prompt` and optional settings below | Start a child. Return its metadata, directory and first receipt. Uncollected results resume the parent automatically. |
 | `wait_for_turn` | `session_id` and `run_id`, optional `timeout_secs` | Collect the status and final assistant message for a turn you sent. Replies are clipped at 64 KiB. |
 | `interrupt_session` | `session_id` and `run_id` | Remove a queued message or cancel an active turn you sent. Use `wait_for_turn` to confirm its outcome. |
+| `get_ui` | None | Saved UI overrides, preview status, customization guide and example. |
+| `preview_ui` | `layout` | Validate a complete JSON layout and offer a live preview in the user's terminals. |
+
+### Preview a UI change
+
+Call `get_ui` and edit its `layout` object, keeping unrelated overrides. Pass the complete object as `layout` to `preview_ui`. For example, starting from the default layout, this hides the animation only on narrow screens.
+
+```json
+{ "layout": { "mobile": { "newChat": { "animation": false } } } }
+```
+
+The [layout settings](../internal/uiconfig/guide.md) apply across projects on the same machine. One preview can be open at a time. The user chooses **Keep** or **Revert** in Moshpit. A successful tool call means the preview is ready for review. It does not save the proposed settings. An empty `layout` object previews the defaults.
 
 ### Ask a peer
 

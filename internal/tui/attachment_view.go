@@ -26,7 +26,7 @@ const (
 
 // Keep markers visible even when the pane is too small for preview cards.
 func (m model) attachmentHeight() int {
-	if m.chat().Attachments == nil {
+	if m.chat().Attachments == nil || !m.layout().Composer.AttachmentPreviews {
 		return 0
 	}
 	_, width := m.conversationLayout()

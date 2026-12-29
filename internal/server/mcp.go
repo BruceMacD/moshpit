@@ -143,6 +143,8 @@ func (a *agentTools) server() *mcp.Server {
 	addTool(srv, "read_session", "Read a page of prompts and assistant replies, newest page first.", a.readSession)
 	addTool(srv, "list_harnesses", "List installed local agent harnesses and capabilities.", a.listHarnesses)
 	addTool(srv, "list_models", "List model choices for an installed harness in the current project.", a.listModels)
+	addTool(srv, "get_ui", "Read the saved Moshpit UI layout, preview status and customization guide. Use before preview_ui.", a.getUI)
+	addTool(srv, "preview_ui", "Preview a requested Moshpit layout in the user's terminals. Start with get_ui and leave Keep or Revert to the user.", a.previewUI)
 	addTool(srv, "send_message", "Send to another session. Starts when idle or queues in order. To steer your own running request, use mode=steer and its run_id. Set wait to collect the reply.", a.sendMessage)
 	addTool(srv, "create_session", "Delegate a task to a new child in this project. Only top-level sessions can create children. The result resumes you when idle unless collected by a wait.", a.createSession)
 	addTool(srv, "wait_for_turn", "Collect the reply for a turn you started. A timeout leaves the turn running. If awaiting_input or awaiting_approval, the user must respond in the target chat.", a.waitForTurn)

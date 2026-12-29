@@ -1,0 +1,21 @@
+{
+  "colors": { "accent": "#86D7AA", "selection": "#172C27" },
+  "sidebar": {
+    "width": 38,
+    "row": [["icon", "title", "status", "pin"], ["project", "spacer", "model"]]
+  },
+  "chat": { "header": [["title", "age"], ["icon", "harness", "model", "spacer", "project"]] },
+  "transcript": { "maxWidth": 88, "userPadding": 0 },
+  "composer": { "placeholder": "What should we work on?" },
+  "statusBar": { "fields": ["context", "tokens", "cost"] },
+  "rules": [
+    { "when": { "unread": true }, "titleStyle": { "bold": true, "color": "#86D7AA" } },
+    { "when": { "status": "question" }, "titleStyle": { "color": "#FFB765" } }
+  ],
+  "mobile": {
+    "sidebar": { "rowHeight": 3 },
+    "chat": { "header": [["title"], ["project", "spacer", "model"]] },
+    "statusBar": { "hints": false },
+    "newChat": { "animation": false }
+  }
+}
