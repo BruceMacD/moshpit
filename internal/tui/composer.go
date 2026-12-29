@@ -22,7 +22,7 @@ type draftCache struct {
 
 func (m model) composerWidth() int {
 	_, inner := m.conversationLayout()
-	return max(1, inner-2*composerInset)
+	return max(1, inner-2*m.composerInset())
 }
 
 // Layout, hit testing and vertical navigation share the same byte offsets.

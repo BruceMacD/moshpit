@@ -20,7 +20,7 @@ func (m model) mobileSessionHeader(c *canvas, title string) {
 // leave space for the keyboard, a status message and the Start outline.
 func (m model) mobileWelcomeLayout(r rect, art int) welcomeLayout {
 	header := m.mobileHeaderHeight()
-	n := max(1, len(m.form.recent))
+	n := max(1, len(m.recentChoices()))
 	fastRows := 0
 	if m.form.reserveFastRow() {
 		fastRows = 1
@@ -114,7 +114,7 @@ func (m *model) clickMobileWelcome(l welcomeLayout, x, y int) {
 	default:
 		// Include the screen margins in the outermost targets.
 		x = max(l.x, min(l.x+l.width-1, x))
-		for i := range f.recent {
+		for i := range m.recentChoices() {
 			if l.recent[i].contains(x, y) {
 				f.field = comboField
 				m.selectRecent(i)
@@ -194,7 +194,7 @@ func (m *model) mobileSessionFields(c *canvas, l welcomeLayout) {
 	}
 	c.put(l.combo, l.x+l.width-8, "[ More ]", moreRole, 8, 0)
 	current := f.pairIndex(f.combo)
-	for i, pair := range f.recent {
+	for i, pair := range m.recentChoices() {
 		r := l.recent[i]
 		selected := current == i
 		tile, nameRole, descriptionRole := c, "text", "muted"

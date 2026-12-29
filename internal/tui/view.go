@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 	"moshpit/internal/session"
+	"moshpit/internal/uiconfig"
 )
 
 type cell struct {
@@ -38,6 +39,8 @@ type canvas struct {
 	imagePaths map[int]string
 	logos      agentLogos
 	spinnerID  int
+	spinner    string
+	custom     *uiconfig.Style
 }
 
 func newCanvas(width, height int, t *theme) *canvas {
@@ -59,6 +62,11 @@ func (c canvas) on(bg surface) *canvas {
 	return &c
 }
 
+func (c canvas) styled(style *uiconfig.Style) *canvas {
+	c.custom = style
+	return &c
+}
+
 func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spans ...styleSpan) {
 	if y < 0 || y >= len(c.rows) || x >= c.width {
 		return
@@ -74,7 +82,7 @@ func (c *canvas) put(y, x int, text, role string, width int, agentIndex int, spa
 	if available <= 0 {
 		return
 	}
-	style := c.theme.id(styleKey{role: role, agent: agentIndex, bg: c.bg, glow: c.glow, fade: c.fade})
+	style := c.theme.id(styleKey{role: role, agent: agentIndex, bg: c.bg, glow: c.glow, fade: c.fade, custom: c.custom})
 	column := 0
 	for len(text) > 0 && column < available {
 		cluster, charWidth := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
@@ -160,14 +168,50 @@ func (m model) sidebarPaneWidth() int {
 	if m.narrow() {
 		return m.width
 	}
-	return m.sidebarWidth
+	if width := m.layout().Sidebar.Width; width != 0 {
+		return m.clampSidebar(cmp.Or(m.customWidth, width))
+	}
+	return m.clampSidebar(m.sidebarWidth)
+}
+
+func (m model) clampSidebar(width int) int {
+	return max(23, min(m.width-36, width))
+}
+
+func (m model) rightSidebar() bool {
+	return !m.narrow() && len(m.chats) > 0 && m.layout().Sidebar.Position == "right"
+}
+
+func (m model) dividerX() int {
+	if m.rightSidebar() {
+		return m.width - m.sidebarPaneWidth()
+	}
+	return m.sidebarPaneWidth() - 1
+}
+
+func (m model) sidebarX() int {
+	if m.rightSidebar() {
+		return m.dividerX() + 1
+	}
+	return 0
 }
 
 func (m model) conversationX() int {
-	if m.narrow() || len(m.chats) == 0 {
+	if m.narrow() || len(m.chats) == 0 || m.rightSidebar() {
 		return 0
 	}
-	return m.sidebarWidth
+	return m.sidebarPaneWidth()
+}
+
+func (m model) conversationRight() int {
+	if m.rightSidebar() {
+		return m.dividerX()
+	}
+	return m.width
+}
+
+func (m model) inConversation(x int) bool {
+	return x >= m.conversationX() && x < m.conversationRight()
 }
 
 func (m model) dialogOpen() bool {
@@ -180,13 +224,23 @@ func (m model) editingDraft() bool {
 
 func (m model) renderCanvas() *canvas {
 	c := newCanvas(m.width, m.height, m.theme)
+	l := m.layout()
+	c.spinner = l.Spinner
+	if l.ReducedMotion {
+		c.spinner = "static"
+	}
 	if m.images != nil && m.trueColor {
-		c.logos = m.images.logos
-		c.spinnerID = m.images.spinnerID
+		if l.Icons == "auto" {
+			c.logos = m.images.logos
+		}
+		if c.spinner == "auto" {
+			c.spinnerID = m.images.spinnerID
+		}
 	}
 	if m.showSidebar() {
 		m.sidebar(c)
 	}
+	c.width = m.conversationRight()
 	if m.form.open {
 		m.welcomeView(c)
 	} else if m.review != nil {
@@ -194,14 +248,23 @@ func (m model) renderCanvas() *canvas {
 	} else if m.showConversation() {
 		m.transcript(c)
 	}
+	c.width = m.width
 	if m.framed() {
-		c.frame(0, m.sidebarRight(), m.statusY())
-		c.frame(m.conversationX(), m.width, m.statusY())
+		c.frame(m.sidebarX(), m.sidebarRight(), m.statusY())
+		c.frame(m.conversationX(), m.conversationRight(), m.statusY())
+	}
+	if m.draggingSidebar && !m.narrow() {
+		for y := range m.statusY() {
+			c.put(y, m.dividerX(), "│", "accent", 1, 0)
+		}
 	}
 	if f := m.copyFeedback; m.form.open && f != nil && f.chatID == m.preferences().id && f.notice != "" {
 		c.put(m.statusY(), 0, " "+f.notice, "notice", m.width, 0)
 	} else if !m.form.open || m.showSidebar() || m.notice != "" || m.sessionUpdateHint() != "" {
 		m.statusBar(c)
+	}
+	if m.showUIBanner() {
+		m.uiBanner(c)
 	}
 	if m.form.picking && m.form.field != projectField {
 		m.pickerView(c)
@@ -242,7 +305,7 @@ func (m model) View() tea.View {
 	dialogOpen := m.dialogOpen()
 	if m.focus == focusSearch && !dialogOpen {
 		search := m.sidebarHeader().search
-		view.Cursor = tea.NewCursor(min(m.sidebarPaneWidth()-3, search.width-2, 4+runewidth.StringWidth(m.searchQuery)), search.y)
+		view.Cursor = tea.NewCursor(search.x+min(m.sidebarPaneWidth()-3, search.width-2, 4+runewidth.StringWidth(m.searchQuery)), search.y)
 	} else if c.hasInput && (m.formInputFocused() || m.activeQuestion() != nil || (m.focus == focusComposer && !dialogOpen)) {
 		view.Cursor = tea.NewCursor(c.inputX, c.inputY)
 	}
@@ -259,7 +322,7 @@ func (m model) formInputFocused() bool {
 // Single-pane layouts keep the full terminal width. A short session form
 // needs both edge rows for its controls.
 func (m model) framed() bool {
-	return !m.narrow() && len(m.chats) > 0 && m.height >= 12
+	return !m.narrow() && len(m.chats) > 0 && m.height >= 12 && m.layout().Borders
 }
 
 func (c *canvas) frame(left, right, height int) {
@@ -280,7 +343,7 @@ func (m model) sidebarRight() int {
 	if m.narrow() {
 		return m.width
 	}
-	return m.sidebarWidth - 1
+	return m.sidebarX() + m.sidebarPaneWidth() - 1
 }
 
 // MOSHPIT drawn on a 2×4 dot grid per cell. The narrow cut keeps the
@@ -322,6 +385,12 @@ func (m model) sidebarHeader() sidebarHeader {
 		}
 	}
 	switch {
+	case !m.layout().Sidebar.Logo:
+		h.search.y = panePadding
+		if m.narrow() {
+			h.exit.height = 1
+		}
+		return h
 	case right-3 < 19 || m.height < 12 || m.narrow() && m.height < 16:
 		h.wordmark = []string{"MOSHPIT"}
 	case right-4 < 29:
@@ -375,7 +444,17 @@ func (m model) sidebarSearch(c *canvas, r rect) {
 }
 
 func (m model) sidebar(c *canvas) {
-	right := m.sidebarRight()
+	// Sidebar painting uses local columns. Hit targets stay in screen
+	// coordinates, including when the sidebar is on the right.
+	right := m.sidebarRight() - m.sidebarX()
+	if x := m.sidebarX(); x != 0 {
+		side := *c
+		side.width, side.rows = right, make([][]cell, len(c.rows))
+		for y, row := range c.rows {
+			side.rows[y] = row[x:]
+		}
+		c = &side
+	}
 	header := m.sidebarHeader()
 	for i, line := range header.wordmark {
 		c.put(panePadding+i, 2, line, "title", right-3, 0)
@@ -410,6 +489,18 @@ func (m model) sidebar(c *canvas) {
 		if m.glow != nil && m.glow.id == chat.ID {
 			item.glow = m.glow.strength
 		}
+		style := m.appearance(&chat, true).titleStyle
+		for line := row.y; line < row.y+row.height; line++ {
+			item.put(line, 0, "", titleRole, right, 0)
+		}
+		if fields := m.layout().Sidebar.Row; fields != nil {
+			for i, keys := range fields {
+				if y+i >= row.y && y+i < row.y+row.height {
+					m.drawFields(&item, &chat, keys, y+i, 2, right-4, titleRole, style)
+				}
+			}
+			continue
+		}
 		mark := session.Agents[chat.Agent].Mark
 		markWidth := runewidth.StringWidth(mark)
 		// Keep the shortcut at the right edge as activity comes and goes.
@@ -428,13 +519,7 @@ func (m model) sidebar(c *canvas) {
 		}
 		title := m.displayTitle(&chat)
 		visible := fit(title, titleWidth, m.lowColor)
-		if row.y < y {
-			item.put(y-1, 0, "", titleRole, right, 0)
-		}
-		if y+1 < row.y+row.height {
-			item.put(y+1, 0, "", titleRole, right, 0)
-		}
-		item.put(y, 0, "  "+mark+" "+visible, titleRole, right, 0)
+		item.styled(style).put(y, 3+markWidth, visible, titleRole, ansi.StringWidth(visible), 0)
 		if !m.lowColor && visible != "" && len(visible) < len(title) {
 			item.fadeTitle(y, 3+markWidth, ansi.StringWidth(visible))
 		}
@@ -476,11 +561,6 @@ func (m model) sidebar(c *canvas) {
 		shortcutX := right - inset - shortcutWidth
 		c.put(m.paneBottom(), inset, "+ New chat", "accent", shortcutX-inset-1, 0)
 		c.put(m.paneBottom(), shortcutX, shortcut, "muted", shortcutWidth, 0)
-	}
-	if m.draggingSidebar && !m.narrow() {
-		for y := range m.statusY() {
-			c.put(y, right, "│", "accent", 1, 0)
-		}
 	}
 }
 
@@ -535,7 +615,8 @@ type lineCacheKey struct {
 	previewRows                       int
 	usageReports                      int
 	selected, agent, inner, codeWidth int
-	expanded                          bool
+	reasoning                         bool
+	tools                             string
 	imageRows, cellWidth, cellHeight  int
 	directory                         string
 }
@@ -543,7 +624,7 @@ type lineCacheKey struct {
 // Code uses every interior cell, unlike prose which has a reading margin.
 func (m model) codeBounds() (x, width int) {
 	x = m.conversationX()
-	width = m.width - x
+	width = m.conversationRight() - x
 	if m.framed() {
 		x++
 		width -= 2
@@ -556,7 +637,17 @@ func (m model) transcriptLines() []transcriptLine {
 	chat := m.chats[m.selected]
 	_, inner := m.conversationLayout()
 	_, codeWidth := m.codeBounds()
-	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, inner: inner, codeWidth: codeWidth, expanded: m.expanded}
+	opts := m.layout().Transcript
+	appearance := m.appearance(&chat, false)
+	tools := appearance.tools
+	if m.expanded {
+		if tools == "expanded" {
+			tools = "summary"
+		} else {
+			tools = "expanded"
+		}
+	}
+	key := lineCacheKey{approval: chat.Approval, selected: m.selected, agent: chat.Agent, inner: inner, codeWidth: codeWidth, reasoning: appearance.reasoning, tools: tools}
 	key.usageReports = len(chat.UsageReports)
 	if m.images != nil && m.trueColor {
 		key.imageRows = m.imageRows()
@@ -592,13 +683,21 @@ func (m model) transcriptLines() []transcriptLine {
 			lines = append(lines, transcriptLine{text: row, role: role})
 		}
 	}
+	space := func(role string, n int) {
+		for range n {
+			add(role, "")
+		}
+	}
 	render := func(message session.Message) {
 		switch message.Role {
 		case "user":
-			add("user", "")
+			space("user", opts.UserPadding)
 			lines = append(lines, m.messageLines(message.Text, "user", inner, blocks)...)
-			add("user", "")
+			space("user", opts.UserPadding)
 		case "thinking":
+			if !key.reasoning {
+				return
+			}
 			if inner >= 48 {
 				add("subtle", hanging("Thinking  ·  ", "     ", message.Text, inner)...)
 			} else {
@@ -606,7 +705,10 @@ func (m model) transcriptLines() []transcriptLine {
 				add("subtle", hanging("     ", "     ", message.Text, inner)...)
 			}
 		case "tool":
-			if m.expanded {
+			if tools == "hidden" {
+				return
+			}
+			if tools == "expanded" {
 				add("muted", hanging("› ", "  ", message.Text, inner)...)
 			} else {
 				summary := strings.Join(strings.Fields(message.Text), " ")
@@ -616,7 +718,7 @@ func (m model) transcriptLines() []transcriptLine {
 				add("muted", fit("› "+summary, inner, true))
 			}
 		case "result":
-			if !m.expanded && !strings.HasPrefix(message.Text, "Failed:") {
+			if tools != "expanded" && !strings.HasPrefix(message.Text, "Failed:") {
 				return
 			}
 			add("subtle", hanging("  ", "  ", message.Text, inner)...)
@@ -625,7 +727,7 @@ func (m model) transcriptLines() []transcriptLine {
 		default:
 			lines = append(lines, m.messageLines(message.Text, "text", inner, blocks)...)
 		}
-		add("text", "")
+		space("text", opts.Spacing)
 	}
 	reports := chat.UsageReports
 	renderReports := func(after int) {
@@ -635,7 +737,7 @@ func (m model) transcriptLines() []transcriptLine {
 			if report.After == after {
 				render(session.Message{Role: "user", Text: "/usage"})
 				lines = append(lines, usageLines(report.Usage, min(inner, 50))...)
-				add("text", "")
+				space("text", opts.Spacing)
 			}
 		}
 	}
@@ -758,6 +860,11 @@ func mobileChatDetails(project string, lastUsed time.Time, width int) string {
 
 func (m model) transcriptHeader(c *canvas, x, width int) {
 	chat := m.chats[m.selected]
+	style := m.appearance(&chat, false).titleStyle
+	if rows := m.layout().Chat.Header; rows != nil {
+		m.customHeader(c, rows, x, width, style)
+		return
+	}
 	agent := session.Agents[chat.Agent]
 	modelName := m.modelLabel(chat.Agent, chat.Model)
 	modelLabel := agent.Name
@@ -774,10 +881,7 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 	}
 	// The registered name can be an absolute path when two projects
 	// share a name. A worktree still belongs to its original project.
-	var project string
-	if path := cmp.Or(chat.ProjectPath, chat.Project); path != "" {
-		project = cleanContent(filepath.Base(path))
-	}
+	project := chat.projectName()
 	modelX, modelY, modelWidth := x, 2, width
 	if m.narrow() {
 		titleY = m.mobileTitleY()
@@ -807,7 +911,7 @@ func (m model) transcriptHeader(c *canvas, x, width int) {
 		}
 	}
 	title := fit(m.displayTitle(&chat), titleWidth, true)
-	c.put(titleY, x, title, "title", titleWidth, 0)
+	c.styled(style).put(titleY, x, title, "title", titleWidth, 0)
 	room := modelWidth - markWidth
 	speed := ""
 	if chat.Speed == session.Fast {
@@ -885,10 +989,20 @@ func (m model) transcript(c *canvas) {
 // The mobile button, title and bottom padding take five rows. Drop the
 // padding, then collapse the button, to leave six rows when the keyboard opens.
 func (m model) transcriptTop() int {
+	const minBodyRows = 6
+	if rows := m.layout().Chat.Header; rows != nil && !m.form.open {
+		if m.narrow() {
+			// Always leave a way back to All chats, even with no header.
+			return max(1, min(3+len(rows), m.paneBottom()+1-minBodyRows))
+		}
+		if len(rows) == 0 && !m.framed() {
+			return 0
+		}
+		return panePadding + len(rows)
+	}
 	if !m.narrow() {
 		return 3
 	}
-	const minBodyRows = 6
 	return max(3, min(5, m.paneBottom()+1-minBodyRows))
 }
 
@@ -899,7 +1013,14 @@ func (m model) transcriptHeight() int {
 // Both panes have the same inset from the top edge and the footer.
 const panePadding = 1
 
-func (m model) statusY() int    { return m.height - 1 }
+func (m model) statusY() int {
+	// Keep the customized status bar visible during a preview. On short
+	// terminals the controls can borrow the usual hint row when it's idle.
+	if m.preview != nil && m.height >= 13 {
+		return m.height - 2
+	}
+	return m.height - 1
+}
 func (m model) paneBottom() int { return m.statusY() - 1 - panePadding }
 
 func (m model) runStatus(c *canvas, y, x, width int) {
@@ -920,8 +1041,10 @@ func (m model) runStatus(c *canvas, y, x, width int) {
 		hint := fittingHint(width, "? Answer question   Ctrl+O", "? Answer   Ctrl+O", "? Answer")
 		c.put(y, x, hint, "notice", width, 0)
 	case chat.Status == "working":
-		elapsed := max(0, m.spinnerTime.Sub(chat.RunStartedAt))
-		timer := elapsed.Truncate(time.Second).String()
+		timer := ""
+		if m.layout().StatusBar.Elapsed {
+			timer = m.elapsed(chat)
+		}
 		label := chat.RunStep
 		if m.updates != nil && m.updates[chat.Agent].Status == session.Installing {
 			label = "Waiting for " + session.Agents[chat.Agent].Name + " update"
@@ -967,7 +1090,8 @@ func (m model) composer(c *canvas) {
 	x := m.conversationX()
 	margin, inner := m.conversationLayout()
 	draft := m.composerLayout()
-	top := draft.y - 1
+	config := m.layout().Composer
+	top := draft.y - m.composerPaddingY()
 	bodyTop, bottom := m.transcriptTop(), m.paneBottom()
 	if top-1-m.attachmentHeight() > bottom {
 		return
@@ -978,11 +1102,13 @@ func (m model) composer(c *canvas) {
 	for _, card := range m.attachmentCards() {
 		card.draw(c)
 	}
+	input := c
 	role, muted := "text", "muted"
 	if m.focus == focusComposer {
+		input = c.styled(config.Style)
 		role, muted = "input", "inputMuted"
-		if top >= bodyTop && top <= bottom {
-			c.put(top, x, "", role, m.width-x, 0)
+		if !config.Compact && top >= bodyTop && top <= bottom {
+			input.put(top, x, "", role, c.width-x, 0)
 		}
 	}
 	if len(draft.rows) == 0 {
@@ -993,13 +1119,13 @@ func (m model) composer(c *canvas) {
 	for i, row := range draft.rows {
 		y := draft.y + i
 		if m.chat().Draft == "" && suffix == "" {
-			c.band(y, x, draft.x, fit("Message…", draft.width, true), muted)
+			input.band(y, x, draft.x, fit(config.Placeholder, draft.width, true), muted)
 		} else {
-			c.band(y, x, draft.x, row.text, role, m.attachmentSpans(row)...)
+			input.band(y, x, draft.x, row.text, role, m.attachmentSpans(row)...)
 		}
 	}
-	if y := draft.y + len(draft.rows); m.focus == focusComposer && y <= bottom {
-		c.put(y, x, "", role, m.width-x, 0)
+	if y := draft.y + len(draft.rows); !config.Compact && m.focus == focusComposer && y <= bottom {
+		input.put(y, x, "", role, c.width-x, 0)
 	}
 	if draft.cursorY < bodyTop || draft.cursorY > bottom {
 		return
@@ -1007,14 +1133,24 @@ func (m model) composer(c *canvas) {
 	c.inputX, c.inputY, c.hasInput = draft.cursorX, draft.cursorY, true
 	if suffix != "" {
 		room := draft.width - (c.inputX - draft.x)
-		c.put(c.inputY, c.inputX, fit(suffix, room, true), "inputMuted", room, 0)
+		input.put(c.inputY, c.inputX, fit(suffix, room, true), "inputMuted", room, 0)
 	}
 	if m.completion != nil {
 		m.completionView(c)
 	}
 }
 
-const composerInset = 2
+func (m model) composerPaddingY() int {
+	if m.layout().Composer.Compact {
+		return 0
+	}
+	return 1
+}
+
+func (m model) composerInset() int {
+	_, inner := m.conversationLayout()
+	return min(m.layout().Composer.Padding, (inner-1)/2)
+}
 
 type composerLayout struct {
 	x, y, width      int
@@ -1045,10 +1181,10 @@ func (l composerLayout) offset(x, y int) int {
 
 func (m model) composerInputX() int {
 	margin, _ := m.conversationLayout()
-	return m.conversationX() + margin + composerInset
+	return m.conversationX() + margin + m.composerInset()
 }
 
-func (m model) composerScreenY() int { return m.composerInputY() - 1 }
+func (m model) composerScreenY() int { return m.composerInputY() - m.composerPaddingY() }
 func (m model) composerInputY() int  { return m.scrollPosition().inputY }
 func (m model) maxScroll() int       { return m.scrollPosition().maximum }
 func (m model) scrollOffset() int    { return m.scrollPosition().offset }
@@ -1083,7 +1219,7 @@ func (m model) scrollPosition() chatScroll {
 	}
 	rows := m.draftRows()
 	viewport := max(1, m.transcriptHeight())
-	leading := 2 + m.attachmentHeight() // Activity, cards and top padding.
+	leading := 1 + m.attachmentHeight() + m.composerPaddingY()
 	start := len(lines) + leading
 	preview := 0
 	if c.Approval != nil {
@@ -1102,7 +1238,7 @@ func (m model) scrollPosition() chatScroll {
 		reserve = max(reserve, 2)
 	}
 	if reserve+leading+len(rows) < viewport {
-		bottom++
+		bottom += m.composerPaddingY()
 	}
 	maximum := max(0, bottom-viewport)
 	scroll := max(0, min(c.Scroll, maximum))
@@ -1258,6 +1394,10 @@ func (m model) statusBar(c *canvas) rect {
 	if m.replySuffix() != "" {
 		hint = fittingHint(available, "→ Accept   Esc Clear   Tab Chats", "→ Accept   Tab Chats", "→ Accept")
 	}
+	bar := m.layout().StatusBar
+	if !bar.Hints && m.notice == "" && m.focus != focusSearch {
+		hint = ""
+	}
 	if m.focus == focusComposer && m.completion == nil {
 		if m.pendingFast[m.chat().ID] {
 			hint = "Checking Fast mode…"
@@ -1320,11 +1460,19 @@ func (m model) statusBar(c *canvas) rect {
 		if m.chat().Approval != nil {
 			fallback = hint
 		}
-		hint = fittingHint(room, mode+" (Shift+Tab)   "+hint, mode+"  "+hint, fallback)
+		hint = strings.TrimSpace(fittingHint(room, mode+" (Shift+Tab)   "+hint, mode+"  "+hint, fallback))
 	}
 	hintWidth := min(width, runewidth.StringWidth(hint))
 	labelWidth := max(0, width-hintWidth-1)
-	if !m.narrow() {
+	if bar.Fields != nil {
+		if m.narrow() {
+			updates = label
+			if updates != "" {
+				updates = "  " + updates
+			}
+		}
+		label = strings.TrimSpace(m.footerFields(bar.Fields, labelWidth-runewidth.StringWidth(updates)) + updates)
+	} else if !m.narrow() {
 		// Keep the update count and shorten the title when space runs out.
 		label = fit(title, labelWidth-runewidth.StringWidth(updates), true) + updates
 	}
@@ -1346,12 +1494,12 @@ func (r rect) contains(x, y int) bool {
 
 // Global dialogs span the terminal. Session setup dialogs stay beside the chat list.
 func (m model) dialogRect(height int) rect {
-	left := 0
+	left, right := 0, m.width
 	if m.form.open {
-		left = m.conversationX()
+		left, right = m.conversationX(), m.conversationRight()
 	}
 	height = max(0, min(height, m.height-2))
-	return rect{left, (m.height - height) / 2, m.width - left, height}
+	return rect{left, (m.height - height) / 2, right - left, height}
 }
 
 func (m model) notificationsRect() rect {
@@ -1518,6 +1666,7 @@ var helpEntries = []helpEntry{
 	{"Enter / Esc", "Send an answer or skip the question set"},
 	{"Ctrl+Y / Ctrl+N", "Allow once or deny a tool request"}, {"Esc", "Cancel the active run"},
 	{"e", "Expand tool activity"}, {"g", "Show the newest message"},
+	{"Ctrl+G / Ctrl+R", "Keep or revert a UI preview"},
 	{"Cmd+C / Ctrl+C", "Copy selected text. Esc clears the selection."},
 	{"/copy", "Copy the latest agent reply as Markdown"},
 	{"/chats", "Focus the chat list"},
@@ -1583,12 +1732,24 @@ func (m model) helpView(c *canvas) {
 }
 
 func (m model) conversationLayout() (int, int) {
-	width := max(0, m.width-m.conversationX())
+	width := max(0, m.conversationRight()-m.conversationX())
 	margin := 2
 	if width >= 76 {
 		margin = 4
 	}
-	return margin, max(1, width-margin*2)
+	t := m.layout().Transcript
+	if t.Margin != nil {
+		margin = max(0, min(*t.Margin, (width-24)/2))
+		if m.framed() {
+			margin = max(1, margin)
+		}
+	}
+	inner := max(1, width-margin*2)
+	if t.MaxWidth != 0 && inner > t.MaxWidth {
+		margin += (inner - t.MaxWidth) / 2
+		inner = t.MaxWidth
+	}
+	return margin, inner
 }
 
 func fit(text string, width int, ellipsis bool) string {

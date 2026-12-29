@@ -171,7 +171,7 @@ func (m model) questionLayout(d *questionForm) questionLayout {
 	if d.scroll < 0 {
 		l.first = max(0, min(l.last, focus, end-l.height))
 	}
-	l.buttons(d, buttonHeight, m.width-m.conversationX())
+	l.buttons(d, buttonHeight, m.conversationRight()-m.conversationX())
 	return l
 }
 

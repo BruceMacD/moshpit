@@ -26,6 +26,9 @@ func Main() {
 }
 
 func run(name string, args []string) error {
+	if len(args) > 0 && args[0] == "ui" {
+		return runUI(args[1:], os.Stdin, os.Stdout)
+	}
 	if len(args) > 0 && (args[0] == "tools" || args[0] == "tool") {
 		return runTools(context.Background(), name, args[1:], os.Stdin, os.Stdout)
 	}
@@ -33,7 +36,7 @@ func run(name string, args []string) error {
 	if restart {
 		args = args[1:]
 	}
-	usage := name + " [open | close | serve | update | tools | mcp]"
+	usage := name + " [--default-ui | open | close | serve | update | ui | tools | mcp]"
 	if len(args) > 1 || restart && len(args) == 1 && args[0] != "serve" {
 		return fmt.Errorf("usage: %s", usage)
 	}
@@ -41,7 +44,7 @@ func run(name string, args []string) error {
 	if len(args) == 1 {
 		command = args[0]
 		switch command {
-		case "open", "close", "serve":
+		case "open", "close", "serve", "--default-ui":
 		case "update":
 			return scripts.Update()
 		case "mcp":
@@ -52,6 +55,7 @@ func run(name string, args []string) error {
 Usage: %s
 
 Run moshpit or its short alias pit to open the terminal UI.
+Use pit ui for live customization. Use pit --default-ui to bypass custom layouts and colors.
 Use pit open to start or reuse the server and print its status.
 Use pit close to stop the server, cancel active agents and close all connected UIs.
 Use pit serve to run it in the foreground.
@@ -118,5 +122,5 @@ Use /exit to detach this UI. /quit-all stops all agents and clients.
 		return err
 	}
 	defer conn.Close()
-	return tui.Run(conn, path)
+	return tui.Run(conn, path, command == "--default-ui")
 }

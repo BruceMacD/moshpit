@@ -13,6 +13,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"moshpit/internal/session"
+	"moshpit/internal/uiconfig"
 )
 
 // A chat is the terminal's local view of a server session, with editing methods.
@@ -72,6 +73,7 @@ type model struct {
 	width             int
 	height            int
 	sidebarWidth      int
+	customWidth       int
 	sidebarScroll     sidebarScroll
 	submitting        int
 	hideLastUsed      int // Suppress the timestamp for the rest of this visit.
@@ -81,6 +83,10 @@ type model struct {
 	lowColor          bool
 	legacyPaste       bool // An older server can only persist and send plain text.
 	theme             *theme
+	ui                *uiconfig.Config
+	savedUI           *uiconfig.Config
+	preview           *uiFiles
+	uiError           string
 	form              sessionForm
 	completion        *completionMenu
 	waitingSlash      *completionMenu
@@ -121,7 +127,7 @@ type model struct {
 	trueColor       bool
 }
 
-const mobileRowHeight = 3 // Center chat titles and section headings between blank lines.
+const mobileRowHeight = uiconfig.MobileRowHeight // Center chat titles and section headings between blank lines.
 
 // Swiping moves the list independently of the selected chat. Keep its
 // position when returning from a chat, and follow the selection on keypress.
@@ -169,7 +175,7 @@ func (g *chatGlow) tick() tea.Cmd {
 }
 
 func (m *model) glowChat(c *chat) tea.Cmd {
-	if m.lowColor || !m.showSidebar() || m.focus == focusSearch || c.pinned() || m.hiddenChat(c) {
+	if m.lowColor || m.layout().ReducedMotion || !m.showSidebar() || m.focus == focusSearch || c.pinned() || m.hiddenChat(c) {
 		return nil
 	}
 	m.glow = &chatGlow{id: c.ID, start: time.Now(), strength: glowPeak}
@@ -255,6 +261,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	wasBlank := count > 0 && m.hiddenChat(m.chat())
 	wasEditing := m.focus == focusComposer || m.focus == focusChat
 	switch msg := msg.(type) {
+	case uiChange:
+		cmd = m.changeUI(msg)
 	case minuteTick:
 		return m, tickMinute()
 	case tea.BackgroundColorMsg:
@@ -280,13 +288,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case imageLoaded:
 		cmd = m.finishImage(msg)
 	case tea.WindowSizeMsg:
+		wasNarrow := m.narrow()
 		m.selection = textSelection{}
 		m.draggingSidebar = false
 		m.width, m.height = msg.Width, msg.Height
 		if !m.narrow() {
 			m.sidebarScroll = sidebarScroll{}
 		}
-		m.resizeSidebar(m.sidebarWidth)
+		if m.ui != nil && wasNarrow != m.narrow() {
+			cmd = m.applyLayout()
+		}
+		if m.layout().Sidebar.Width == 0 {
+			m.resizeSidebar(m.sidebarWidth)
+		} else if m.form.previous != nil {
+			m.fitModels()
+		}
 	case tea.PasteMsg:
 		if m.updateDialog != nil {
 			break
@@ -313,6 +329,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.selection = textSelection{}
 	case tea.KeyPressMsg:
+		if m.preview != nil && m.showUIBanner() && (msg.String() == "ctrl+g" || msg.String() == "ctrl+r") {
+			m.finishPreview(msg.String() == "ctrl+g")
+			break
+		}
 		if msg.Code != tea.KeyTab {
 			m.form.browsing = false
 		}
@@ -404,7 +424,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMotionMsg:
 		if msg.Button == tea.MouseLeft {
 			if m.draggingSidebar {
-				m.resizeSidebar(msg.X + 1)
+				width := msg.X + 1
+				if m.rightSidebar() {
+					width = m.width - msg.X
+				}
+				m.resizeSidebar(width)
 			} else {
 				m.extendSelection(msg.Mouse())
 			}
@@ -563,6 +587,14 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		return m.handleComposerKey(key)
 	}
 	m.notice = ""
+	if m.rightSidebar() {
+		switch key.Code {
+		case tea.KeyLeft:
+			key.Code = tea.KeyRight
+		case tea.KeyRight:
+			key.Code = tea.KeyLeft
+		}
+	}
 	switch key.String() {
 	case "q", "ctrl+c":
 		return true
@@ -598,9 +630,9 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 	case "u":
 		m.openUpdates()
 	case "[":
-		m.resizeSidebar(m.sidebarWidth - 2)
+		m.resizeSidebar(m.sidebarPaneWidth() - 2)
 	case "]":
-		m.resizeSidebar(m.sidebarWidth + 2)
+		m.resizeSidebar(m.sidebarPaneWidth() + 2)
 	case "tab":
 		if m.focus == focusSidebar {
 			m.openSelectedChat()
@@ -1140,7 +1172,7 @@ func (m model) sidebarAction(y int) rect {
 	if m.narrow() {
 		height = 2
 	}
-	return rect{0, y, m.sidebarRight(), height}
+	return rect{m.sidebarX(), y, m.sidebarRight() - m.sidebarX(), height}
 }
 
 func (m model) newChatAction() rect {
@@ -1158,11 +1190,12 @@ func (m model) sidebarLayout() sidebarLayout {
 	all := make([]sidebarRow, 0, len(visible))
 	top, bottom := m.sidebarListY(), m.newChatAction().y
 	available := bottom - top
-	height, headerRows := 1, 2
+	s := m.layout().Sidebar
+	height, headerRows := max(s.RowHeight, len(s.Row)), 2
+	if height > available {
+		height = 1
+	}
 	if m.narrow() {
-		if available >= mobileRowHeight {
-			height = mobileRowHeight
-		}
 		// Shrink the headings before the chat rows. When only one row
 		// fits, a heading on its own would leave no chat to tap.
 		switch {
@@ -1174,6 +1207,10 @@ func (m model) sidebarLayout() sidebarLayout {
 			headerRows = mobileRowHeight
 		}
 	}
+	if !s.Sections {
+		headerRows = 0
+	}
+	contentHeight := max(1, min(len(s.Row), height))
 	y := top
 	wasPinned := false
 	selectedY := 0
@@ -1186,14 +1223,14 @@ func (m model) sidebarLayout() sidebarLayout {
 			} else {
 				header = "RECENT"
 			}
-			if position > 0 && height == 1 {
+			if position > 0 && height == contentHeight {
 				y++
 			}
 			y += headerRows
 		}
 		all = append(all, sidebarRow{
-			rect:      rect{0, y, m.sidebarRight(), height},
-			chatIndex: index, titleY: y + height/2,
+			rect:      rect{m.sidebarX(), y, m.sidebarRight() - m.sidebarX(), height},
+			chatIndex: index, titleY: y + (height-contentHeight)/2,
 			header: header, headerY: y - 1 - headerRows/2,
 		})
 		if index == m.selected {
@@ -1213,10 +1250,10 @@ func (m model) sidebarLayout() sidebarLayout {
 	}
 	// On desktop leave a gap above New chat and align the first chat or
 	// heading with the top of the list.
-	if available > 1 {
+	if available > height {
 		list.bottom--
 	}
-	list.offset = max(0, selectedY+1-list.bottom)
+	list.offset = max(0, selectedY+height-list.bottom)
 	for _, row := range all {
 		if row.y-list.offset < top {
 			continue
@@ -1243,8 +1280,10 @@ func (m model) sidebarRows() []sidebarRow {
 		list = m.sidebarLayout()
 		rows = list.rows[:0]
 	}
+	content := max(1, len(m.layout().Sidebar.Row))
 	first := sort.Search(len(list.rows), func(i int) bool {
-		return list.rows[i].titleY >= list.top+list.offset
+		r := list.rows[i]
+		return min(r.titleY+content, r.y+r.height) > list.top+list.offset
 	})
 	for _, row := range list.rows[first:] {
 		row.y -= list.offset
@@ -1256,7 +1295,7 @@ func (m model) sidebarRows() []sidebarRow {
 		if row.headerY < list.top {
 			row.header = ""
 		}
-		// Only visible titles can be tapped. Clip their padding to the
+		// Only visible rows can be tapped. Clip their padding to the
 		// viewport so it never paints over or intercepts either action.
 		if row.titleY >= list.bottom {
 			if row.header == "" {
@@ -1301,7 +1340,12 @@ func (m *model) chat() *chat { return &m.chats[m.selected] }
 func (m *model) resizeSidebar(width int) {
 	// Narrow terminals use the full screen; preserve the saved sidebar width.
 	if !m.narrow() {
-		m.sidebarWidth = max(23, min(max(23, m.width-36), width))
+		width = m.clampSidebar(width)
+		if m.layout().Sidebar.Width != 0 {
+			m.customWidth = width
+		} else {
+			m.sidebarWidth = width
+		}
 	}
 	if m.form.previous != nil {
 		m.fitModels()
@@ -1310,6 +1354,13 @@ func (m *model) resizeSidebar(width int) {
 
 func (m *model) handleMouseClick(mouse tea.Mouse) tea.Cmd {
 	if m.form.creating || (m.form.dir != nil && m.form.dir.saving) || mouse.Button != tea.MouseLeft {
+		return nil
+	}
+	if mouse.Y == m.height-1 && m.showUIBanner() {
+		keep, revert := m.uiBanner(nil)
+		if keep.contains(mouse.X, mouse.Y) || revert.contains(mouse.X, mouse.Y) {
+			m.finishPreview(keep.contains(mouse.X, mouse.Y))
+		}
 		return nil
 	}
 	// The text fields opt back in only when tapped directly.
@@ -1322,18 +1373,18 @@ func (m *model) handleMouseClick(mouse tea.Mouse) tea.Cmd {
 		m.focus = focusSidebar
 		return nil
 	}
-	if d := m.activeQuestion(); d != nil && mouse.X >= m.conversationX() {
+	if d := m.activeQuestion(); d != nil && m.inConversation(mouse.X) {
 		m.clickQuestion(d, mouse.X, mouse.Y)
 		return nil
 	}
-	if m.showConversation() && mouse.X >= m.conversationX() && m.chat().Question != nil && m.chat().Approval == nil &&
+	if m.showConversation() && m.inConversation(mouse.X) && m.chat().Question != nil && m.chat().Approval == nil &&
 		(mouse.Y == m.statusY() && (m.focus == focusComposer || m.focus == focusChat) ||
 			mouse.Y == m.composerScreenY()-1-m.attachmentHeight() && mouse.Y >= m.transcriptTop()) {
 		m.openQuestion()
 		return nil
 	}
 	if m.review != nil {
-		if mouse.X >= m.conversationX() {
+		if m.inConversation(mouse.X) {
 			return nil
 		}
 		m.review = nil
@@ -1350,7 +1401,7 @@ func (m *model) handleMouseClick(mouse tea.Mouse) tea.Cmd {
 		m.openUpdates()
 		return nil
 	}
-	if m.form.open && mouse.X >= m.conversationX() {
+	if m.form.open && m.inConversation(mouse.X) {
 		m.clickWelcome(mouse.X, mouse.Y)
 		return nil
 	}
@@ -1361,7 +1412,7 @@ func (m *model) handleMouseClick(mouse tea.Mouse) tea.Cmd {
 		}
 		return nil
 	}
-	if m.showConversation() && mouse.X >= m.conversationX() {
+	if m.showConversation() && m.inConversation(mouse.X) {
 		m.handleConversationClick(mouse)
 		return nil
 	}
@@ -1502,11 +1553,11 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 		m.moveChoice(direction)
 		return
 	}
-	if m.form.open && mouse.X >= m.conversationX() {
+	if m.form.open && m.inConversation(mouse.X) {
 		m.moveForm(direction, false)
 		return
 	}
-	if d := m.activeQuestion(); d != nil && mouse.X >= m.conversationX() {
+	if d := m.activeQuestion(); d != nil && m.inConversation(mouse.X) {
 		l := m.questionLayout(d)
 		if mouse.Y >= l.top && mouse.Y < l.send.y+l.send.height {
 			l.scroll(d, direction*2)
@@ -1519,7 +1570,7 @@ func (m *model) handleMouseWheel(mouse tea.Mouse) {
 		m.completion.move(direction)
 		return
 	}
-	if m.showConversation() && mouse.X >= m.conversationX() {
+	if m.showConversation() && m.inConversation(mouse.X) {
 		m.scrollBy(direction * 2)
 		if m.focus == focusComposer {
 			m.focus = focusChat

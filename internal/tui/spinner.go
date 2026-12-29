@@ -60,6 +60,10 @@ func (c *canvas) progress(y, x, frame int) {
 		}
 	} else if frame == filledFrame {
 		c.put(y, x, "●", "accent", 1, 0)
+	} else if c.spinner == "static" {
+		c.put(y, x, "◌", "activity", 1, 0)
+	} else if c.spinner == "line" {
+		c.put(y, x, []string{"|", "/", "–", "\\"}[frame%4], "activity", 1, 0)
 	} else {
 		c.put(y, x, spinnerFrames[frame], "activity", 1, 0)
 	}

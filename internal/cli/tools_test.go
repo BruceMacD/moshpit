@@ -37,7 +37,7 @@ func TestToolsStandalone(t *testing.T) {
 		t.Fatal(list)
 	}
 	var catalog struct{ Tools []mcp.Tool }
-	if err := json.Unmarshal([]byte(run("", "", "list", "--json")), &catalog); err != nil || len(catalog.Tools) != 10 {
+	if err := json.Unmarshal([]byte(run("", "", "list", "--json")), &catalog); err != nil || len(catalog.Tools) != 12 {
 		t.Fatalf("tools: %v, %v", catalog.Tools, err)
 	}
 	if got := run("", "", "list", "--search", "INTERRUPT"); !strings.HasPrefix(got, "interrupt_session") || strings.Count(got, "\n") != 1 {
@@ -49,6 +49,8 @@ func TestToolsStandalone(t *testing.T) {
 	}
 	run("", "unknown tool", "schema", "missing")
 	run("", "no calling session", "call", "whoami")
+	run("", "no calling session", "call", "get_ui")
+	run("", "no calling session", "call", "preview_ui", `{"layout":{}}`)
 	run(`{"session_id":1}`, "no calling session", "call", "get_session", "--stdin")
 	run("", "additional properties", "call", "whoami", `{"sender_id":42}`)
 	for _, invalid := range []string{"", "null", "[]", "1", "{", "{}{}"} {

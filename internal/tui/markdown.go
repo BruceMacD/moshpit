@@ -125,7 +125,7 @@ type markdownRenderer struct {
 func (m model) messageLines(message, role string, inner int, blocks map[codeBlock][]transcriptLine) []transcriptLine {
 	prefix := ""
 	if role == "user" {
-		prefix = strings.Repeat(" ", composerInset)
+		prefix = strings.Repeat(" ", m.composerInset())
 	}
 	_, codeWidth := m.codeBounds()
 	r := markdownRenderer{

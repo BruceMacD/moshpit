@@ -79,6 +79,38 @@ With colorful Markdown off, emphasis and table headers keep their formatting and
 
 The sidebar, chat and footer use your terminal background. Sent messages are slightly lighter. If the terminal doesn't report its background, Moshpit uses `pane` to calculate that tint. `border` colors the thin outlines around the sidebar and chat. `metadata` colors the harness and model in the chat header, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
 
+## Customize the interface
+
+Ask a Moshpit agent to try a change in the running app. For example, you could ask for this layout.
+
+> Put the sidebar on the right. Show each chat’s project and model under its title. Give unread chats a green title and hide the New chat animation on mobile.
+
+The agent can read your saved layout with `get_ui` and propose a complete replacement with `preview_ui`. The preview appears in your open terminals. Tap **Keep** or press `Ctrl+G` to save it. Tap **Revert** or press `Ctrl+R` to discard it.
+
+Try the [example layout](internal/uiconfig/example.json) directly from a shell.
+
+```sh
+pit ui example | pit ui preview -
+```
+
+Run `pit ui` for the [list of options](internal/uiconfig/guide.md) and `pit ui show` for your current overrides. You can edit `~/.moshpit/ui.json` directly. Saved edits apply immediately without a confirmation prompt or a server restart. Check a file with `pit ui check my-layout.json`. Invalid edits leave the last working layout on screen.
+
+Desktop and mobile share the same file. Terminals under 70 columns wide also apply `mobile` overrides. For example, this puts the project below each title, keeps the mobile tap targets three lines tall and hides the animation on phones.
+
+```json
+{
+  "sidebar": {
+    "row": [["icon", "title", "status", "pin"], ["project"]]
+  },
+  "mobile": {
+    "sidebar": { "rowHeight": 3 },
+    "newChat": { "animation": false }
+  }
+}
+```
+
+`pit ui revert` discards a pending preview. `pit ui reset` previews the default layout over your existing palette. Use `pit --default-ui` to open a terminal with built-in colors and layout while you fix your files.
+
 ## Background server
 
 Both `pit` and `moshpit` support the same commands.
@@ -222,7 +254,7 @@ Press `Esc` in a waiting parent to stop automatic delivery and keep the children
 
 Each agent can read prompts and replies from other saved conversations in the project. Unsent drafts stay private. Children share the current checkout unless you request a separate Git worktree. Each harness uses its own permissions and provider account.
 
-Run `pit tools` to list the [ten session tools](docs/mcp.md), or `pit tools schema send_message` to inspect one. These work from any terminal. During an active turn, the agent can also call the tools from its shell.
+Run `pit tools` to list the [available tools](docs/mcp.md), or `pit tools schema send_message` to inspect one. These work from any terminal. During an active turn, the agent can also call the tools from its shell.
 
 ```sh
 pit tools call whoami

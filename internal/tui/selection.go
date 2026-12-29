@@ -29,7 +29,7 @@ func (m *model) mouseDown(mouse tea.Mouse) {
 	if mouse.X < 0 || mouse.X >= m.width || mouse.Y < 0 || mouse.Y >= m.height {
 		return
 	}
-	divider := rect{m.sidebarWidth - 2, 0, 3, m.statusY()}
+	divider := rect{m.dividerX() - 1, 0, 3, m.statusY()}
 	modal := m.updateDialog != nil || m.showHelp || m.showQuit || m.showDelete || m.showNotifications || (m.form.picking && m.form.field != projectField)
 	busy := m.form.creating || (m.form.dir != nil && m.form.dir.saving)
 	if !m.narrow() && m.showSidebar() && divider.contains(mouse.X, mouse.Y) && !modal && !busy {
@@ -97,14 +97,14 @@ func (m model) selectionBounds(mouse tea.Mouse) rect {
 		overlay.y, overlay.height = top, bottom-top
 		return overlay
 	}
-	if mouse.Y == m.statusY() {
+	if mouse.Y >= m.statusY() {
 		return rect{0, mouse.Y, m.width, 1}
 	}
 	r := rect{0, 0, m.width, m.statusY()}
-	if x := m.conversationX(); mouse.X < x {
-		r.width = m.sidebarRight()
+	if !m.inConversation(mouse.X) {
+		r.x, r.width = m.sidebarX(), m.sidebarRight()-m.sidebarX()
 	} else {
-		r.x, r.width = x, m.width-x
+		r.x, r.width = m.conversationX(), m.conversationRight()-m.conversationX()
 	}
 	if m.framed() {
 		r = rect{r.x + 1, 1, r.width - 2, r.height - 2}
@@ -127,7 +127,7 @@ func (m *model) extendSelection(mouse tea.Mouse) {
 // Freeze the visible wrap positions with the selection. Streaming can
 // reflow the transcript before the pointer is released.
 func (m model) selectionWraps() map[int]softWrap {
-	if m.dialogOpen() || !m.showConversation() || m.selection.anchor.X < m.conversationX() {
+	if m.dialogOpen() || !m.showConversation() || !m.inConversation(m.selection.anchor.X) {
 		return nil
 	}
 	var menu rect

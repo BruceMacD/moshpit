@@ -71,6 +71,7 @@ func invoke(t *testing.T, client *mcp.ClientSession, tool string, args result, w
 
 func TestSessionTools(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	// No provider login or API call is needed.
 	const models = `#!/bin/sh
 read -r init
@@ -135,7 +136,7 @@ echo '{"type":"control_response","response":{"request_id":"moshpit-models","subt
 		return invoke(t, client, name, args, "")
 	}
 	tools, err := client.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 10 {
+	if err != nil || len(tools.Tools) != 12 {
 		t.Fatalf("tools: %v %v", tools, err)
 	}
 	identity := call("whoami", result{})
@@ -150,6 +151,22 @@ echo '{"type":"control_response","response":{"request_id":"moshpit-models","subt
 	}
 	if got := call("list_models", result{"harness": "claude"}); got["models"].([]any)[0] != "Sonnet" || got["fast_models"].([]any)[0] != "Opus" {
 		t.Fatal(got)
+	}
+	if got := call("get_ui", result{}); got["preview_pending"] != false || len(got["layout"].(result)) != 0 || !strings.Contains(got["guide"].(string), "sidebar.row") {
+		t.Fatalf("invalid UI description: %v", got)
+	}
+	invoke(t, client, "preview_ui", result{"layout": result{"sidebar": result{"width": -1}}}, "sidebar.width")
+	invoke(t, client, "preview_ui", result{"layout": result{"command": "echo"}}, "unknown field")
+	layout := result{"sidebar": result{"position": "right"}, "mobile": result{"newChat": result{"animation": false}}}
+	if got := call("preview_ui", result{"layout": layout}); got["preview_pending"] != true {
+		t.Fatalf("preview not staged: %v", got)
+	}
+	if got := call("get_ui", result{}); got["preview_pending"] != true || len(got["layout"].(result)) != 0 {
+		t.Fatalf("agent changed saved preferences: %v", got)
+	}
+	invoke(t, client, "preview_ui", result{"layout": result{}}, "already open")
+	if _, err := os.Stat(filepath.Join(dir, ".moshpit", "ui.json")); !os.IsNotExist(err) {
+		t.Fatal("agent preview replaced saved settings")
 	}
 	invoke(t, client, "send_message", result{"session_id": parent.ID, "text": "loop"}, "your own")
 	invoke(t, client, "create_session", result{"prompt": "test", "parent_id": peer.ID}, "parent_id")

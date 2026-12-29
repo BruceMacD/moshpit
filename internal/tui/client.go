@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"moshpit/internal/session"
+	"moshpit/internal/uiconfig"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -19,6 +21,7 @@ import (
 type client struct {
 	model
 	activity        rexActivity
+	watcher         *uiWatcher
 	lastAttachments *session.Attachments
 	conn            net.Conn
 	in              *json.Decoder
@@ -26,10 +29,14 @@ type client struct {
 	err             error
 }
 
-func Run(conn net.Conn, project string) error {
-	colors, err := loadPalette()
-	if err != nil {
-		return err
+func Run(conn net.Conn, project string, defaultUI bool) error {
+	colors := defaultPalette
+	if !defaultUI {
+		var err error
+		colors, err = loadPalette()
+		if err != nil {
+			return err
+		}
 	}
 	prefs, err := loadSettings()
 	if err != nil {
@@ -47,6 +54,22 @@ func Run(conn net.Conn, project string) error {
 		return fmt.Errorf("expected workspace from Moshpit server: %s", initial.Notice)
 	}
 	c.model = newModel(project, initial, newTheme(colors, prefs))
+	if !defaultUI {
+		path, err := uiconfig.Path()
+		if err != nil {
+			return err
+		}
+		files := uiStat(path)
+		if files.saved == nil && files.preview == nil {
+			if err := uiconfig.Install(path, []byte("{}\n")); err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			files = uiStat(path)
+		}
+		c.watcher = &uiWatcher{files: files, colors: colors, done: make(chan struct{})}
+		defer close(c.watcher.done)
+		c.changeUI(files.load(colors))
+	}
 	c.activity.enabled = prefs.RexNotifications
 	c.legacyPaste = !initial.SupportsAttachments
 	_, err = tea.NewProgram(c).Run()
@@ -64,7 +87,11 @@ func (c *client) receive() tea.Msg {
 }
 
 func (c *client) Init() tea.Cmd {
-	return tea.Batch(c.model.Init(), tea.Sequence(c.activity.attach(c.chats), c.receive), tea.RequestBackgroundColor)
+	var watch tea.Cmd
+	if c.watcher != nil {
+		watch = c.watcher.next
+	}
+	return tea.Batch(c.model.Init(), tea.Sequence(c.activity.attach(c.chats), c.receive), tea.RequestBackgroundColor, watch)
 }
 
 func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -74,6 +101,9 @@ func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	updated, cmd := c.model.Update(msg)
 	c.model = updated.(model)
+	if _, ok := msg.(uiChange); ok && c.watcher != nil {
+		cmd = tea.Batch(cmd, c.watcher.next)
+	}
 	// Only the update loop writes. Concurrent Bubble Tea commands could
 	// otherwise reorder draft changes, submissions and approvals.
 	for _, req := range c.outbox {
@@ -465,7 +495,7 @@ func (m *model) apply(e session.Event) {
 		}
 		// Only a rename after submission is a generated title. Draft edits,
 		// restored chats and the initial prompt should appear immediately.
-		if len(old.Messages) > 0 && c.Title != old.Title && m.focus != focusSearch {
+		if len(old.Messages) > 0 && c.Title != old.Title && m.focus != focusSearch && !m.layout().ReducedMotion {
 			if m.typingTitles == nil {
 				m.typingTitles = make(map[int]titleReveal)
 			}

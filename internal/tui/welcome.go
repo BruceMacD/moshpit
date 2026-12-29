@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 	"moshpit/internal/session"
+	"moshpit/internal/uiconfig"
 )
 
 type welcomeFrameMsg struct{}
@@ -30,7 +31,26 @@ const (
 	applyField
 )
 
-const recentLimit = 3
+const recentLimit = uiconfig.RecentLimit
+
+func (m model) recentChoices() []combo {
+	return m.form.recent[:min(len(m.form.recent), m.layout().NewChat.RecentModels)]
+}
+
+// A resize or preview can reduce the visible count mid-form. Keep the
+// current choice in view without changing the model the user will start.
+func (m *model) fitRecents() {
+	f := &m.form
+	pair := f.combo
+	if f.previous != nil {
+		pair = *f.previous
+	}
+	if i := f.pairIndex(pair); i >= len(m.recentChoices()) {
+		selected := f.recent[i]
+		copy(f.recent[1:i+1], f.recent[:i])
+		f.recent[0] = selected
+	}
+}
 
 func (m *model) openForm() {
 	m.form = sessionForm{open: true, recent: make([]combo, 0, recentLimit), fast: m.fastDefaults}
@@ -226,7 +246,7 @@ func (m *model) changeForm(direction int) {
 	f := &m.form
 	switch f.field {
 	case comboField:
-		index := f.nextChoice(f.pairIndex(f.combo), len(f.recent), direction)
+		index := f.nextChoice(f.pairIndex(f.combo), len(m.recentChoices()), direction)
 		if !f.more {
 			m.selectRecent(index)
 		}
@@ -281,6 +301,7 @@ func (m *model) confirmForm() {
 			f.recent = slices.Insert(f.recent[:min(len(f.recent), recentLimit-1)], 0, f.combo)
 		}
 		f.previous, f.field, f.more = nil, comboField, false
+		m.fitRecents()
 		return
 	}
 	f.creating = true
@@ -384,7 +405,7 @@ func (m model) welcomeLayout() welcomeLayout {
 		art = 8
 	}
 	left := m.conversationX()
-	room := m.width - left
+	room := m.conversationRight() - left
 	inset := 2
 	if room < 40 {
 		inset = 1
@@ -411,7 +432,7 @@ func (m model) welcomeLayout() welcomeLayout {
 }
 
 func (m model) desktopWelcomeLayout(r rect, art int) welcomeLayout {
-	available := m.height
+	available := m.statusY() + 1
 	if m.showSidebar() {
 		available-- // The footer spans both panes.
 	}
@@ -452,6 +473,9 @@ func (m model) desktopWelcomeLayout(r rect, art int) welcomeLayout {
 }
 
 func (m model) showMosh() bool {
+	if !m.layout().NewChat.Animation || m.layout().ReducedMotion {
+		return false
+	}
 	// On phones leave room for the touch controls before adding the animation.
 	minHeight := 22
 	if m.narrow() {
@@ -460,7 +484,7 @@ func (m model) showMosh() bool {
 		}
 		minHeight = m.mobileHeaderHeight() + 25
 	}
-	return m.width >= 24 && m.height >= minHeight
+	return m.width >= 24 && m.statusY()+1 >= minHeight
 }
 
 const (
@@ -661,7 +685,7 @@ func (m model) welcomeView(c *canvas) {
 		m.welcomeMosh(c, l.rect)
 	}
 	f := m.form
-	title := "New chat"
+	title := m.layout().NewChat.Title
 	if f.choosingProject() {
 		title = "Choose project"
 		if f.dir != nil {
@@ -685,7 +709,7 @@ func (m model) welcomeView(c *canvas) {
 			put(l.title, heading, "title")
 			c.put(l.title, l.x, "◇", "accent", 1, 0)
 		} else {
-			put(l.title, "Moshpit / "+title, "title")
+			put(l.title, fit("Moshpit / "+title, width, true), "title")
 		}
 		if len(m.chats) > 0 {
 			c.put(l.title, l.x+l.width-8, "Esc Back", "muted", 8, 0)
@@ -1054,7 +1078,7 @@ func (m *model) choiceStrip(l welcomeLayout, field int) []stripItem {
 	if field == comboField {
 		left = l.x + 2
 		right -= moreWidth
-		selected, count = m.form.pairIndex(m.form.combo), len(m.form.recent)
+		selected, count = m.form.pairIndex(m.form.combo), len(m.recentChoices())
 	} else if field == agentField {
 		agents = m.harnesses()
 		selected, count = slices.Index(agents, m.form.agent), len(agents)
