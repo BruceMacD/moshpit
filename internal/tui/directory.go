@@ -158,7 +158,7 @@ func (m *model) handlePathKey(key tea.KeyPressMsg) bool {
 		m.completeDir()
 	case "down":
 		d.move(1)
-	case "up", "shift+tab":
+	case "up":
 		d.move(-1)
 	case "left":
 		d.cursor = previousRune(d.path, d.cursor)

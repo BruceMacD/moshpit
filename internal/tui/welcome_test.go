@@ -111,7 +111,7 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 				t.Fatalf("wrong Project highlight at column %d for %v", x, size)
 			}
 		}
-		press(&m, "tab")
+		press(&m, "down")
 		press(&m, "right")
 		press(&m, "enter")
 		press(&m, "right")
@@ -123,11 +123,11 @@ func TestWelcomeSelectionAndLayout(t *testing.T) {
 			t.Fatal("moving to Model lost the harness selection")
 		}
 		pressApply(&m)
-		press(&m, "tab")
+		press(&m, "down")
 		if m.form.field != worktreeField {
 			t.Fatal("Worktree must follow Harness")
 		}
-		press(&m, "tab")
+		press(&m, "down")
 		press(&m, "enter")
 		acceptCreation(t, &m, session.Pi, "test/model", "/work/score")
 		if len(m.chats) != 1 || m.chat().Agent != session.Pi || m.chat().ProjectPath != "/work/score" || m.focus != focusComposer || m.View().Cursor == nil {
@@ -183,14 +183,14 @@ func TestRecentHarnessPairs(t *testing.T) {
 	if !strings.Contains(plainRows(m)[l.title], "Moshpit / Harness") {
 		t.Fatal("the last button must open the harness editor")
 	}
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "right")
 	press(&m, "esc")
 	if m.selectedModel() != "Opus" || sent(m, session.Create, 0) {
 		t.Fatal("cancel did not restore the selected pair")
 	}
 	press(&m, "+")
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "right")
 	pressApply(&m)
 	if m.selectedModel() != "Haiku" || sent(m, session.Create, 0) {
@@ -269,7 +269,7 @@ func TestHarnessStrip(t *testing.T) {
 		t.Fatalf("missing installed harnesses: %q", row())
 	}
 	check("Codex", false, true)
-	press(&m, "tab")
+	press(&m, "down")
 	check("Codex", false, true)
 	m = resized(m, 24, 10)
 	check("Codex", false, false)
@@ -320,7 +320,7 @@ func TestModelStrip(t *testing.T) {
 		t.Fatalf("expected both models: %q", row())
 	}
 	check("gpt-test")
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "left")
 	check("gpt-first")
 
@@ -658,6 +658,95 @@ func TestNewSessionSidebar(t *testing.T) {
 	}
 }
 
+func TestNewSessionTabReturnsToSidebar(t *testing.T) {
+	for _, width := range []int{120, 36} {
+		for _, keys := range [][]string{
+			{"n"}, {"n", "enter", "down"}, {"n", "+"}, {"n", "+", "space"},
+			{"n", "+", "down", "down", "space"}, {"/new"}, {"/new", "+", "/", "t"},
+		} {
+			m := resized(testModel(), width, 24)
+			m.selected = 2
+			if keys[0] == "/new" {
+				m.openSelectedChat()
+				m.chat().insert("/new")
+				press(&m, "enter")
+			} else {
+				m.chat().insert("keep this draft")
+				press(&m, "n")
+			}
+			for _, key := range keys[1:] {
+				press(&m, key)
+			}
+			if !m.form.open {
+				t.Fatalf("expected New session after %v", keys)
+			}
+			before, draft := m.form, m.chat().Draft
+			m.outbox = nil
+			press(&m, "shift+tab")
+			if !m.form.open || m.form.field != before.field || m.form.choice != before.choice || m.form.query != before.query {
+				t.Fatalf("Shift+Tab changed the form after %v at width %d", keys, width)
+			}
+			press(&m, "tab")
+			if m.dialogOpen() || m.focus != focusSidebar || !m.showSidebar() || m.View().Cursor != nil ||
+				m.selected != 2 || m.chat().Draft != draft || len(m.outbox) != 0 {
+				t.Fatalf("Tab did not return directly to chats after %v at width %d", keys, width)
+			}
+			press(&m, "tab")
+			if !m.editingDraft() || m.chat().Draft != draft {
+				t.Fatalf("second Tab did not resume the selected chat after %v", keys)
+			}
+		}
+	}
+}
+
+func TestNewSessionTabWithoutChats(t *testing.T) {
+	m := resized(welcome("/repo"), 40, 24)
+	for _, key := range []string{"tab", "shift+tab"} {
+		press(&m, key)
+		if !m.form.open || m.form.field != projectField || m.showQuit {
+			t.Fatalf("%s moved focus on first launch", key)
+		}
+	}
+	press(&m, "enter")
+	press(&m, "up")
+	press(&m, "tab")
+	if !m.form.choosingProject() || m.form.choice != -1 {
+		t.Fatal("Tab changed the project picker without a sidebar")
+	}
+}
+
+func TestNewSessionTabExceptions(t *testing.T) {
+	m := testModel()
+	press(&m, "n")
+	press(&m, "enter")
+	press(&m, "a")
+	m.apply(session.Event{Kind: session.Directories, Dirs: []string{"work/"}})
+	press(&m, "down")
+	press(&m, "shift+tab")
+	if m.form.dir.selected != 0 {
+		t.Fatal("Shift+Tab moved the directory selection")
+	}
+	press(&m, "tab")
+	if m.form.dir == nil || m.form.dir.path != "work/" {
+		t.Fatal("Tab should still complete directory names")
+	}
+	press(&m, "esc")
+	press(&m, "tab")
+	if m.form.open || m.focus != focusSidebar {
+		t.Fatal("Tab should leave the project picker after closing the path editor")
+	}
+	m.openSelectedChat()
+	m.openChatModels()
+	press(&m, "shift+tab")
+	if !m.form.picking || m.form.choice != 0 {
+		t.Fatal("Shift+Tab should still select the previous model in a chat")
+	}
+	press(&m, "tab")
+	if !m.form.picking || m.form.choice != 1 || m.focus != focusComposer {
+		t.Fatal("Tab should still select the next model in a chat")
+	}
+}
+
 func TestNewSessionMobileBack(t *testing.T) {
 	for _, size := range [][2]int{{40, 24}, {32, 13}, {28, 11}, {24, 9}, {24, 8}} {
 		m := resized(testModel(), size[0], size[1])
@@ -730,6 +819,10 @@ func TestMobileNewSessionBrowseWithoutKeyboard(t *testing.T) {
 	tap(l.x+l.width-2, l.model)
 	if !m.form.picking || m.form.field != modelField {
 		t.Fatal("Model did not open the model list")
+	}
+	press(&m, "shift+tab")
+	if m.View().Cursor != nil {
+		t.Fatal("Shift+Tab should leave model search unfocused while browsing")
 	}
 	p := m.pickerLayout()
 	click(&m, p.x+4, p.y+1)
@@ -881,7 +974,7 @@ func TestEnterActivatesSessionSettings(t *testing.T) {
 		t.Fatal("Enter on Project should open the picker")
 	}
 	press(&m, "esc")
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "enter")
 	if m.form.field != worktreeField || m.form.worktree {
 		t.Fatal("Enter on a recent pair should advance to Worktree")
@@ -890,7 +983,7 @@ func TestEnterActivatesSessionSettings(t *testing.T) {
 	if m.form.field != worktreeField || !m.form.worktree || sent(m, session.Create, 0) {
 		t.Fatal("Enter should toggle Worktree without advancing or starting")
 	}
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "enter")
 	req := m.outbox[len(m.outbox)-1]
 	if req.Kind != session.Create || req.Thinking != "" || !req.Worktree || req.Model != "test/model" {
@@ -903,8 +996,8 @@ func TestThinkingLevelForOneSession(t *testing.T) {
 	m.chats = m.chats[:1]
 	m.openForm()
 	press(&m, "c")
-	press(&m, "tab")
-	press(&m, "tab")
+	press(&m, "down")
+	press(&m, "down")
 	l := m.welcomeLayout()
 	row := plainRows(m)[l.thinking]
 	before, _, ok := strings.Cut(row, " High ")
@@ -918,8 +1011,8 @@ func TestThinkingLevelForOneSession(t *testing.T) {
 	}
 	press(&m, "c")
 	press(&m, "right")
-	press(&m, "tab")
-	press(&m, "tab")
+	press(&m, "down")
+	press(&m, "down")
 	if m.form.thinkingLevel() != "" {
 		t.Fatal("a different harness should start on Auto")
 	}
@@ -1052,7 +1145,7 @@ func TestSpacePicksProjectAndModelBeforeCreating(t *testing.T) {
 	press(&m, "down")
 	press(&m, "enter")
 	press(&m, "c")
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "space")
 	if screen := strings.Join(plainRows(m), "\n"); !strings.Contains(screen, "Choose model") || !strings.Contains(screen, "Sonnet") {
 		t.Fatalf("model choices not visible:\n%s", screen)
@@ -1285,7 +1378,7 @@ func TestOnlyProjectStillOpensPicker(t *testing.T) {
 	}
 	press(&m, "enter")
 	press(&m, "c")
-	press(&m, "tab")
+	press(&m, "down")
 	press(&m, "space")
 	if !strings.Contains(strings.Join(plainRows(m), "\n"), "Choose model") || sent(m, session.Create, 0) {
 		t.Fatal("Space skipped the single-model picker")
@@ -1302,7 +1395,7 @@ func TestWelcomeReturnsToComposer(t *testing.T) {
 	if m.welcomeFrame == 0 || !m.form.open {
 		t.Fatal("missing animated welcome after /new")
 	}
-	for _, key := range []string{"tab", "tab", "space"} {
+	for _, key := range []string{"down", "down", "space"} {
 		press(&m, key)
 	}
 	if !m.form.worktree {
