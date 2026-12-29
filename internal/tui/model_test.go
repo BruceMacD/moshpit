@@ -1954,14 +1954,14 @@ func TestNarrowChatHeaderOnResize(t *testing.T) {
 		}
 
 		form = resized(form, size.width, size.height)
-		if form.mobileHeaderHeight() != size.header || !strings.Contains(plainRows(form)[size.title], "New session") {
-			t.Fatalf("misplaced New session header at %dx%d", m.width, m.height)
+		if form.mobileHeaderHeight() != size.header || !strings.Contains(plainRows(form)[size.title], "New chat") {
+			t.Fatalf("misplaced New chat header at %dx%d", m.width, m.height)
 		}
 		chatView, formView := m.renderCanvas(), form.renderCanvas()
 		end := 1 + ansi.StringWidth(size.button)
 		for y := range size.title {
 			if !slices.Equal(formView.rows[y][:end], chatView.rows[y][:end]) {
-				t.Fatalf("New session and chat buttons differ at %dx%d on row %d", m.width, m.height, y)
+				t.Fatalf("back buttons differ between New chat and the conversation at %dx%d on row %d", m.width, m.height, y)
 			}
 		}
 	}
@@ -2024,13 +2024,13 @@ func TestRowsFitEveryTerminalSize(t *testing.T) {
 		case m.narrow():
 			back = "← All chats"
 		}
-		for _, want := range []string{"New session", back, "Project", "Harness", "Pi", "Worktree", "Start"} {
+		for _, want := range []string{"New chat", back, "Project", "Harness", "Pi", "Worktree", "Start"} {
 			if !strings.Contains(screen, want) {
-				t.Fatalf("%dx%d missing %s on new session screen:\n%s", m.width, m.height, want, screen)
+				t.Fatalf("%dx%d missing %s on new chat screen:\n%s", m.width, m.height, want, screen)
 			}
 		}
 		if strings.Contains(screen, "Search chats") == m.narrow() || strings.Contains(screen, "Message…") || m.View().Cursor != nil {
-			t.Fatalf("unexpected panes on the new session screen:\n%s", screen)
+			t.Fatalf("unexpected panes on the new chat screen:\n%s", screen)
 		}
 		press(&m, "+")
 		check("harness details")

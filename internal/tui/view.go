@@ -1491,11 +1491,11 @@ func (m model) dialogFooter(c *canvas, r rect, hints ...string) {
 type helpEntry struct{ key, description string }
 
 var helpEntries = []helpEntry{
-	{"/new", "New session"}, {"/", "Search chats and messages"},
+	{"/new", "New chat"}, {"/", "Search chats and messages"},
 	{"n (sidebar)", "New chat"}, {"N", "Unread chats"}, {"u", "Harness updates"},
 	{"↑/↓ (new chat)", "Move between settings"}, {"← / →", "Change setting"},
 	{"Enter (row)", "Next setting, then Apply or Start"},
-	{"Space (setting)", "Open choices or toggle Fast / Worktree"}, {"Enter (Start)", "Start session"},
+	{"Space (setting)", "Open choices or toggle Fast / Worktree"}, {"Enter (Start)", "Start chat"},
 	{"+ (new chat)", "Set harness, model and thinking level"},
 	{"Type or /", "Search models in Moshpit / Harness"},
 	{"Tab (new chat)", "Return to the chat list"}, {"Esc (new chat)", "Go back one level"},

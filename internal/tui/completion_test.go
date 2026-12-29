@@ -22,7 +22,7 @@ func TestSlashCompletion(t *testing.T) {
 	l := m.completionLayout()
 	rows := plainRows(m)
 	commands := []string{"› /new", "/copy", "/chats", "/model", "/approval", "/fast", "/usage", "/loop", "/stop", "/exit", "/quit-all", "/1"}
-	if l.rows != len(commands) || !strings.Contains(rows[l.y], "Start a new session") {
+	if l.rows != len(commands) || !strings.Contains(rows[l.y], "Start a new chat") {
 		t.Fatalf("unexpected command menu:\n%s", strings.Join(rows, "\n"))
 	}
 	for i, command := range commands {
