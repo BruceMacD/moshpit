@@ -8,8 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
+
+	"moshpit/internal/ipc"
 )
 
 // Serve local release files to both the standalone installer and the actual
@@ -65,7 +68,7 @@ esac
 		write(manifest, fmt.Appendf(nil, "%x  moshpit-%s-linux-amd64\n", sha256.Sum256(body), tag))
 	}
 	installer := read("../../scripts/install.sh")
-	run := func(success bool, want string, name string, args ...string) {
+	run := func(success bool, want string, name string, args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), name, args...)
 		if name == "sh" {
@@ -75,6 +78,7 @@ esac
 		if (err == nil) != success || !strings.Contains(string(out), want) {
 			t.Fatalf("%s %v: got %v, %s, want %q (success %t)", name, args, err, out, want, success)
 		}
+		return string(out)
 	}
 
 	exe, err := os.Executable()
@@ -85,10 +89,29 @@ esac
 	if _, err := os.Stat(bin); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("created install directory without a release")
 	}
+	// v0.0.1 has no restart hook. Its installer must work even when the
+	// user has not added ~/.local/bin to PATH yet.
+	originalPath := os.Getenv("PATH")
+	t.Setenv("PATH", root+":/usr/bin:/bin")
+	release("v0.0.1", []byte("#!/bin/sh\nexit 1\n"))
+	run(true, "Run `~/.local/bin/pit` to get started.", "sh")
+	t.Setenv("PATH", originalPath)
 	release("v1.0.0", read(exe))
-	run(true, "Installed Moshpit v1.0.0", "sh")
+	want := "Installed Moshpit v1.0.0 in " + bin + "\n\nRun `pit` to get started.\n"
+	if got := run(true, "Installed", "sh"); got != want {
+		t.Fatalf("install output = %q, want %q", got, want)
+	}
 	if dest, err := os.Readlink(pit); err != nil || dest != "moshpit" {
 		t.Fatalf("pit link = %q, %v", dest, err)
+	}
+	info, _ := debug.ReadBuildInfo()
+	for _, cmd := range [][]string{{pit, "version"}, {moshpit, "version"}, {pit, "--version"}, {pit, "-v"}} {
+		if got := run(true, "Moshpit ", cmd[0], cmd[1]); got != "Moshpit "+buildVersion(info)+"\n" {
+			t.Errorf("%v: unexpected output %q", cmd, got)
+		}
+	}
+	if _, err := os.Stat(data); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("version touched the server data directory")
 	}
 	if err := os.Remove(asset); err != nil {
 		t.Fatal(err)
@@ -96,7 +119,11 @@ esac
 	run(true, "already installed", moshpit, "update")
 	run(false, "original install method", exe, "update")
 
-	release("v1.1.0", []byte("new release"))
+	// Use a launcher so the replacement has a new checksum and can still
+	// run the real post-install hook without modifying a signed executable.
+	t.Setenv("TEST_EXE", exe)
+	replacement := []byte("#!/bin/sh\nexec \"$TEST_EXE\" \"$@\"\n")
+	release("v1.1.0", replacement)
 	if err := os.Remove(asset); err != nil {
 		t.Fatal(err)
 	}
@@ -106,12 +133,28 @@ esac
 	if entries, err := os.ReadDir(bin); err != nil || len(entries) != 2 {
 		t.Fatalf("unexpected files after failed update: %v, %v", entries, err)
 	}
-	write(asset, []byte("new release"))
-	run(true, "Installed Moshpit v1.1.0", pit, "update")
 	if _, err := os.Stat(data); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("update touched the server data directory")
+		t.Fatal("fresh install touched the server data directory")
+	}
+	t.Cleanup(func() { ipc.Stop(data) })
+	first := run(true, "running (PID", pit, "open")
+	write(asset, replacement)
+	if got := run(true, "Installed Moshpit v1.1.0", pit, "update"); got != "Installed Moshpit v1.1.0 in "+bin+"\n" {
+		t.Fatalf("update output = %q", got)
+	}
+	// A bare open would start a missing server, masking a failed restart.
+	if ln, err := ipc.Listen(data); err == nil {
+		ln.Close()
+		t.Fatal("update stopped the server without restarting it")
+	}
+	restarted := run(true, "running (PID", pit, "open")
+	if first == restarted {
+		t.Fatal("update left the old server running")
 	}
 	run(true, "already installed", "sh")
+	if got := run(true, "running (PID", pit, "open"); got != restarted {
+		t.Fatal("unchanged binary restarted the server")
+	}
 	write(manifest, bytes.Repeat(read(manifest), 2))
 	run(false, "Expected one checksum", "sh")
 	write(manifest, []byte("malformed"))
@@ -130,7 +173,7 @@ esac
 	}
 	write(pit, []byte("other"))
 	run(false, "Existing installation", "sh")
-	if string(read(pit)) != "other" || string(read(moshpit)) != "new release" {
+	if string(read(pit)) != "other" || !bytes.Equal(read(moshpit), replacement) {
 		t.Fatal("replaced an existing command")
 	}
 }

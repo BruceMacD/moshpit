@@ -24,6 +24,12 @@ func (s *server) handle(p *peer, cmd session.Command) error {
 		}})
 		return nil
 	case session.QuitAll:
+		// Recheck on the state loop so a prompt arriving after the installer's
+		// status check cannot be cancelled by the restart.
+		if cmd.IfIdle && !s.idleForRestart() {
+			s.send(p, session.Event{Kind: session.Busy})
+			return nil
+		}
 		// Receive the final Stopped event after the server releases its lock.
 		p.attached = true
 		s.stop()

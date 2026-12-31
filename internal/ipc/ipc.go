@@ -15,7 +15,7 @@ import (
 	"moshpit/internal/session"
 )
 
-func DataDir() (string, error) {
+func dataPath() (string, error) {
 	dir := os.Getenv("PIT_DATA_DIR")
 	if dir == "" {
 		config, err := os.UserConfigDir()
@@ -24,7 +24,11 @@ func DataDir() (string, error) {
 		}
 		dir = filepath.Join(config, "pit")
 	}
-	dir, err := filepath.Abs(dir)
+	return filepath.Abs(dir)
+}
+
+func DataDir() (string, error) {
+	dir, err := dataPath()
 	if err != nil {
 		return "", err
 	}
@@ -128,6 +132,10 @@ func Open(dir string) (session.ServerInfo, error) {
 		return session.ServerInfo{}, err
 	}
 	defer conn.Close()
+	return inspect(conn)
+}
+
+func inspect(conn net.Conn) (session.ServerInfo, error) {
 	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		return session.ServerInfo{}, err
 	}
@@ -150,26 +158,42 @@ func Open(dir string) (session.ServerInfo, error) {
 	return *e.Server, nil
 }
 
-// Stop asks only the server for this data directory to shut down. Stopped
-// arrives after the server has checkpointed its state and released its lock.
-func Stop(dir string) error {
+// dialExisting never launches a server. A missing data directory or stale
+// socket is normal for the installer and for an explicit close.
+func dialExisting(dir string) (net.Conn, error) {
 	path, err := socketPath(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	conn, err := net.DialTimeout("unix", path, 5*time.Second)
 	if offline(err) {
-		return nil
+		return nil, nil
 	}
-	if err != nil {
+	return conn, err
+}
+
+// Stop asks only the server for this data directory to shut down. Stopped
+// arrives after the server has checkpointed its state and released its lock.
+func Stop(dir string) error {
+	conn, err := dialExisting(dir)
+	if err != nil || conn == nil {
 		return err
 	}
 	defer conn.Close()
+	return stop(conn, false)
+}
+
+var errBusy = errors.New("server is busy")
+
+func stop(conn net.Conn, ifIdle bool) error {
 	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		return err
 	}
 	out := json.NewEncoder(conn)
-	quit := session.Command{Kind: session.QuitAll}
+	quit := session.Command{Kind: session.QuitAll, IfIdle: ifIdle}
 	if err := out.Encode(quit); err != nil {
 		return err
 	}
@@ -183,9 +207,11 @@ func Stop(dir string) error {
 		switch event.Kind {
 		case session.Stopped:
 			return nil
+		case session.Busy:
+			return errBusy
 		case session.Failure:
 			// Servers built before --restart-server require a UI handshake.
-			if attached || event.Notice != attachRequired {
+			if ifIdle || attached || event.Notice != attachRequired {
 				return errors.New(event.Notice)
 			}
 			cwd, err := os.Getwd()
@@ -246,7 +272,7 @@ func Connect(dir string) (net.Conn, error) {
 			return nil, fmt.Errorf("timed out starting Moshpit server: %w", err)
 		}
 		if launch {
-			exited, err = start(dir)
+			exited, err = start(dir, "serve")
 			if err != nil {
 				return nil, err
 			}
@@ -263,16 +289,16 @@ func offline(err error) bool {
 	return errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
-func start(dir string) (<-chan error, error) {
+func start(dir string, args ...string) (<-chan error, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(exe, "serve")
+	cmd := exec.Command(exe, args...)
 	cmd.Env = append(os.Environ(), "PIT_DATA_DIR="+dir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start Moshpit server: %w", err)
+		return nil, fmt.Errorf("start Moshpit %s: %w", args[0], err)
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()

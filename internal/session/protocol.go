@@ -49,6 +49,7 @@ type Command struct {
 	Speed                 Speed        `json:",omitempty"`
 	RememberSpeed         bool         `json:",omitempty"`
 	ApprovalMode          ApprovalMode `json:",omitempty"`
+	IfIdle                bool         `json:",omitempty"`
 	WatchUpdates          bool         `json:",omitempty"`
 	UpdatePolicy          UpdatePolicy `json:",omitempty"`
 	Agent                 int
@@ -88,6 +89,7 @@ const (
 	FastDefaults  = "fast-defaults"
 	Updates       = "harness-updates"
 	Failure       = "failure"
+	Busy          = "busy"
 	Stopped       = "stopped"
 )
 
