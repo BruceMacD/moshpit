@@ -12,7 +12,7 @@ The built-in MCP server lets Claude Code ask Codex to review a patch or Pi to ru
 
 Agents can read earlier chats in the same project and work in separate Git worktrees. They keep working when you close the terminal.
 
-Moshpit is designed for mobile terminals, with a full-screen chat list and larger tap targets.
+Moshpit is designed for a wide range of terminal sizes from desktop to mobile.
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="docs/screenshots/mobile-light.png">
