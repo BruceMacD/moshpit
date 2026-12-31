@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://moshpit.sh/">moshpit.sh</a> ·
-  <a href="docs/guide.md">User guide</a> ·
+  <a href="docs/README.md">Docs</a> ·
   <a href="docs/mcp.md">MCP tools</a>
 </p>
 
