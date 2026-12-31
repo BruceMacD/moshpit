@@ -34,6 +34,7 @@ type styleKey struct {
 // Each client owns its style IDs. Transcript spans and canvas cells share the
 // same pre-rendered ANSI sequences for the lifetime of the palette.
 type theme struct {
+	dark, light      palette
 	colors           palette
 	colorfulMarkdown bool
 	background       color.Color
@@ -48,7 +49,10 @@ type ansiStyle struct {
 }
 
 func newTheme(p palette, prefs settings) *theme {
-	return &theme{colors: p, colorfulMarkdown: prefs.ColorfulMarkdown, ids: make(map[styleKey]int)}
+	return &theme{
+		dark: p, light: p.lightVariant(), colors: p,
+		colorfulMarkdown: prefs.ColorfulMarkdown, ids: make(map[styleKey]int),
+	}
 }
 
 func (t *theme) id(key styleKey) int {
@@ -71,17 +75,29 @@ func (t *theme) faded(id int, percent uint8) int {
 	return t.id(key)
 }
 
+func isLight(bg color.Color) bool {
+	return color.GrayModel.Convert(bg).(color.Gray).Y >= 128
+}
+
 // A terminal can reply after the first frame. Preserve the style IDs already
 // stored in wrapped Markdown and syntax-highlighted code.
 func (t *theme) setBackground(bg color.Color) {
+	if bg == nil {
+		return
+	}
 	t.background = bg
+	next := t.dark
+	if isLight(bg) {
+		next = t.light
+	}
 	r, g, b, _ := bg.RGBA()
-	p := &t.colors.Pane
-	p.R, p.G, p.B = byte(r>>8), byte(g>>8), byte(b>>8)
+	next.Pane.R, next.Pane.G, next.Pane.B = byte(r>>8), byte(g>>8), byte(b>>8)
+	if t.colors == next {
+		return
+	}
+	t.colors = next
 	for key, id := range t.ids {
-		if key.role == "user" || key.role == "userMuted" || key.glow != 0 || key.fade != 0 {
-			t.styles[id] = t.render(key)
-		}
+		t.styles[id] = t.render(key)
 	}
 }
 
@@ -175,13 +191,15 @@ func (p *palette) style(k styleKey) lipgloss.Style {
 	case "activity":
 		return base.Foreground(p.Activity)
 	case "user", "userMuted":
-		white := ink{}
-		white.R, white.G, white.B = 255, 255, 255
+		var tint ink
+		if !isLight(p.Pane) {
+			tint.R, tint.G, tint.B = 255, 255, 255
+		}
 		fg := p.InputText
 		if k.role == "userMuted" {
 			fg = p.Placeholder
 		}
-		return base.Foreground(fg).Background(p.Pane.Blend(white, 4))
+		return base.Foreground(fg).Background(p.Pane.Blend(tint, 4))
 	case "input":
 		return base.Foreground(p.InputText).Background(p.Input)
 	case "inputMuted":

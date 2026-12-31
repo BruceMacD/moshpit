@@ -14,6 +14,8 @@ import (
 	"moshpit/internal/uiconfig"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // The terminal owns only local presentation and editing state. A single reader
@@ -27,6 +29,8 @@ type client struct {
 	in              *json.Decoder
 	out             *json.Encoder
 	err             error
+
+	restoreLightDark bool
 }
 
 func Run(conn net.Conn, project string, defaultUI bool) error {
@@ -73,6 +77,10 @@ func Run(conn net.Conn, project string, defaultUI bool) error {
 	c.activity.enabled = prefs.RexNotifications
 	c.legacyPaste = !initial.SupportsAttachments
 	_, err = tea.NewProgram(c).Run()
+	if c.restoreLightDark {
+		_, resetErr := os.Stdout.WriteString(ansi.ResetModeLightDark)
+		err = errors.Join(err, resetErr)
+	}
 	return errors.Join(err, c.err)
 }
 
@@ -91,13 +99,25 @@ func (c *client) Init() tea.Cmd {
 	if c.watcher != nil {
 		watch = c.watcher.next
 	}
-	return tea.Batch(c.model.Init(), tea.Sequence(c.activity.attach(c.chats), c.receive), tea.RequestBackgroundColor, watch)
+	return tea.Batch(c.model.Init(), tea.Sequence(c.activity.attach(c.chats), c.receive),
+		tea.RequestBackgroundColor, tea.Raw(ansi.RequestModeLightDark), watch)
 }
 
 func (c *client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if lost, ok := msg.(disconnected); ok {
-		c.err = fmt.Errorf("lost connection to Moshpit server; relaunch pit to reconnect: %w", lost.err)
+	switch event := msg.(type) {
+	case disconnected:
+		c.err = fmt.Errorf("lost connection to Moshpit server; relaunch pit to reconnect: %w", event.err)
 		return c, tea.Quit
+	case tea.ModeReportMsg:
+		// Only enable notifications if the terminal supports them and
+		// they were off on entry. Leave an existing subscription alone.
+		if event.Mode == ansi.ModeLightDark && event.Value == ansi.ModeReset {
+			c.restoreLightDark = true
+			return c, tea.Raw(ansi.SetModeLightDark)
+		}
+	case uv.LightColorSchemeEvent, uv.DarkColorSchemeEvent:
+		// The terminal can use a different theme than the operating system.
+		return c, tea.RequestBackgroundColor
 	}
 	updated, cmd := c.model.Update(msg)
 	c.model = updated.(model)

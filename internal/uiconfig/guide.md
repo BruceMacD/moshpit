@@ -3,6 +3,8 @@
 Edit `~/.moshpit/ui.json` or preview a complete JSON file. Running terminals
 pick up changes automatically. Omitted settings use Moshpit's defaults.
 An empty object `{}` restores the standard layout over your colors.json.
+Moshpit follows the terminal's light or dark background. Colors set in
+`ui.json` apply to both modes. Omit colors that should follow the theme.
 
 ```sh
 pit ui show                       # Print saved overrides

@@ -155,9 +155,16 @@ func TestHarnessLogos(t *testing.T) {
 		t.Fatalf("logo interfered with copying a pinned chat: %q", got)
 	}
 	press(&m, "esc")
-	m.theme.setBackground(color.White)
+	spinner := m.images.spinnerID
+	next, cmd = m.Update(tea.BackgroundColorMsg{Color: color.White})
+	m = next.(model)
+	raw = runImageCommands(t, &m, cmd)
+	if m.images.spinnerID == spinner || !strings.Contains(raw, "a=d") {
+		t.Fatal("changing the terminal palette did not replace the colored artwork")
+	}
+	logo = m.images.logos[session.Agents[session.Codex].Mark]
 	check(x, 2, logo.onLight)
-	check(1, y, logo.onDark) // Selected rows still use the dark highlight.
+	check(1, y, logo.onLight) // The selected row also switches to a light fill.
 	m.selected = 1
 	check(1, y, logo.onLight)
 	if len(m.images.placed) != 0 || len(m.renderCanvas().imagePaths) != 0 {
@@ -168,7 +175,7 @@ func TestHarnessLogos(t *testing.T) {
 func TestHarnessLogoPadding(t *testing.T) {
 	m := testModel()
 	m.trueColor, m.images = true, newImagePreviews()
-	m.images.uploadLogos(m.theme.colors, m.installed)
+	m.images.uploadLogos(m.theme, m.installed)
 	m.openForm()
 	l := m.welcomeLayout()
 	check := func(field, y int) {
@@ -217,7 +224,7 @@ func TestCodexLogoInHarnessChoices(t *testing.T) {
 	m.trueColor, m.images = true, newImagePreviews()
 	m.chats = nil
 	m.installed = [session.AgentCount]bool{session.Codex: true}
-	m.images.uploadLogos(m.theme.colors, m.installed)
+	m.images.uploadLogos(m.theme, m.installed)
 	m.openForm()
 	check := func(y int) {
 		t.Helper()

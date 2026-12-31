@@ -12,12 +12,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"moshpit/internal/session"
-	"moshpit/internal/uiconfig"
 )
 
 func withUI(t *testing.T, m model, data string) model {
 	t.Helper()
-	ui, err := uiconfig.Parse([]byte(data), uiconfig.Palette(defaultPalette))
+	ui, err := parseUI([]byte(data), defaultPalette)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,5 +232,27 @@ func TestLiveUIInvalidEditAndRecovery(t *testing.T) {
 	m = updated.(model)
 	if m.uiError != "" || m.theme.colors.Accent != defaultPalette.Accent || m.sidebarPaneWidth() != 34 || m.chat().Draft != "draft" || m.chat().Scroll != session.Latest || len(m.outbox) != 0 {
 		t.Fatal("reset must preserve the running conversation, draft and stored width")
+	}
+}
+
+func TestLightPaletteWithLiveUI(t *testing.T) {
+	m := testModel()
+	m.theme.setBackground(color.White)
+	// A ui.json color is explicit even if it matches a built-in dark value.
+	m = withUI(t, m, `{"colors":{"accent":"#58A6FF"},"mobile":{"colors":{"accent":"#123456"}}}`)
+	if p := m.theme.colors; p.Accent != defaultPalette.Accent || p.Text != defaultLightPalette.Text {
+		t.Fatal("desktop override was lost or replaced the rest of the light palette")
+	}
+	m = resized(m, 42, 28)
+	if p := m.theme.colors; p.Accent.R != 0x12 || p.Accent.G != 0x34 || p.Accent.B != 0x56 || p.Text != defaultLightPalette.Text {
+		t.Fatal("mobile override did not apply on the light palette")
+	}
+	m = withUI(t, m, "{}")
+	if m.theme.colors != defaultLightPalette {
+		t.Fatal("resetting the layout discarded the terminal background")
+	}
+	m.theme.setBackground(defaultPalette.Pane)
+	if m.theme.colors != defaultPalette {
+		t.Fatal("dark defaults did not return")
 	}
 }

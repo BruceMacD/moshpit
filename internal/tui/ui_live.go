@@ -36,7 +36,7 @@ func (f uiFiles) unchanged(other uiFiles) bool {
 }
 
 type uiChange struct {
-	config  *uiconfig.Config
+	config  *uiConfig
 	preview *uiFiles
 	err     error
 }
@@ -57,7 +57,7 @@ func (f uiFiles) load(colors palette) uiChange {
 		data, err = []byte("{}"), nil
 	}
 	if err == nil {
-		change.config, err = uiconfig.Parse(data, uiconfig.Palette(colors))
+		change.config, err = parseUI(data, colors)
 	}
 	if err != nil {
 		change.err = fmt.Errorf("%s: %w", filepath.Base(path), err)
@@ -117,6 +117,12 @@ func (m *model) applyLayout() tea.Cmd {
 	l := m.layout()
 	old := m.theme
 	m.theme = newTheme(palette(l.Colors), settings{ColorfulMarkdown: old.colorfulMarkdown})
+	if m.ui != nil {
+		m.theme.light = m.ui.desktopLight
+		if m.narrow() {
+			m.theme.light = m.ui.mobileLight
+		}
+	}
 	m.theme.userStyle = l.Transcript.UserStyle
 	if old.background != nil {
 		m.theme.setBackground(old.background)
@@ -133,7 +139,7 @@ func (m *model) applyLayout() tea.Cmd {
 		}
 	}
 	if p := m.images; p != nil {
-		return p.refreshIcons(old.colors, m.theme.colors, m.installed)
+		return p.refreshIcons(old.colors, m.theme, m.installed)
 	}
 	return nil
 }
@@ -206,7 +212,8 @@ func (m *model) finishPreview(keep bool) {
 
 // Only the precolored artwork needs a new upload. Reply image placements
 // belong to their own cache and should survive a palette edit.
-func (p *imagePreviews) refreshIcons(old, next palette, installed [session.AgentCount]bool) tea.Cmd {
+func (p *imagePreviews) refreshIcons(old palette, t *theme, installed [session.AgentCount]bool) tea.Cmd {
+	next := t.colors
 	var out strings.Builder
 	remove := func(id int) {
 		if id != 0 {
@@ -219,7 +226,7 @@ func (p *imagePreviews) refreshIcons(old, next palette, installed [session.Agent
 			remove(logo.onLight)
 			remove(logo.disabled)
 		}
-		out.WriteString(p.uploadLogos(next, installed))
+		out.WriteString(p.uploadLogos(t, installed))
 	}
 	if old.Accent != next.Accent || old.Activity != next.Activity {
 		remove(p.spinnerID)
