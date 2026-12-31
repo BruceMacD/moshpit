@@ -12,7 +12,7 @@ For parallel work, ask the agent to start independent child sessions and end its
 
 **Scope.** Agents can see saved conversations in the same project, including its worktrees. Draft-only chats, unsent drafts, reasoning, tool output, credentials and provider resume IDs are excluded from the session tools. A delegated turn can use tools and incur provider charges like any other turn.
 
-New child sessions start in [**No approvals**](../README.md#tool-approvals), even if the parent uses Ask. Existing sessions keep their saved mode. Agents cannot change the approval mode or answer a pending request through MCP.
+New child sessions start in [**No approvals**](guide.md#tool-approvals), even if the parent uses Ask. Existing sessions keep their saved mode. Agents cannot change the approval mode or answer a pending request through MCP.
 
 ## Command-line tools
 
@@ -92,7 +92,7 @@ The result contains `status` and, when available, `reply` or a failure `notice`.
 - `wait` defaults to false. Set it to true on either sending tool to collect the result in the same call. A wait defaults to 30 seconds and accepts up to 300 seconds.
 - `timed_out` leaves the target running. Wait again with the same receipt. Sending the prompt again would request another turn.
 - `awaiting_approval` means the user needs to approve or decline in the target chat. Wait again after the decision.
-- `awaiting_input` means the user has a [question](../README.md#agent-questions) to answer or skip in the target chat. Keep the same receipt. Only the terminal can answer.
+- `awaiting_input` means the user has a [question](guide.md#agent-questions) to answer or skip in the target chat. Keep the same receipt. Only the terminal can answer.
 - Final outcomes are `done`, `error`, `cancelled` or `interrupted`. An engine crash interrupts the active turn. On restart, Moshpit starts messages still in the queue. Explicit shutdown with `pit close` or `/quit-all` cancels them.
 - A prompt must be nonblank and at most 64 KiB. Self-sends fail. An old receipt cannot interrupt a newer run.
 
