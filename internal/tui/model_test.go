@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -2177,6 +2178,110 @@ func TestWrapKeepsWords(t *testing.T) {
 	want := []string{"Thinking  ·  I’ll trace the refresh path", "     and compare token expiry with", "     session expiry."}
 	if strings.Join(rows, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("hanging wrap = %q", rows)
+	}
+}
+
+func TestCtrlCClearsDraftBeforeExit(t *testing.T) {
+	m := testModel()
+	m.openSelectedChat()
+	m.ticking = true
+	c := m.chat()
+	c.insert("follow up")
+	c.attach(session.Attachment{Text: "pasted text"})
+	c.Cursor = 2
+	if cmd := press(&m, "ctrl+c"); cmd != nil || m.exitHint != nil || m.focus != focusComposer {
+		t.Fatal("clearing the draft should leave the composer focused without prompting to exit")
+	}
+	if c.Draft != "" || c.Cursor != 0 || c.Attachments != nil {
+		t.Fatal("Ctrl+C should clear the entire draft")
+	}
+	if len(m.outbox) != 1 || m.outbox[0].Kind != session.Preferences || m.outbox[0].Draft == nil || *m.outbox[0].Draft != (session.Draft{}) {
+		t.Fatalf("only the cleared draft should go to the server: %+v", m.outbox)
+	}
+	m.outbox = nil
+	if cmd := press(&m, "ctrl+c"); cmd == nil || strings.TrimSpace(plainRows(m)[m.statusY()]) != "press ctrl+c again to exit" {
+		t.Fatal("Ctrl+C with an empty composer should show the exit prompt in the footer")
+	}
+	if cmd := press(&m, "ctrl+c"); cmd == nil || cmd() != tea.Quit() || len(m.outbox) != 0 || c.Status != "working" {
+		t.Fatal("confirming should only detach this UI")
+	}
+}
+
+func TestCtrlDKeepsDraftOnExit(t *testing.T) {
+	m := resized(testModel(), 36, 12)
+	m.openSelectedChat()
+	pasteDraft(&m, "/ex")
+	if m.completion == nil {
+		t.Fatal("expected a slash completion")
+	}
+	before := m.preferences().draft
+	m.outbox = nil
+	press(&m, "ctrl+d")
+	if got := strings.TrimSpace(plainRows(m)[m.statusY()]); got != "press ctrl+d again to exit" {
+		t.Fatalf("mobile footer = %q", got)
+	}
+	if cmd := press(&m, "ctrl+d"); cmd == nil || cmd() != tea.Quit() || m.preferences().draft != before || len(m.outbox) != 0 {
+		t.Fatal("Ctrl+D twice should exit without changing the draft")
+	}
+}
+
+func TestExitRequiresSameShortcutWhilePromptIsVisible(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := testModel()
+		m.ticking = true
+		first := press(&m, "ctrl+c")
+		press(&m, "ctrl+d")
+		if m.exitHint == nil || m.exitHint.key != "ctrl+d" {
+			t.Fatal("switching shortcuts should start a new confirmation")
+		}
+		time.Sleep(time.Second)
+		start := time.Now()
+		expire := press(&m, "ctrl+c")
+		if first == nil || expire == nil || m.exitHint == nil || m.exitHint.key != "ctrl+c" {
+			t.Fatal("expected a fresh Ctrl+C prompt")
+		}
+		repeat := keyPress("ctrl+c")
+		repeat.IsRepeat = true
+		for _, msg := range []tea.Msg{first(), tea.KeyPressMsg{Code: tea.KeyLeftCtrl}, repeat} {
+			next, cmd := m.Update(msg)
+			m = next.(model)
+			if cmd != nil || m.exitHint == nil {
+				t.Fatalf("%T disrupted a newer prompt", msg)
+			}
+		}
+		next, _ := m.Update(expire())
+		m = next.(model)
+		if time.Since(start) != 5*time.Second || m.exitHint != nil || strings.Contains(plainRows(m)[m.statusY()], "again to exit") {
+			t.Fatal("the prompt should expire five seconds after the last shortcut")
+		}
+	})
+}
+
+func TestExitPromptDismissedByOtherInput(t *testing.T) {
+	m := testModel()
+	m.chat().insert("saved draft")
+	press(&m, "ctrl+c")
+	if m.exitHint == nil || m.chat().Draft != "saved draft" {
+		t.Fatal("Ctrl+C in the sidebar should leave the draft alone")
+	}
+	press(&m, "n")
+	if m.exitHint != nil || !m.form.open {
+		t.Fatal("another key should dismiss the prompt and still work")
+	}
+	press(&m, "ctrl+c")
+	if !strings.Contains(plainRows(m)[m.statusY()], "press ctrl+c again to exit") {
+		t.Fatal("New chat should show a fresh exit prompt")
+	}
+	click(&m, 1, m.statusY())
+	if m.exitHint != nil || !m.form.open {
+		t.Fatal("clicking the prompt should only dismiss it")
+	}
+	press(&m, "tab")
+	press(&m, "enter")
+	press(&m, "ctrl+d")
+	pasteDraft(&m, "!")
+	if m.exitHint != nil || m.chat().Draft != "saved draft!" {
+		t.Fatal("pasting should resume editing the draft")
 	}
 }
 

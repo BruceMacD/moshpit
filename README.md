@@ -315,6 +315,8 @@ The CLI and the `pit mcp` stdio bridge use the same session permissions. An ordi
 | `e` | Expand tool activity |
 | `g` | Show the newest message |
 | `?` | Show the keyboard controls |
+| `Ctrl+C` | Clear the current draft, including attachments. With an empty composer, press twice within five seconds to exit. |
+| `Ctrl+D` | Press twice within five seconds to exit and keep the draft. |
 | `/exit` in the composer or `q` outside it | Detach this UI and keep the server and agents running |
 | `/quit-all`, then `Enter` | Stop all runs, the server and every attached UI |
 

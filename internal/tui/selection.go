@@ -267,10 +267,6 @@ func (s textSelection) deleteDraft(c *chat) {
 }
 
 func (m *model) handleSelectionKey(key tea.KeyPressMsg) (bool, tea.Cmd) {
-	// Some terminals report the modifier press separately from Ctrl+C.
-	if key.Code >= tea.KeyLeftShift && key.Code <= tea.KeyIsoLevel5Shift {
-		return true, nil
-	}
 	s := m.selection
 	m.selection = textSelection{}
 	if !s.active() {

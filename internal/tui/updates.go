@@ -169,7 +169,7 @@ func (m *model) moveUpdate(by int) {
 
 func (m *model) updateKey(key string) {
 	d, row := m.updateDialog, m.updateRow()
-	if key == "esc" || key == "q" || key == "ctrl+c" {
+	if key == "esc" || key == "q" {
 		if len(d.confirm) > 0 {
 			d.confirm = nil
 		} else {
