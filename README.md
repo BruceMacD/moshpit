@@ -1,6 +1,10 @@
 <img src="docs/header.png" alt="Moshpit" width="100%">
 
-[moshpit.sh](https://moshpit.sh/) · [User guide](docs/guide.md) · [MCP tools](docs/mcp.md)
+<p align="center">
+  <a href="https://moshpit.sh/">moshpit.sh</a> ·
+  <a href="docs/guide.md">User guide</a> ·
+  <a href="docs/mcp.md">MCP tools</a>
+</p>
 
 Moshpit runs your coding agents side by side in one terminal UI.
 
