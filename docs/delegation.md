@@ -2,34 +2,23 @@
 
 [← All docs](README.md)
 
-Moshpit connects Claude Code, Codex, Pi, Omp, OpenCode, Hermes and Antigravity to its local [MCP server](mcp.md) automatically.
+Moshpit connects each agent to its [MCP tools](mcp.md) automatically. You can ask an agent to consult another chat in the same project.
 
-To consult an existing chat in the same project, try this prompt.
+> Ask the chat that implemented the API which response fields changed. Wait for its answer.
 
-> Ask the session that implemented the API which response fields changed and wait for its answer.
+You can also ask the agent to start separate chats for parallel tasks.
 
-To start new chats in parallel, name the agent and task for each one.
-
-> Have Codex review the current diff and Pi run the tests. Start both in separate chats and summarize their results here.
+> Have Codex review the current diff and Pi run the tests. Summarize both results here.
 
 ## Background results
 
-When an agent creates a child session, it can end its turn and let the child work in the background. Moshpit shows **Waiting for child results** and resumes the parent with the result when it’s free, even with the UI closed. A result already collected by an explicit wait won’t start another turn. These follow-ups use the parent’s current model and permissions and can incur provider charges.
+Each new task runs in a child chat. The original chat resumes with the results, even if you close the terminal.
 
-Press `Esc` in a waiting parent to stop automatic delivery and keep the children running. You can still open each child to check its work or cancel it. Messages to existing sessions use explicit waits.
+While the original chat shows **Waiting for child results**, press `Esc` to stop the wait. The child chats continue. To stop a child, open its chat and press `Esc`.
 
-## Shared context
+## What agents share
 
-Each agent can read prompts and replies from other saved conversations in the project. Unsent drafts stay private. Children share the current checkout unless you request a separate [Git worktree](new-chat.md#git-worktrees). Each harness uses its own permissions and provider account.
-
-## Session tools
-
-Run `pit tools` to list the [available tools](mcp.md), or `pit tools schema send_message` to inspect one. These work from any terminal. During an active turn, the agent can also call the tools from its shell.
-
-```sh
-pit tools call whoami
-pit tools call list_sessions
-pit tools call read_session '{"session_id":12,"limit":3}'
-```
-
-The CLI and the `pit mcp` stdio bridge use the same session permissions. An ordinary terminal cannot act as the selected chat. See [CLI examples](mcp.md#command-line-tools) for JSON output and reading arguments from stdin.
+- Agents can read saved prompts and replies in the same project. Unsent drafts stay private.
+- Child chats share the current checkout unless you request separate [Git worktrees](new-chat.md#git-worktrees).
+- Child chats start in [**No approvals**](approvals.md#tool-approvals), even if the original chat uses **Ask**.
+- Each child and each automatic follow-up can count toward provider usage.
