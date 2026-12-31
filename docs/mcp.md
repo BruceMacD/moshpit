@@ -1,5 +1,7 @@
 # Session messaging, delegation and UI previews over MCP
 
+[← All docs](README.md)
+
 Moshpit connects Claude Code, Codex, Pi, Omp, OpenCode, Hermes and Antigravity to local [Model Context Protocol](https://modelcontextprotocol.io/) tools. An agent can ask an existing session about work it already did, delegate a new task to a different harness, collect replies and preview interface changes. Each session keeps its own conversation and provider resume state.
 
 ## Try it
@@ -8,11 +10,11 @@ Start a fresh turn in an updated Moshpit server. No global MCP configuration is 
 
 > List the sessions in this project. Find the one that implemented the API, ask which response fields changed, and wait for its answer.
 
-For parallel work, ask the agent to start independent child sessions and end its turn. Moshpit resumes it automatically with the results. Request separate worktrees if the children will edit the same files.
+For parallel work, ask the agent to [delegate tasks](delegation.md) to independent child sessions and end its turn. Moshpit resumes it automatically with the results. Request [separate worktrees](new-chat.md#git-worktrees) if the children will edit the same files.
 
 **Scope.** Agents can see saved conversations in the same project, including its worktrees. Draft-only chats, unsent drafts, reasoning, tool output, credentials and provider resume IDs are excluded from the session tools. A delegated turn can use tools and incur provider charges like any other turn.
 
-New child sessions start in [**No approvals**](guide.md#tool-approvals), even if the parent uses Ask. Existing sessions keep their saved mode. Agents cannot change the approval mode or answer a pending request through MCP.
+New child sessions start in [**No approvals**](approvals.md#tool-approvals), even if the parent uses Ask. Existing sessions keep their saved mode. Agents cannot change the approval mode or answer a pending request through MCP.
 
 ## Command-line tools
 
@@ -92,7 +94,7 @@ The result contains `status` and, when available, `reply` or a failure `notice`.
 - `wait` defaults to false. Set it to true on either sending tool to collect the result in the same call. A wait defaults to 30 seconds and accepts up to 300 seconds.
 - `timed_out` leaves the target running. Wait again with the same receipt. Sending the prompt again would request another turn.
 - `awaiting_approval` means the user needs to approve or decline in the target chat. Wait again after the decision.
-- `awaiting_input` means the user has a [question](guide.md#agent-questions) to answer or skip in the target chat. Keep the same receipt. Only the terminal can answer.
+- `awaiting_input` means the user has a [question](approvals.md#agent-questions) to answer or skip in the target chat. Keep the same receipt. Only the terminal can answer.
 - Final outcomes are `done`, `error`, `cancelled` or `interrupted`. An engine crash interrupts the active turn. On restart, Moshpit starts messages still in the queue. Explicit shutdown with `pit close` or `/quit-all` cancels them.
 - A prompt must be nonblank and at most 64 KiB. Self-sends fail. An old receipt cannot interrupt a newer run.
 
