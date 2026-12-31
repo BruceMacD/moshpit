@@ -83,8 +83,8 @@ type model struct {
 	lowColor          bool
 	legacyPaste       bool // An older server can only persist and send plain text.
 	theme             *theme
-	ui                *uiconfig.Config
-	savedUI           *uiconfig.Config
+	ui                *uiConfig
+	savedUI           *uiConfig
 	preview           *uiFiles
 	uiError           string
 	form              sessionForm
@@ -269,7 +269,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case minuteTick:
 		return m, tickMinute()
 	case tea.BackgroundColorMsg:
+		old := m.theme.colors
 		m.theme.setBackground(msg.Color)
+		if m.images != nil {
+			cmd = m.images.refreshIcons(old, m.theme, m.installed)
+		}
 	case tea.ColorProfileMsg:
 		m.lowColor = msg.Profile < colorprofile.ANSI256
 		m.trueColor = msg.Profile == colorprofile.TrueColor
@@ -286,7 +290,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uv.KittyGraphicsEvent:
 		if m.trueColor && m.images == nil && msg.Options.ID == graphicsQueryID && string(msg.Payload) == "OK" {
 			m.images = newImagePreviews()
-			cmd = tea.Raw(ansi.WindowOp(16) + m.images.uploadLogos(m.theme.colors, m.installed) + m.images.uploadSpinner(m.theme.colors))
+			cmd = tea.Raw(ansi.WindowOp(16) + m.images.uploadLogos(m.theme, m.installed) + m.images.uploadSpinner(m.theme.colors))
 		}
 	case imageLoaded:
 		cmd = m.finishImage(msg)

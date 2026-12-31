@@ -11,10 +11,29 @@ import (
 
 var builtInUI = uiconfig.BuiltIn(uiconfig.Palette(defaultPalette))
 
+// Resolve explicit ui.json overrides against both bases at load time. Even
+// a value equal to the dark default is an intentional choice in ui.json.
+type uiConfig struct {
+	*uiconfig.Config
+	desktopLight, mobileLight palette
+}
+
+func parseUI(data []byte, colors palette) (*uiConfig, error) {
+	dark, err := uiconfig.Parse(data, uiconfig.Palette(colors))
+	if err != nil {
+		return nil, err
+	}
+	light, err := uiconfig.Parse(data, uiconfig.Palette(colors.lightVariant()))
+	if err != nil {
+		return nil, err
+	}
+	return &uiConfig{dark, palette(light.Desktop.Colors), palette(light.Mobile.Colors)}, nil
+}
+
 func (m model) layout() *uiconfig.Layout {
-	config := m.ui
-	if config == nil {
-		config = &builtInUI
+	config := &builtInUI
+	if m.ui != nil {
+		config = m.ui.Config
 	}
 	if m.narrow() {
 		return &config.Mobile

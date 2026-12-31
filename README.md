@@ -50,7 +50,11 @@ The welcome screen lists the current project first, followed by previously opene
 
 ## Settings and colors
 
-Moshpit creates [`~/.moshpit/settings.json`](internal/tui/settings.json) for general settings and [`~/.moshpit/colors.json`](internal/tui/colors.json) for the palette, based on Rex’s **Merino Dark** theme. Reopen the UI to apply changes to either file. No server restart is needed. Omitted fields use the defaults.
+Moshpit follows the terminal background with palettes based on Rex’s [Merino Light](internal/tui/colors-light.json) and [Merino Dark](internal/tui/colors.json). In Rex and other terminals that announce appearance changes, the colors switch while you work. If the terminal doesn’t report its background, Moshpit uses the dark palette.
+
+Moshpit creates [`~/.moshpit/settings.json`](internal/tui/settings.json) for general settings and `~/.moshpit/colors.json` for colors. Reopen the UI to apply changes to either file. No server restart is needed.
+
+`colors.json` starts with the dark defaults. Omitted colors and values that match those defaults follow the terminal. Edited values apply to both palettes. To keep a specific color in both modes, including a dark default, set it under `colors` in [`ui.json`](#customize-the-interface).
 
 **Colorful Markdown** and [Rex alerts](#rex-alerts) are on by default. Set either option to `false` in `~/.moshpit/settings.json` to turn it off. For example, this keeps Markdown colors and disables Rex alerts.
 
@@ -61,7 +65,7 @@ Moshpit creates [`~/.moshpit/settings.json`](internal/tui/settings.json) for gen
 }
 ```
 
-To customize the colors, edit the `markdown` section of `~/.moshpit/colors.json`. If you have an older palette, add this section at the top level. You can override any subset of these `#RRGGBB` values.
+To customize Markdown colors, edit the `markdown` section of `~/.moshpit/colors.json`. If you have an older palette, add this section at the top level. These are the dark defaults. You can override any subset of the `#RRGGBB` values.
 
 ```json
 {
@@ -79,7 +83,7 @@ To customize the colors, edit the `markdown` section of `~/.moshpit/colors.json`
 
 With colorful Markdown off, emphasis and table headers keep their formatting and use the normal text color. The top-level `heading` and `inlineCode` colors apply to level 1 and 2 headings and inline code. Links use `link` and fenced code blocks use `syntax` in both modes.
 
-The sidebar, chat and footer use your terminal background. Sent messages are slightly lighter. If the terminal doesn't report its background, Moshpit uses `pane` to calculate that tint. `border` colors the thin outlines around the sidebar and chat. `metadata` colors the harness and model in the chat header, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
+The sidebar, chat and footer use your terminal background. Sent messages are slightly darker on light backgrounds and slightly lighter on dark backgrounds. If the terminal doesn't report its background, Moshpit uses `pane` to calculate that tint. `border` colors the thin outlines around the sidebar and chat. `metadata` colors the harness and model in the chat header, `activity` colors the spinner and timer, and `inputText` colors what you type. `agents` and `syntax` contain the agent and code highlighting colors.
 
 ## Customize the interface
 

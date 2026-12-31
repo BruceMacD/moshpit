@@ -36,25 +36,23 @@ type agentLogo struct{ onDark, onLight, disabled int }
 type agentLogos map[string]agentLogo
 
 // Reuse these placements for every label, independently of reply images.
-func (p *imagePreviews) uploadLogos(colors palette, installed [session.AgentCount]bool) string {
+func (p *imagePreviews) uploadLogos(t *theme, installed [session.AgentCount]bool) string {
 	var out strings.Builder
 	logos := make(agentLogos)
-	// The original wing is pure blue. The default palette brightens it for dark backgrounds.
-	hermesOnLight := colors.Agents.Hermes.Blend(ink{}, 45)
-	if colors.Agents.Hermes == defaultPalette.Agents.Hermes {
-		hermesOnLight.R, hermesOnLight.G, hermesOnLight.B = 0, 0, 255
-	}
+	// Either background can occur in one frame, for example when a
+	// picker reverses the focused row.
+	onDark, onLight := t.dark.Agents, t.light.Agents
 	for agent, icon := range [...]struct {
 		mask            []byte
 		onDark, onLight color.Color
 	}{
-		session.Claude:      {claudeLogo, colors.Agents.Claude, colors.Agents.Claude.Blend(ink{}, 45)},
+		session.Claude:      {claudeLogo, onDark.Claude, onLight.Claude},
 		session.Codex:       {openAILogo, color.White, color.Black},
-		session.Pi:          {piLogo, colors.Agents.Pi, colors.Agents.Pi.Blend(ink{}, 45)},
-		session.OMP:         {piLogo, colors.Agents.OMP, colors.Agents.OMP.Blend(ink{}, 45)},
-		session.OpenCode:    {opencodeLogo, colors.Agents.OpenCode, colors.Agents.OpenCode.Blend(ink{}, 45)},
-		session.Hermes:      {hermesLogo, colors.Agents.Hermes, hermesOnLight},
-		session.Antigravity: {antigravityLogo, colors.Agents.Antigravity, colors.Agents.Antigravity.Blend(ink{}, 45)},
+		session.Pi:          {piLogo, onDark.Pi, onLight.Pi},
+		session.OMP:         {piLogo, onDark.OMP, onLight.OMP},
+		session.OpenCode:    {opencodeLogo, onDark.OpenCode, onLight.OpenCode},
+		session.Hermes:      {hermesLogo, onDark.Hermes, onLight.Hermes},
+		session.Antigravity: {antigravityLogo, onDark.Antigravity, onLight.Antigravity},
 	} {
 		mask, err := png.Decode(bytes.NewReader(icon.mask))
 		if err != nil {
@@ -88,7 +86,7 @@ func (p *imagePreviews) uploadLogos(colors palette, installed [session.AgentCoun
 		}
 		logo := agentLogo{onDark: dark, onLight: light}
 		if !installed[agent] {
-			logo.disabled, err = upload(darkMask, colors.Subtle)
+			logo.disabled, err = upload(darkMask, t.colors.Subtle)
 			if err != nil {
 				return ""
 			}
@@ -118,7 +116,7 @@ func (c *canvas) agentIcon(y, x int) {
 	key.imageID = logo.onDark
 	if key.role == "disabled" || key.role == "disabledSelected" {
 		key.imageID = logo.disabled
-	} else if color.GrayModel.Convert(bg).(color.Gray).Y >= 128 {
+	} else if isLight(bg) {
 		key.imageID = logo.onLight
 	}
 	style := c.theme.id(key)
