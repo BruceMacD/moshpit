@@ -45,6 +45,41 @@ func TestOpenReportsAgentsWithoutAttaching(t *testing.T) {
 	}
 }
 
+func TestInstallDoesNotCancelQueuedWork(t *testing.T) {
+	dir := t.TempDir()
+	requests := make(chan harness.Request, 2)
+	release := make(chan struct{})
+	s := start(t, dir, testRunner(func(ctx context.Context, req harness.Request, emit func(harness.Event)) error {
+		requests <- req
+		if req.Prompt != "first" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			return nil
+		}
+	}))
+	ui := s.attach(t, dir)
+	c := ui.create(session.Pi)
+	ui.send(prompt(c, "first"))
+	c = ui.awaitChat(c.ID, "working")
+	nextRequest(t, requests)
+	ui.send(prompt(c, "second"))
+	for c.Mailbox == nil {
+		c = ui.awaitChat(c.ID, "working")
+	}
+	// A prompt may arrive between inspection and shutdown.
+	ui.send(session.Command{Kind: session.QuitAll, IfIdle: true})
+	ui.expect(session.Busy)
+	close(release)
+	if got := nextRequest(t, requests).Prompt; got != "second" {
+		t.Fatal(got)
+	}
+	ui.awaitChat(c.ID, "done")
+}
+
 func TestStopForRestart(t *testing.T) {
 	dir, project := t.TempDir(), t.TempDir()
 	if err := ipc.Stop(dir); err != nil {

@@ -151,6 +151,26 @@ func Serve(ctx context.Context, listener net.Listener, db Storage, runner harnes
 	return errors.Join(acceptErr, saveErr)
 }
 
+// QuitAll clears queues, loops and pending deliveries. An update must let
+// these finish first, including work waiting for a harness install.
+func (s *server) idleForRestart() bool {
+	if len(s.runs) != 0 || len(s.loops) != 0 || s.retryResults != nil {
+		return false
+	}
+	for i, slot := range s.updates.slots {
+		if slot.users != 0 || slot.installing != nil || s.updates.rows[i].Status == session.WaitingForIdle {
+			return false
+		}
+	}
+	for i := range s.state.Chats {
+		c := &s.state.Chats[i]
+		if c.Mailbox != nil || c.Status == "waiting" {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *server) post(job func()) bool {
 	select {
 	case s.jobs <- job:

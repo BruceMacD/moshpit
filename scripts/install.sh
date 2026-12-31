@@ -75,14 +75,19 @@ main() {
     chmod 755 "$tmp/moshpit"
     [ -L "$bin/pit" ] || ln -s moshpit "$bin/pit"
     mv -f "$tmp/moshpit" "$bin/moshpit"
-    printf 'Installed Moshpit %s in %s.\n' "$tag" "$bin"
-    printf 'If the server is running, let active and queued work finish, then run pit close and reopen pit.\n'
-  fi
-  if [ "$(command -v pit || true)" != "$bin/pit" ]; then
-    printf '%s\n' "Put Moshpit first on your PATH with export PATH=\"\$HOME/.local/bin:\$PATH\""
+    printf 'Installed Moshpit %s in %s\n' "$tag" "$bin"
+    # The first release predates the install hook.
+    if [ "$tag" != v0.0.1 ]; then
+      "$bin/moshpit" --restart-if-running </dev/null ||
+        fail "Could not restart the server. When work finishes, run pit close and reopen pit."
+    fi
   fi
   if [ "$#" -eq 0 ]; then
-    printf 'Run pit in your project directory. Use pit update to install future releases.\n'
+    if [ "$(command -v pit || true)" = "$bin/pit" ]; then
+      printf '\nRun `pit` to get started.\n'
+    else
+      printf '\nRun `~/.local/bin/pit` to get started.\n'
+    fi
   fi
 }
 

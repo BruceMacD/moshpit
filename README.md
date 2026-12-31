@@ -10,19 +10,21 @@ Run `moshpit` or its short alias `pit` from any project directory. Both commands
 
 ### Install and update
 
-Until the first [binary release](https://github.com/BruceMacD/moshpit/releases), build from source. Run `go install ./cmd/...` in the repository root. To update a source build, run `git pull --ff-only && go install ./cmd/...` there with the same `GOBIN`.
-
-Once a stable release is available, install it on macOS or Linux (ARM64 or x86-64) with the [installer](scripts/install.sh).
+Install the [latest release](https://github.com/BruceMacD/moshpit/releases/latest) on macOS or Linux (ARM64 or x86-64) with the [installer](scripts/install.sh).
 
 ```sh
 curl -fsSL https://moshpit.sh/install | sh
 ```
 
-The script verifies the SHA-256 checksum, installs `~/.local/bin/moshpit` and links `pit` to it. Add `~/.local/bin` to your `PATH` if needed. Run `pit update` or rerun the same script to get the latest stable release. It skips the download when your copy already matches.
+The script verifies the SHA-256 checksum, installs `~/.local/bin/moshpit` and links `pit` to it. Add `~/.local/bin` to your `PATH` if needed. Run `pit version` to see the installed version. Run `pit update` or rerun the same script to get the latest stable release. It skips the download when your copy already matches.
 
-Updating leaves the running server alone. Once your agents and queued work finish, run `pit close` and reopen `pit` to use the new server.
+When the binary changes, the installer restarts a running server after active and queued work finishes. A stopped server stays stopped. Reopen `pit` to reconnect after the restart. If you use `/loop`, stop the loop with `/stop` when you’re ready to restart.
+
+Upgrading from v0.0.1? Use the install command above for automatic restart. That version of `pit update` still uses the original installer.
 
 ### Development
+
+To build from source, run `go install ./cmd/...` in the repository root. Update a source build with `git pull --ff-only && go install ./cmd/...` using the same `GOBIN`.
 
 For development, install [Air](https://github.com/air-verse/air) on `PATH` and run the watcher.
 
@@ -125,7 +127,7 @@ Both `pit` and `moshpit` support the same commands.
 These commands use the server for your data directory. Clients connect through a private Unix socket accessible only to your OS user. The server uses the environment and CLI paths it started with.
 
 - Enter `/exit` in the composer or close the terminal to detach. The server and active runs keep going. Run `pit` again to see live output or answer pending questions and approvals. Multiple terminals can follow the same chats.
-- Enter `/quit-all` in a composer to cancel active runs and queued messages, stop the server and close every attached UI. Use this before upgrading or changing the server environment.
+- Enter `/quit-all` in a composer to cancel active runs and queued messages, stop the server and close every attached UI. Use this before changing the server environment.
 - If the server crashes, relaunch Moshpit to restore the last checkpoint. The server starts queued messages in order using the saved native session ID when available. It skips the interrupted prompt and leaves any surviving child process alone.
 
 | Harness | Transport | Resume state |
