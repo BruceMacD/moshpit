@@ -284,6 +284,11 @@ func (m model) renderCanvas() *canvas {
 	if m.updateDialog != nil {
 		m.updatesView(c)
 	}
+	if h := m.exitHint; h != nil {
+		hint := fittingHint(m.width, "press "+h.key+" again to exit", h.key+" again to exit", h.key+" to exit")
+		padding := strings.Repeat(" ", max(0, (m.width-len(hint))/2))
+		c.put(m.statusY(), 0, padding+hint, "notice", m.width, 0)
+	}
 	return c
 }
 
@@ -1682,6 +1687,8 @@ var helpEntries = []helpEntry{
 	{"/loop 5m <prompt>", "Repeat a prompt every 5 minutes"},
 	{"/stop", "Stop the current run and loop"},
 	{"Ctrl+K", "Copy the last code block at or above the viewport"},
+	{"Ctrl+C", "Clear the draft, then press twice to exit"},
+	{"Ctrl+D", "Press twice to exit and keep the draft"},
 	{"/exit", "Detach this UI and keep agents running"},
 	{"/quit-all", "Stop all agents, the server and every UI"},
 	{"Esc", "Close a dialog"}, {"q / Esc (list)", "Quit"},

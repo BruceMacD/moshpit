@@ -142,14 +142,12 @@ func (m *model) confirmPath() {
 	m.queue(session.Command{Kind: session.AddProject, Path: d.path})
 }
 
-func (m *model) handlePathKey(key tea.KeyPressMsg) bool {
+func (m *model) handlePathKey(key tea.KeyPressMsg) {
 	d := m.form.dir
 	if d.saving {
-		return key.String() == "ctrl+c"
+		return
 	}
 	switch key.String() {
-	case "ctrl+c":
-		return true
 	case "esc":
 		m.form.dir = nil
 	case "enter":
@@ -183,7 +181,6 @@ func (m *model) handlePathKey(key tea.KeyPressMsg) bool {
 			m.insertPath(key.Text)
 		}
 	}
-	return false
 }
 
 func (m model) pathLayout() pickerLayout {

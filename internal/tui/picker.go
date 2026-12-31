@@ -175,7 +175,7 @@ func (m *model) moveChoice(delta int) {
 	m.form.choice = max(first, min(m.choiceCount()-1, m.form.choice+delta))
 }
 
-func (m *model) handlePickerKey(key tea.KeyPressMsg) bool {
+func (m *model) handlePickerKey(key tea.KeyPressMsg) {
 	if m.form.field == modelField {
 		query := m.form.query
 		switch key.String() {
@@ -194,12 +194,10 @@ func (m *model) handlePickerKey(key tea.KeyPressMsg) bool {
 		}
 		if query != m.form.query {
 			m.filterModels(query)
-			return false
+			return
 		}
 	}
 	switch key.String() {
-	case "ctrl+c":
-		return true
 	case "esc", "q":
 		m.form.closePicker()
 	case "enter":
@@ -223,7 +221,6 @@ func (m *model) handlePickerKey(key tea.KeyPressMsg) bool {
 	case "end":
 		m.form.choice = max(0, m.choiceCount()-1)
 	}
-	return false
 }
 
 type pickerLayout struct {

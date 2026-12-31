@@ -327,8 +327,6 @@ func (m *model) confirmForm() {
 func (m *model) handleWelcomeKey(key string) bool {
 	m.notice = ""
 	switch key {
-	case "ctrl+c":
-		return true
 	case "esc", "q":
 		if m.form.previous != nil {
 			m.form.combo = *m.form.previous

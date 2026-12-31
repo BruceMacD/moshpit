@@ -165,16 +165,13 @@ func (m *model) submitQuestion(d *questionForm, skip bool) {
 	m.queue(cmd)
 }
 
-func (m *model) questionKey(d *questionForm, key tea.KeyPressMsg) bool {
-	switch key.String() {
-	case "ctrl+c":
-		return true
-	case "tab":
+func (m *model) questionKey(d *questionForm, key tea.KeyPressMsg) {
+	if key.String() == "tab" {
 		m.focus = focusSidebar
-		return false
+		return
 	}
 	if d.sent {
-		return false
+		return
 	}
 	q, f := d.current()
 	d.notice = ""
@@ -227,5 +224,4 @@ func (m *model) questionKey(d *questionForm, key tea.KeyPressMsg) bool {
 			}
 		}
 	}
-	return false
 }

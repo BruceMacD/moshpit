@@ -98,6 +98,7 @@ type model struct {
 	helpScroll        int
 	showNotifications bool
 	showQuit          bool
+	exitHint          *exitHint
 	showDelete        bool
 	notificationIndex int
 
@@ -126,6 +127,8 @@ type model struct {
 	images          *imagePreviews
 	trueColor       bool
 }
+
+type exitHint struct{ key string }
 
 const mobileRowHeight = uiconfig.MobileRowHeight // Center chat titles and section headings between blank lines.
 
@@ -304,6 +307,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.fitModels()
 		}
 	case tea.PasteMsg:
+		m.exitHint = nil
 		if m.updateDialog != nil {
 			break
 		}
@@ -329,6 +333,31 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.selection = textSelection{}
 	case tea.KeyPressMsg:
+		// Some terminals report the modifier press separately from the shortcut.
+		if msg.Code >= tea.KeyLeftShift && msg.Code <= tea.KeyIsoLevel5Shift {
+			break
+		}
+		// Leave Ctrl+C on selected text to the copy handler below.
+		key := msg.Keystroke()
+		if key == "ctrl+d" || key == "ctrl+c" && !m.selection.active() {
+			if msg.IsRepeat {
+				break
+			}
+			m.selection = textSelection{}
+			if key == "ctrl+c" && m.editingDraft() && (before.draft.Text != "" || before.draft.Attachments != nil) {
+				m.exitHint = nil
+				m.clearDraft()
+				break
+			}
+			if m.exitHint != nil && m.exitHint.key == key {
+				return m, tea.Quit
+			}
+			hint := &exitHint{key: key}
+			m.exitHint = hint
+			cmd = tea.Tick(5*time.Second, func(time.Time) tea.Msg { return hint })
+			break
+		}
+		m.exitHint = nil
 		if m.preview != nil && m.showUIBanner() && (msg.String() == "ctrl+g" || msg.String() == "ctrl+r") {
 			m.finishPreview(msg.String() == "ctrl+g")
 			break
@@ -357,6 +386,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if hint := m.approvalHint; hint != nil && hint != previous {
 			cmd = tea.Tick(5*time.Second, func(time.Time) tea.Msg { return hint })
+		}
+	case *exitHint:
+		if m.exitHint == msg {
+			m.exitHint = nil
 		}
 	case *approvalHint:
 		if m.approvalHint == msg {
@@ -420,7 +453,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.copyFeedback = nil
 		}
 	case tea.MouseClickMsg:
-		m.mouseDown(msg.Mouse())
+		onExitHint := m.exitHint != nil && msg.Y == m.statusY()
+		m.exitHint = nil
+		if !onExitHint {
+			m.mouseDown(msg.Mouse())
+		}
 	case tea.MouseMotionMsg:
 		if msg.Button == tea.MouseLeft {
 			if m.draggingSidebar {
@@ -436,6 +473,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseReleaseMsg:
 		cmd = m.mouseUp(msg.Mouse())
 	case tea.MouseWheelMsg:
+		m.exitHint = nil
 		m.selection = textSelection{}
 		m.handleMouseWheel(msg.Mouse())
 	}
@@ -485,24 +523,25 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		return false
 	}
 	if m.form.creating {
-		return key.String() == "ctrl+c"
+		return false
 	}
 	if m.form.dir != nil {
-		return m.handlePathKey(key)
+		m.handlePathKey(key)
+		return false
 	}
 	if m.showDelete {
 		switch key.String() {
 		case "y":
 			m.showDelete = false
 			m.queue(session.Command{Kind: session.Delete, ID: m.chat().ID, RunID: m.chat().RunID})
-		case "esc", "n", "q", "ctrl+c":
+		case "esc", "n", "q":
 			m.showDelete = false
 		}
 		return false
 	}
 	if m.showQuit {
 		switch key.String() {
-		case "enter", "y", "ctrl+c":
+		case "enter", "y":
 			return true
 		case "esc", "n", "q":
 			m.showQuit = false
@@ -510,7 +549,8 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		return false
 	}
 	if m.showNotifications {
-		return m.handleNotificationsKey(key)
+		m.handleNotificationsKey(key)
+		return false
 	}
 	if m.showHelp {
 		switch key.String() {
@@ -520,8 +560,6 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 			m.helpScroll = min(m.helpMaxScroll(), m.helpScroll+1)
 		case "k", "up":
 			m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll)-1)
-		case "ctrl+c":
-			return true
 		}
 		return false
 	}
@@ -539,7 +577,8 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		return false
 	}
 	if m.form.picking {
-		return m.handlePickerKey(key)
+		m.handlePickerKey(key)
+		return false
 	}
 	if m.form.open {
 		k := key.String()
@@ -550,10 +589,12 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		return m.handleWelcomeKey(k)
 	}
 	if m.focus == focusSearch {
-		return m.handleSearchKey(key)
+		m.handleSearchKey(key)
+		return false
 	}
 	if d := m.activeQuestion(); d != nil {
-		return m.questionKey(d, key)
+		m.questionKey(d, key)
+		return false
 	}
 	if (m.focus == focusComposer || m.focus == focusChat) && key.String() == "ctrl+o" && m.chat().Question != nil && m.chat().Approval == nil {
 		m.openQuestion()
@@ -584,7 +625,8 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		return false
 	}
 	if m.focus == focusComposer {
-		return m.handleComposerKey(key)
+		m.handleComposerKey(key)
+		return false
 	}
 	m.notice = ""
 	if m.rightSidebar() {
@@ -596,7 +638,7 @@ func (m *model) handleKey(key tea.KeyPressMsg) bool {
 		}
 	}
 	switch key.String() {
-	case "q", "ctrl+c":
+	case "q":
 		return true
 	case "?":
 		m.showHelp = true
@@ -771,29 +813,33 @@ func (m *model) handleSlashCommand(before preferences) (bool, tea.Cmd) {
 	return true, nil
 }
 
-func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
+func (m *model) clearDraft() {
+	c := m.chat()
+	c.Draft, c.Cursor, c.Attachments = "", 0, nil
+	m.completion, m.waitingSlash = nil, nil
+	m.notice = ""
+	// Clearing a nonmatching draft can reveal the suggestion again.
+	if m.replySuffix() != "" {
+		m.dismissReply()
+	}
+}
+
+func (m *model) handleComposerKey(key tea.KeyPressMsg) {
 	chat := m.chat()
 	if chat.Attachments != nil {
 		m.notice = ""
 	}
 	switch key.String() {
-	case "ctrl+c":
-		return true
 	case "esc":
 		if chat.active() {
 			m.cancelAgent()
-			return false
+			return
 		}
-		chat.Draft, chat.Cursor, chat.Attachments = "", 0, nil
-		m.completion = nil
-		// Clearing a nonmatching draft can reveal the suggestion again.
-		if m.replySuffix() != "" {
-			m.dismissReply()
-		}
-		return false
+		m.clearDraft()
+		return
 	case "tab":
 		m.focus = focusSidebar
-		return false
+		return
 	}
 	chat.Scroll = session.Latest
 	switch key.String() {
@@ -801,25 +847,24 @@ func (m *model) handleComposerKey(key tea.KeyPressMsg) bool {
 		if q := chat.Mailbox; q != nil {
 			m.queue(session.Command{Kind: session.Unqueue, ID: chat.ID, QueuedID: q.LastID})
 		}
-		return false
+		return
 	case "enter", "alt+enter":
 		m.send(key.String() == "alt+enter")
 		m.completion = nil
-		return false
+		return
 	case "up", "down":
 		chat.moveLine(m.draftRows(), key.Code == tea.KeyUp)
 	case "right":
 		if suffix := m.replySuffix(); suffix != "" {
 			chat.insert(suffix)
 			m.dismissReply()
-			return false
+			return
 		}
 		fallthrough
 	default:
 		chat.editKey(key)
 	}
 	m.matchCompletions()
-	return false
 }
 
 func (chat *chat) editKey(key tea.KeyPressMsg) {
@@ -849,10 +894,8 @@ func (chat *chat) editKey(key tea.KeyPressMsg) {
 	}
 }
 
-func (m *model) handleSearchKey(key tea.KeyPressMsg) bool {
+func (m *model) handleSearchKey(key tea.KeyPressMsg) {
 	switch key.String() {
-	case "ctrl+c":
-		return true
 	case "esc":
 		m.closeSearch()
 	case "enter":
@@ -881,14 +924,11 @@ func (m *model) handleSearchKey(key tea.KeyPressMsg) bool {
 			m.ensureVisibleSelection()
 		}
 	}
-	return false
 }
 
-func (m *model) handleNotificationsKey(key tea.KeyPressMsg) bool {
+func (m *model) handleNotificationsKey(key tea.KeyPressMsg) {
 	updates := m.unreadChats()
 	switch key.String() {
-	case "ctrl+c":
-		return true
 	case "esc", "n", "q":
 		m.showNotifications = false
 	case "j", "down":
@@ -903,7 +943,6 @@ func (m *model) handleNotificationsKey(key tea.KeyPressMsg) bool {
 			m.openSelectedChat()
 		}
 	}
-	return false
 }
 
 func (m *model) send(steer bool) {
