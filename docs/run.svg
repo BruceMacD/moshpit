@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 432" width="800" height="432"
+     id="still" role="img" aria-labelledby="title description">
+  <title id="title">Start Moshpit in a project directory</title>
+  <desc id="description">At the shell prompt in the nightfall project, type pit and press Enter. Moshpit opens New chat with the project selected.</desc>
+  <style>
+    /* Merino Dark and Light, from internal/tui/colors*.json. */
+    :root {
+      --cycle: 8s;
+      --pane: #0d1117; --bar: #161b22; --border: #34373c;
+      --text: #e6edf3; --title: #fff; --muted: #b1bac4; --subtle: #9198a1;
+      --accent: #58a6ff; --activity: #79c0ff; --claude: #ffa198;
+      --input: #1e2023; --selection: #142134;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --pane: #fff; --bar: #f6f8fa; --border: #d1d2d5;
+        --text: #1f2328; --title: #24292f; --muted: #57606a; --subtle: #5c646e;
+        --accent: #0560ca; --activity: #0560ca; --claude: #a40e26;
+        --input: #e1e5ea; --selection: #d4e7ff;
+      }
+    }
+
+    text {
+      font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+      fill: var(--text);
+    }
+    .title { fill: var(--title); font-weight: bold }
+    .accent { fill: var(--accent) }
+    .muted { fill: var(--muted) }
+    .inverse { fill: var(--pane) }
+    .right { text-anchor: end }
+    .center { text-anchor: middle }
+    .caption { font: 500 15px system-ui, sans-serif; fill: var(--muted) }
+    .compact { display: none }
+    .command { transform: translate(130px, 245px) }
+    .key { color: var(--text) }
+    .key text { fill: currentColor }
+    @media (max-width: 560px) {
+      .wide { display: none }
+      .compact { display: inline }
+      .command { transform: translate(62px, 246px) scale(1.25) }
+      .caption { font-size: 22px }
+    }
+
+    /* One shared timeline. The unanimated image is the open form. */
+    @media (prefers-reduced-motion: no-preference) {
+      .shell { animation: shell var(--cycle) linear infinite }
+      .typing { animation: type var(--cycle) step-end infinite }
+      .key { animation: press var(--cycle) ease-in-out infinite }
+      .key-face { animation: highlight var(--cycle) ease-in-out infinite }
+      .app { animation: open var(--cycle) ease-out infinite }
+      .crowd { animation: sway 2.4s ease-in-out infinite alternate }
+      .crowd + .crowd { animation-delay: -2.4s }
+      .pit { animation: orbit 12.8s linear infinite }
+    }
+    /* The README can request this frame even if the SVG cannot read the page's motion preference. */
+    #still:target * { animation: none }
+    @keyframes shell {
+      0%, 24% { opacity: 1 }
+      27%, 96% { opacity: 0 }
+      100% { opacity: 1 }
+    }
+    @keyframes type {
+      0% { transform: translateX(0) }
+      7% { transform: translateX(16px) }
+      10% { transform: translateX(32px) }
+      13%, 95% { transform: translateX(48px) }
+      96%, 100% { transform: translateX(0) }
+    }
+    @keyframes press {
+      0%, 18%, 25%, 100% { transform: translateY(0); color: var(--text) }
+      20%, 23.5% { transform: translateY(5px); color: var(--pane) }
+    }
+    @keyframes highlight {
+      0%, 18%, 25%, 100% { fill: var(--input); stroke: var(--border) }
+      20%, 23.5% { fill: var(--activity); stroke: var(--activity) }
+    }
+    @keyframes open {
+      0%, 26% { opacity: 0; transform: translateY(5px) }
+      29%, 93% { opacity: 1; transform: translateY(0) }
+      96%, 100% { opacity: 0; transform: translateY(0) }
+    }
+    @keyframes sway { from { transform: translateY(-2px) } to { transform: translateY(2px) } }
+    @keyframes orbit { to { stroke-dashoffset: -640 } }
+  </style>
+
+  <defs>
+    <clipPath id="window"><rect width="800" height="432" rx="16"/></clipPath>
+    <path id="claude" stroke="var(--claude)" stroke-width="2.2" stroke-linecap="round"
+          d="M0 -7V7 M-7 0H7 M-6 -3.5L6 3.5 M-3.5 -6L3.5 6 M-6 3.5L6 -3.5 M-3.5 6L3.5 -6"/>
+    <g id="heading">
+      <path d="M6 -12L12 -6 6 0 0 -6Z" fill="none" stroke="var(--accent)" stroke-width="2"/>
+      <text x="30" class="title" xml:space="preserve">Moshpit  /  New chat</text>
+    </g>
+  </defs>
+
+  <g clip-path="url(#window)">
+    <rect width="800" height="432" fill="var(--pane)"/>
+    <rect width="800" height="42" fill="var(--bar)"/>
+    <path d="M0 42H800" stroke="var(--border)"/>
+    <circle cx="24" cy="21" r="6" fill="#ff605c"/>
+    <circle cx="44" cy="21" r="6" fill="#ffbd44"/>
+    <circle cx="64" cy="21" r="6" fill="#00ca4e"/>
+  </g>
+  <rect x=".75" y=".75" width="798.5" height="430.5" rx="15.5" fill="none" stroke="var(--border)" stroke-width="1.5"/>
+
+  <g class="shell" opacity="0">
+    <text class="caption center" x="400" y="27">nightfall — zsh</text>
+    <g class="command" font-size="26">
+      <text class="accent" textLength="256" lengthAdjust="spacingAndGlyphs">~/code/nightfall</text>
+      <path d="M276 -17L284 -9 276 -1" fill="none" stroke="var(--muted)" stroke-width="3" stroke-linecap="round"/>
+      <g transform="translate(306 0)">
+        <text class="title" textLength="48" lengthAdjust="spacingAndGlyphs">pit</text>
+        <!-- The block cursor uncovers one character at a time. -->
+        <g class="typing">
+          <rect x="0" y="-25" width="56" height="35" fill="var(--pane)"/>
+          <rect x="1" y="-22" width="13" height="28" rx="1" fill="var(--activity)"/>
+        </g>
+      </g>
+      <g transform="translate(416 -35)">
+        <rect y="5" width="124" height="48" rx="10" fill="var(--border)"/>
+        <g class="key">
+          <rect class="key-face" width="124" height="48" rx="10" stroke-width="1.6"/>
+          <text x="17" y="31" font-size="20">Enter</text>
+          <path d="M105 16V28H87 M94 21L87 28 94 35" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+      </g>
+    </g>
+  </g>
+
+  <g class="app">
+    <text class="caption center" x="400" y="27">Moshpit</text>
+    <!-- The first-launch layout in internal/tui/welcome.go. -->
+    <g class="wide" font-size="16.6">
+      <g fill="none" stroke-width="3" stroke-linecap="round">
+        <path class="crowd" stroke="var(--subtle)" d="
+          M410 69h.1 M205 101h.1 M625 125h.1 M475 73h.1 M250 149h.1
+          M580 137h.1 M260 73h.1 M190 137h.1 M575 93h.1 M330 61h.1
+          M440 149h.1 M600 105h.1 M160 105h.1 M370 149h.1 M495 61h.1
+          M195 89h.1 M580 137h.1 M565 69h.1 M250 133h.1 M530 149h.1
+          M310 73h.1 M210 121h.1 M635 101h.1 M380 69h.1 M370 161h.1
+          M620 117h.1 M190 89h.1 M290 157h.1 M515 77h.1 M225 77h.1
+          M530 141h.1 M570 85h.1 M190 129h.1 M470 145h.1 M365 57h.1
+          M180 113h.1 M630 117h.1"/>
+        <path class="crowd" stroke="var(--subtle)" d="
+          M235 137h.1 M585 85h.1 M310 73h.1 M475 157h.1 M600 97h.1
+          M155 109h.1 M390 157h.1 M450 69h.1 M165 93h.1 M570 125h.1
+          M525 73h.1 M255 141h.1 M530 137h.1 M265 65h.1 M220 129h.1
+          M635 97h.1 M345 61h.1 M405 153h.1 M650 113h.1 M215 101h.1
+          M325 153h.1 M495 69h.1 M240 89h.1 M585 145h.1 M545 81h.1
+          M185 133h.1 M515 153h.1 M345 69h.1 M150 117h.1 M590 105h.1
+          M420 65h.1 M360 153h.1 M585 121h.1 M180 85h.1 M295 145h.1
+          M575 73h.1 M235 73h.1"/>
+        <path class="pit" pathLength="640" stroke="var(--muted)" stroke-dasharray=".1 26 .1 14 .1 10 .1 29.6"
+              d="M236 109C236 68 542 63 565 108S238 151 236 109Z"/>
+        <path class="pit" pathLength="640" stroke="var(--accent)" stroke-width="4" stroke-dasharray="1 88 1 70"
+              d="M254 102C274 75 498 66 540 111S222 136 254 102Z"/>
+        <path class="pit" pathLength="640" stroke="var(--activity)" stroke-width="4" stroke-dasharray="1 159"
+              d="M306 120C320 72 515 80 531 110S289 134 306 120Z"/>
+      </g>
+      <use href="#heading" x="120" y="188"/>
+      <rect x="120" y="195" width="560" height="22" fill="var(--title)"/>
+      <path d="M125 200L131 206 125 212" stroke="var(--pane)" stroke-width="2" fill="none"/>
+      <text x="140" y="212" class="inverse">Project</text>
+      <text x="678" y="212" class="inverse right">nightfall</text>
+      <text x="140" y="234" class="muted">/Users/alex/code/nightfall</text>
+      <text x="140" y="272" class="muted">Harness</text>
+      <rect x="140" y="280" width="470" height="44" fill="var(--selection)"/>
+      <use href="#claude" x="160" y="291"/>
+      <text x="175" y="297" class="title">Claude</text>
+      <text x="150" y="318" class="accent">Opus</text>
+      <rect x="620" y="280" width="60" height="44" fill="var(--input)"/>
+      <text x="650" y="297" class="center accent">+</text>
+      <text x="650" y="318" class="center accent">More</text>
+      <text x="140" y="355" class="muted">Fast mode</text>
+      <text x="678" y="355" class="right" xml:space="preserve">Higher usage   [ ] Enable</text>
+      <text x="140" y="377" class="muted">Worktree</text>
+      <text x="678" y="377" class="right">[ ] Create</text>
+      <text x="678" y="412" class="accent right">[ Start ]</text>
+    </g>
+
+    <!-- Small terminals show the model on the same row as the harness. -->
+    <g class="compact" font-size="29">
+      <g transform="translate(74 89) scale(1.7)" font-size="17"><use href="#heading"/></g>
+      <rect x="74" y="105" width="652" height="38" fill="var(--title)"/>
+      <text x="108" y="134" class="inverse">Project</text>
+      <text x="716" y="134" class="inverse right">[ nightfall ]</text>
+      <text x="108" y="175" class="muted">/Users/alex/code/nightfall</text>
+      <text x="108" y="233" class="muted">Harness</text>
+      <text x="716" y="233" class="accent right">[ More ]</text>
+      <rect x="74" y="247" width="652" height="49" fill="var(--selection)"/>
+      <path d="M83 272L89 278 100 264" stroke="var(--title)" stroke-width="3" fill="none"/>
+      <g transform="translate(126 271) scale(1.6)"><use href="#claude"/></g>
+      <text x="153" y="281" class="title">Claude</text>
+      <text x="716" y="281" class="accent right">Opus</text>
+      <text x="108" y="337" class="muted">Fast mode</text>
+      <text x="716" y="337" class="right">[ ] Enable</text>
+      <text x="108" y="372" class="muted">Worktree</text>
+      <text x="716" y="372" class="right">[ ] Create</text>
+      <text x="400" y="414" class="accent center">[ Start ]</text>
+    </g>
+  </g>
+</svg>
